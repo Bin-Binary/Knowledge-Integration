@@ -1,0 +1,23 @@
+# 1. npm 依赖目录（最核心）
+node_modules/
+
+# 2. Vite 打包输出目录
+dist/
+dist-ssr/
+
+# 3. 缓存与临时文件
+*.local
+.vite/
+*.tsbuildinfo
+
+# 4. 环境变量（防止把敏感接口或密钥传上去）
+.env
+.env.*
+!.env.example
+
+# 5. 操作系统与编辑器隐藏文件
+.DS_Store
+Thumbs.db
+.vscode/*
+!.vscode/extensions.json
+.idea/

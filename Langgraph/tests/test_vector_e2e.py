@@ -1,22 +1,8 @@
-import importlib.util
-import sys
-
-def load_module_direct(name, path):
-    spec = importlib.util.spec_from_file_location(name, path)
-    mod = importlib.util.module_from_spec(spec)
-    sys.modules[name] = mod
-    spec.loader.exec_module(mod)
-    return mod
-
-# 直接加载，不触发 infra/__init__.py 和 protocols/__init__.py 的全量导入
-vs_proto = load_module_direct("protocols.vector_store", "protocols/vector_store.py")
-embed_mod = load_module_direct("infra.vector.local_embedder", "infra/vector/local_embedder.py")
-qdrant_mod = load_module_direct("infra.vector.qdrant_store", "infra/vector/qdrant_store.py")
-
-LocalSentenceEmbedder = embed_mod.LocalSentenceEmbedder
-QdrantVectorStore = qdrant_mod.QdrantVectorStore
-VectorDocument = vs_proto.VectorDocument
-
+import shutil
+from pathlib import Path
+from infra.vector.local_embedder import LocalSentenceEmbedder
+from infra.vector.qdrant_store import QdrantVectorStore
+from protocols.vector_store import VectorDocument
 
 def run_e2e_smoke_test():
     test_db_path = "./tmp_qdrant_e2e"

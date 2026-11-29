@@ -252,7 +252,14 @@ def create_app(agent_app: Optional[AgentRuntimeProtocol] = None) -> FastAPI:
         allow_headers=["*"],
     )
     application.include_router(router)
+
+    obs_cfg = runtime_app.sys_cfg.observability
+    if obs_cfg.enabled and obs_cfg.expose_ops_endpoints:
+        from api.ops_router import ops_router
+        application.include_router(ops_router)
+
     return application
+
 
 
 app = create_app()

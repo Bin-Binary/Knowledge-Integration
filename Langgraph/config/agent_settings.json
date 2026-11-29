@@ -91,6 +91,13 @@
     "max_failover_attempts": 1,
     "fallback_intent": "general_chat",
     "default_fallback_message": "抱歉，系统处理您的请求时遇到了一点小问题，请稍后再试。"
+  },
+  "observability": {
+    "enabled": true,
+    "enabled_metrics": ["shannon_entropy"],
+    "sink_name": "html_chart",
+    "scope_key": "global",
+    "expose_ops_endpoints": true
   }
 
 }
