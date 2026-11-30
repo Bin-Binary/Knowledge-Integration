@@ -94,14 +94,26 @@ class LocalMarkdownStorage(BaseKnowledgeStorage):
 
     @staticmethod
     def build_batch_context(envelope: PipelineEnvelope) -> GraphBatchContext:
-        """从信封构建跨层双向索引上下文"""
+        """从信封构建跨层双向索引上下文（含 L1 切片业务摘要聚合回填）"""
         info_to_labels: Dict[str, List[str]] = defaultdict(list)
         label_to_infos: Dict[str, List[str]] = defaultdict(list)
+        info_summaries: Dict[str, str] = {}
+
         for lbl in envelope.labels:
             if lbl.label_id not in info_to_labels[lbl.info_id]:
                 info_to_labels[lbl.info_id].append(lbl.label_id)
             if lbl.info_id not in label_to_infos[lbl.label_id]:
                 label_to_infos[lbl.label_id].append(lbl.info_id)
+
+            # 提取 3.2 阶段生成的 slice_summary 回填给对应的 L1 切片
+            if lbl.info_id and lbl.info_id not in info_summaries:
+                sem = getattr(lbl, "rich_semantics", None)
+                if not isinstance(sem, dict):
+                    sem = getattr(lbl, "_rich_semantics", None)
+                if isinstance(sem, dict):
+                    summary = (sem.get("slice_summary") or "").strip()
+                    if summary:
+                        info_summaries[lbl.info_id] = summary
 
         label_to_out_rels: Dict[str, List[str]] = defaultdict(list)
         for rel in envelope.relations:
@@ -125,6 +137,7 @@ class LocalMarkdownStorage(BaseKnowledgeStorage):
             label_to_out_rels=label_to_out_rels,
             label_to_onts=label_to_onts,
             rel_to_onts=rel_to_onts,
+            info_summaries=info_summaries,
         )
 
     @staticmethod
