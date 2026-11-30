@@ -290,10 +290,36 @@ export default function App() {
                   </div>
                 )}
 
-                {/* 正文 Markdown 渲染 */}
+                {/* 正文 Markdown 渲染（支持艺术画作画框预览与点击放大） */}
                 {msg.content && (
                   <div className="prose prose-sm max-w-none prose-slate">
-                    <ReactMarkdown>{msg.content}</ReactMarkdown>
+                    <ReactMarkdown
+                      components={{
+                        img: ({ src, alt }) => {
+                          const resolvedSrc =
+                            src && src.startsWith('/')
+                              ? `${baseUrl.replace(/\/$/, '')}${src}`
+                              : src;
+                          return (
+                            <div className="my-3 overflow-hidden rounded-xl border border-slate-200 bg-slate-50 shadow-sm">
+                              <img
+                                src={resolvedSrc}
+                                alt={alt || 'Procedural Art'}
+                                loading="lazy"
+                                onClick={() => resolvedSrc && window.open(resolvedSrc, '_blank')}
+                                className="max-h-[440px] w-auto max-w-full mx-auto cursor-zoom-in object-contain transition-transform duration-300 hover:scale-[1.01]"
+                              />
+                              <div className="px-3 py-1.5 bg-white border-t border-slate-100 flex items-center justify-between text-[11px] text-slate-500">
+                                <span>🖼️ {alt || '程序化物理渲染作品'}</span>
+                                <span className="text-blue-600">点击新窗口查看原图</span>
+                              </div>
+                            </div>
+                          );
+                        },
+                      }}
+                    >
+                      {msg.content}
+                    </ReactMarkdown>
                   </div>
                 )}
 
