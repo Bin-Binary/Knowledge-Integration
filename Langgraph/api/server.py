@@ -8,7 +8,7 @@ import asyncio
 import logging
 from contextlib import asynccontextmanager
 from typing import Any, AsyncIterator, Dict, Optional, Protocol, runtime_checkable
-
+from fastapi.staticfiles import StaticFiles 
 from fastapi import APIRouter, FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import StreamingResponse
@@ -251,15 +251,12 @@ def create_app(agent_app: Optional[AgentRuntimeProtocol] = None) -> FastAPI:
         allow_methods=["*"],
         allow_headers=["*"],
     )
+    # 前端markdown链接展示生成的图片
+    static_dir = Path(__file__).resolve().parent.parent / "static"
+    (static_dir / "generated_art").mkdir(parents=True, exist_ok=True)
+    application.mount("/static", StaticFiles(directory=str(static_dir)), name="static")    
     application.include_router(router)
-
-    obs_cfg = runtime_app.sys_cfg.observability
-    if obs_cfg.enabled and obs_cfg.expose_ops_endpoints:
-        from api.ops_router import ops_router
-        application.include_router(ops_router)
-
     return application
-
 
 
 app = create_app()
