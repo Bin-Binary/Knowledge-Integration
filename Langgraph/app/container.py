@@ -1,4 +1,5 @@
 # /app/container.py
+import inspect
 from typing import Any, Dict, Optional, Tuple
 from langgraph.graph.state import CompiledStateGraph
 
@@ -27,21 +28,80 @@ from app.llm_factory import build_adapter_pool
 from app.resilience_pipeline import ACTIVE_EXCEPTION_SPECS, RECOVERY_PIPELINE_ORDER
 
 
+# def build_agent_registry(
+#     biz_cfg: AgentBusinessConfig,
+#     adapters: Dict[str, HybridLangChainAdapter],
+# ) -> AgentRegistry:
+#     """插件化自动扫描并装配所有业务执行器，并执行启动期 Fail-Fast 路由完整性校验"""
+#     AgentPluginCatalog.discover("components.agents")
+
+#     registry = AgentRegistry()
+#     plannable_executors: Dict[str, str] = {}
+
+#     for agent_id, spec in AgentPluginCatalog.all_specs().items():
+#         if agent_id == "plan_solve_agent":
+#             continue
+#         llm = adapters.get(spec.default_llm_role, adapters["executor"])
+#         registry.register_instance(spec.agent_cls(llm_client=llm))
+#         if spec.plannable:
+#             plannable_executors[agent_id] = spec.description
+
+#     if plannable_executors:
+#         llm_planner = LLMPlanner(
+#             llm_client=adapters["planner"],
+#             available_executors=plannable_executors,
+#             default_executor="general_chat_agent",
+#         )
+#         registry.register_instance(
+#             PlanAndSolveAgent(
+#                 planner=llm_planner,
+#                 resolver=registry,
+#                 synthesizer_node="general_chat_agent",
+#                 max_replans=2,
+#             )
+#         )
+
+#     active_ids = set(registry.list_active_ids())
+#     route_cfg = biz_cfg.route_catalog
+#     if route_cfg.default_fallback_node not in active_ids:
+#         raise ValueError(
+#             f"启动校验失败：default_fallback_node='{route_cfg.default_fallback_node}' 未在 AgentRegistry 中注册。"
+#         )
+#     for intent_name, spec in route_cfg.routes.items():
+#         if spec.target_domain == TargetDomain.EXECUTION and spec.target_node not in active_ids:
+#             raise ValueError(
+#                 f"启动校验失败：意图 '{intent_name}' 路由指向的 '{spec.target_node}' 未在 AgentRegistry 中注册。"
+#             )
+
+#     return registry
+
 def build_agent_registry(
     biz_cfg: AgentBusinessConfig,
     adapters: Dict[str, HybridLangChainAdapter],
+    shared_deps: Optional[Dict[str, Any]] = None,
 ) -> AgentRegistry:
-    """插件化自动扫描并装配所有业务执行器，并执行启动期 Fail-Fast 路由完整性校验"""
+    """插件化自动扫描并装配所有业务执行器（支持按构造签名自动依赖注入）"""
     AgentPluginCatalog.discover("components.agents")
 
     registry = AgentRegistry()
     plannable_executors: Dict[str, str] = {}
+    extra_deps = shared_deps or {}
 
     for agent_id, spec in AgentPluginCatalog.all_specs().items():
         if agent_id == "plan_solve_agent":
             continue
+
         llm = adapters.get(spec.default_llm_role, adapters["executor"])
-        registry.register_instance(spec.agent_cls(llm_client=llm))
+        # 按构造函数签名自动匹配注入（支持 llm_client / knowledge_engine / output_dir 等）
+        sig = inspect.signature(spec.agent_cls.__init__)
+        init_kwargs: Dict[str, Any] = {"llm_client": llm}
+        for param_name in sig.parameters:
+            if param_name in ("self", "llm_client"):
+                continue
+            if param_name in extra_deps:
+                init_kwargs[param_name] = extra_deps[param_name]
+
+        registry.register_instance(spec.agent_cls(**init_kwargs))
         if spec.plannable:
             plannable_executors[agent_id] = spec.description
 
@@ -73,7 +133,6 @@ def build_agent_registry(
             )
 
     return registry
-
 
 def _build_resilience_components(
     sys_cfg: AgentSystemConfig,
@@ -132,7 +191,15 @@ def _build_core_dependencies(
         if knowledge_cfg.enabled
         else None
     )
-    agent_registry = build_agent_registry(biz_cfg, adapters)
+    # agent_registry = build_agent_registry(biz_cfg, adapters)
+    agent_registry = build_agent_registry(
+        biz_cfg,
+        adapters,
+        shared_deps={
+            "knowledge_engine": knowledge_engine,
+        },
+    )
+
 
     return {
         "intent_recognizer": recognizer,
