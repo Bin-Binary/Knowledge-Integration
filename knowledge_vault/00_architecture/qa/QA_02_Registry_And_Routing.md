@@ -316,4 +316,41 @@ stage: gold
     "若片段仅为通用样板代码或无业务规则，concepts 直接返回空列表 `[]`。"
     ```
     *核心收益*：大幅削减无用概念节点数量与建边计算量，确保知识库沉淀的每一张卡片都是高含金量的私有业务资产与长尾避坑指南。
+---
 
+### Q_20：为什么核心组件（如 `agents`、`acquisition`、`intent`）要采用“顶层 `registry.py`（横向）+ 专属子包 `__init__.py`（纵向）”的双层注册架构，而不统一塞进单层注册表或顶层 `__init__.py`？
+
+- **归属档案**：[[QA_02_Registry_And_Routing]]（中观粒度：插件注册机制、路由与分发策略、多策略组合）
+- **核心疑惑**：在组件需要扩展多种业务单元以及单一单元内部又包含多种细分策略时，注册器究竟该放在独立 `registry.py` 还是 `__init__.py` 中，以及如何避免多层算法裂变污染顶层全局路由空间？
+- **核心释义**：**横纵双层注册架构（Horizontal-Vertical Dual-Layer Registry）**是指将顶层平级业务组件的注册表独立隔离在 `<component>/registry.py`（横向扩展），而将单一复杂组件内部的细分策略/算法收敛到 `<component>/<sub_pkg>/__init__.py`（纵向扩展）的对称组织范式。
+- **核心答案**：
+  1. **防循环导入与路由隔离**：顶层核心组件（如 `ProceduralArtAgent`、`PlanAndSolveAgent`）依赖较多外部协议与服务，将顶层注册器 `AgentPluginCatalog` 独立存放在 `components/agents/registry.py` 而非 `__init__.py`，可彻底避免模块初始化时的循环导入（`ImportError`）；同时顶层目录仅暴露高层次领域节点，防止内部细粒度算法裂变污染 `CatalogRouter` 和 `LLMPlanner` 的全局路由决策空间。
+  2. **子策略轻量化闭环**：末端叶子子包（如 `py_slice_strategies/`、未来的 `art_strategies/` 或 `intent/tiers/`）仅包含纯函数或轻量算法策略，无外部重型依赖，将其私有注册器（如 `PySliceStrategyRegistry`）直接写入子包 `__init__.py` 并配合 `pkgutil.iter_modules` 自发现，可实现单层外壳（如 `PythonSourceHandler`、`ProceduralArtAgent`）对内部策略裂变的完全屏蔽，同时保持全项目心智模型 100% 同构。
+- **真实正反例对比**：
+  - ❌ **反例（Anti-Pattern）**：
+    ```python
+    # 反例1：将注册器写在顶层 components/agents/__init__.py 且提前导入具体 Agent（循环导入死锁）
+    # components/agents/__init__.py
+    class AgentPluginCatalog: ...
+    from components.agents.procedural_art_agent import ProceduralArtAgent  # 触发 ImportError
+
+    # 反例2：把同一领域内部的多种细粒度风格全注册成平级顶层 Agent（污染全局路由与规划空间）
+    @AgentPluginCatalog.register_plugin(agent_id="oil_art_agent", ...)
+    class OilArtAgent: ...
+    @AgentPluginCatalog.register_plugin(agent_id="ink_art_agent", ...)
+    class InkArtAgent: ...
+    ```
+    *死穴*：顶层 `__init__.py` 提前导入具体 Agent 会与 `agent.py -> from components.agents.registry import AgentPluginCatalog` 形成循环引用；同时平级暴露过多细分算法会导致 `LLMPlanner` 候选工具列表膨胀，降低路由准确率。
+  - ✅ **正例（Best Practice）**：
+    ```python
+    # 1. 横向扩展：顶层组件注册在独立 components/agents/registry.py
+    @AgentPluginCatalog.register_plugin(agent_id="procedural_art_agent", plannable=True, ...)
+    class ProceduralArtAgent(AgentProtocol): ...
+
+    # 2. 纵向扩展：单领域内多策略收敛在专属子包 __init__.py（如 py_slice_strategies/__init__.py）
+    @PySliceStrategyRegistry.register("data_model")
+    def extract_data_model(tree: ast.Module, lines: List[str], rel_path: str) -> List[RawChunk]: ...
+    ```
+    *核心收益*：依赖方向严格单向向下，零循环导入风险；全局路由空间始终精简高内聚，新增内部子策略只需往子包丢入新文件即可自动生效，上层编排器与装配容器（`app/container.py`）零修改。
+
+---
