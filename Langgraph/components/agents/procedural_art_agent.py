@@ -227,10 +227,11 @@ class ProceduralArtAgent(AgentProtocol):
                     problem_resolution=problem,
                 )
                 result = await self._knowledge_engine.fast_retrieve(envelope)
-                if result.problem_resolution and result.problem_resolution.resolutions:
-                    retrieved = " ".join(result.problem_resolution.resolutions)
+                if result.problem_resolution and result.problem_resolution.resultant_situation:
+                    retrieved = result.problem_resolution.resultant_situation
                     if retrieved.strip():
                         return retrieved
+
             except Exception:
                 logger.warning("[ProceduralArtAgent] knowledge_engine.fast_retrieve failed, falling back to golden axioms")
 
@@ -285,14 +286,15 @@ class ProceduralArtAgent(AgentProtocol):
             action="sync_render_painting",
             observation=saved_path,
         )
-
+        web_path = f"/static/generated_art/{art_filename}"
         summary = (
-            f"作品《{recipe.art_title}》渲染完成 — "
-            f"叙事: {recipe.narrative_concept[:60]}… | "
-            f"调色板: {', '.join(recipe.palette_hex)} | "
-            f"留白: {recipe.negative_space_ratio:.0%} | "
-            f"输出: {saved_path}"
+            f"### 🎨 《{recipe.art_title}》\n\n"
+            f"![{recipe.art_title}]({web_path})\n\n"
+            f"> **视觉隐喻**：{recipe.narrative_concept}\n\n"
+            f"- **主色板**：{' · '.join(f'`{c}`' for c in recipe.palette_hex)}\n"
+            f"- **留白比例**：`{recipe.negative_space_ratio:.0%}` ｜ **侧逆光角**：`{recipe.light_angle_deg}°`"
         )
+
         yield AgentToken(content=summary)
 
         yield AgentResponse(
