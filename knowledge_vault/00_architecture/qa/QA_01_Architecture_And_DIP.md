@@ -241,3 +241,43 @@ stage: gold
     #   └── __init__.py     (统一对外暴露门面)
     ```
     *核心收益*：实现垂直切片高内聚，依赖方向严格单向指向底层稳定底座，组件具备零胶水独立打包与迁移能力。
+
+---
+
+### Q_13：为什么插件装配容器（如 `app/container.py`）和知识落盘适配器（如 `LocalMarkdownStorage`）必须通过“构造函数签名自省注入”与“跨层上下文显式传参”来消除隐式断链？
+
+- **归属档案**：[[QA_01_Architecture_And_DIP]]（粗粒度：方法论、架构原则 DIP、系统边界、模块依赖方向、全链路生命周期）
+- **核心疑惑**：为什么底层组件明明已经实现了自动扫描（`discover()`）和摘要生成（`slice_summary`），但在运行时却出现“新插件拿不到 `knowledge_engine` 依赖”或“落盘后的 L1 文件核心摘要依然显示默认占位符”的隐式断链？
+- **核心释义**：**声明式签名依赖注入（Signature-Based DI）与显式上下文桥接**是指组合根（Composition Root）通过 `inspect.signature` 动态匹配目标组件构造函数声明的依赖项，并在跨层数据转换边界（`GraphBatchContext`）显式聚合传递中间产物元数据，而非依赖硬编码传参或隐式约定。
+- **核心答案**：
+  1. **避免组合根成为扩展瓶颈**：在依赖倒置架构中，`app/container.py` 是全系统的唯一组合根。若在装配插件时硬编码 `spec.agent_cls(llm_client=llm)`，每当新增一个需要 `knowledge_engine` 或 `output_dir` 的垂直 Agent，就必须修改容器代码，破坏了插件自发现的开闭原则（OCP）。
+  2. **防止跨层数据桥接丢失字段**：`LLMLabelExtractor` 在 3.2 阶段将生成的 `slice_summary` 写入 `Labeling.rich_semantics`，而 `InformationArtifactWriter` 在 4.0 阶段从 `GraphBatchContext.info_summaries` 读取摘要。若 `LocalMarkdownStorage.build_batch_context` 未显式聚合该字段，上游计算结果就会在落盘边界静默丢失，导致 L1 卡片退化为默认占位符并丧失 50% 的摘要检索加权（`summary_bonus`）。
+- **真实正反例对比**：
+  - ❌ **反例（Anti-Pattern）**：
+    ```python
+    # 反例1（app/container.py）：硬编码实例化参数，新增插件无法获取可选依赖
+    registry.register_instance(spec.agent_cls(llm_client=llm))
+
+    # 反例2（local_markdown_storage.py）：构建 GraphBatchContext 时漏传 info_summaries
+    return GraphBatchContext(
+        trace_id=envelope.trace_id,
+        info_to_labels=info_to_labels,
+        # 漏传 info_summaries，导致 InformationArtifactWriter 永远读取到空字典 {}
+    )
+    ```
+    *死穴*：插件扩展被迫侵入核心容器代码；跨层元数据断链导致下游静默退化为占位文本且难以从报错日志直接察觉。
+  - ✅ **正例（Best Practice）**：
+    ```python
+    # 正例1（app/container.py）：基于 inspect.signature 按需匹配注入 shared_deps
+    sig = inspect.signature(spec.agent_cls.__init__)
+    init_kwargs = {"llm_client": llm}
+    for param_name in sig.parameters:
+        if param_name not in ("self", "llm_client") and param_name in extra_deps:
+            init_kwargs[param_name] = extra_deps[param_name]
+    registry.register_instance(spec.agent_cls(**init_kwargs))
+
+    # 正例2（local_markdown_storage.py）：在 build_batch_context 中显式聚合 slice_summary 回填
+    info_summaries[lbl.info_id] = summary
+    return GraphBatchContext(..., info_summaries=info_summaries)
+    ```
+    *核心收益*：新增任意依赖签名的业务 Agent 均实现“零改 `container.py` 自动装配”；跨层图谱元数据端到端无损闭环，L1 摘要渲染与检索加权全链路打通。
