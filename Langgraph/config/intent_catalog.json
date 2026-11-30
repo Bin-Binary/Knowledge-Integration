@@ -1,7 +1,8 @@
 {
   "command_map": {
     "/learn": "knowledge_learn",
-    "/plan": "complex_plan"
+    "/plan": "complex_plan",
+    "/art": "art_generate"
   },
   "fast_rules": [
     {
@@ -19,6 +20,14 @@
         "^学习一下[:：]?(?P<topic>.+)"
       ],
       "confidence": 0.96
+    },
+    {
+      "intent": "art_generate",
+      "patterns": [
+        "^(帮我)?(画|绘制|生成|创作)(一张|一幅|个)?.*(画|油画|插画|艺术图|海报|视觉图)",
+        "^/art\\s+(?P<prompt>.+)"
+      ],
+      "confidence": 0.95
     }
   ],
   "intents": [
@@ -41,6 +50,15 @@
       "intent": "complex_plan",
       "description": "需要拆解为多个关联子步骤、跨维度对比分析或具备先后依赖关系的复杂任务",
       "examples": ["制定一份完整的系统重构方案，先分析现状再给设计最后列迁移步骤"]
+    },
+    {
+      "intent": "art_generate",
+      "description": "用户要求根据情绪、意境或画面描述生成程序化艺术画作、油画或插画作品",
+      "examples": [
+        "画一张深夜独自站在雨后霓虹天桥上的高质感油画",
+        "用厚涂质感表现秋日黄昏的孤独与释然",
+        "帮我生成一幅具有高级感与情绪张力的抽象艺术插画"
+      ]
     }
   ]
 }
