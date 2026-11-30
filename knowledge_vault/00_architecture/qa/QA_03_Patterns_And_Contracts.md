@@ -275,3 +275,44 @@ stage: gold
         return suffix if suffix.isalnum() else ""
     ```
     *核心收益*：`schemas/` 核心视图层永远冻结稳定，“谁解析、谁声明格式”，新增任意领域采集器对视图层 100% 零侵入。
+
+---
+
+### Q_22：为什么垂直领域子 Agent（如 `ProceduralArtAgent`）必须收敛为“上下文消费 ➔ 领域 DSL 编译 ➔ 确定性引擎执行”三段式 SOP，且严禁在顶层 `AgentProtocol` 中体现这些步骤或过早抽取通用基类？
+
+- **归属档案**：[[QA_03_Patterns_And_Contracts]]（细粒度：标准抽象基类、设计模式、数据契约边界、接口签名与职责切分）
+- **核心疑惑**：当多个垂直领域子 Agent 都需要“查知识、调大模型转结构化参数、执行 Python 脚本”时，是否应该把这三步写进顶层 `AgentProtocol`、或者立刻抽取一个 `BaseDomainWorkerAgent` 基类、甚至让子 Agent 自己做多步规划与重试检视？
+- **核心释义**：**垂直领域原子执行器标准作业模型（Domain Worker SOP）**是指原子执行节点（`plannable=True`）严格剥离宏观任务拆解与重规划循环，专注于将抽象自然语言请求确定性编译为强类型领域契约（DSL）并交由纯代码引擎落地执行的内部实现范式。
+- **核心答案**：
+  1. **宏观编排与原子执行分离**：上层 `PlanAndSolveAgent` 与 `CatalogRouter` 已承担 DAG 任务拆解、异常 `replan` 重规划与前置检索。若子 Agent 内部再内置规划与检视循环，会导致上下层职责重叠与套娃死循环。
+  2. **接口隔离原则（ISP）与 YAGNI 原则**：`AgentProtocol` 是面向路由与网关的外部调度契约，`GeneralChatAgent`（纯对话）和 `PlanAndSolveAgent`（DAG 编排）根本不需要 DSL 编译与引擎执行，因此绝不能把三段式泄漏进 `AgentProtocol`；同时在仅有 1~2 个垂直 Agent 时应坚持“零继承、直接实现协议”，等积累到 3 个以上同构 Agent 出现明显样板重复时再抽可选基类。
+- **真实正反例对比**：
+  - ❌ **反例（Anti-Pattern）**：
+    ```python
+    # 反例1：把内部三段式步骤写进顶层外部协议（违背接口隔离原则）
+    class AgentProtocol(Protocol):
+        async def compile_dsl(self, ctx: RouteContext) -> Any: ...  # GeneralChatAgent 被迫实现无用方法
+        async def execute_engine(self, dsl: Any) -> str: ...
+
+    # 反例2：垂直子 Agent 忽略 context.rag_context 且自己内置重规划循环
+    class ProceduralArtAgent(AgentProtocol):
+        async def run(self, context: RouteContext, decision: RouteDecision):
+            plan = await self._planner.create_plan(...)  # 与上层 PlanAndSolveAgent 职责冲突
+    ```
+    *死穴*：顶层协议被垂直领域细节污染，非执行类 Agent 无法干净实现；子 Agent 重复检索并自带规划循环会造成 Token 浪费与控制流冲突。
+  - ✅ **正例（Best Practice）**：
+    ```python
+    # AgentProtocol 保持极简外部契约（agent_id / run / stream）
+    # ProceduralArtAgent 零继承实现三段式 SOP：
+    class ProceduralArtAgent(AgentProtocol):
+        async def _execute_with_stream(self, context: RouteContext, decision: RouteDecision):
+            # 1. 上下文消费优先，仅缺省时轻量兜底检索
+            aesthetic_ctx = context.rag_context or await self._fallback_retrieve()
+            # 2. 强类型领域 DSL 编译（私有 Schema 就近内聚在当前文件）
+            recipe = await self._llm.generate_structured(messages, _ProceduralPaintingRecipe)
+            # 3. 确定性引擎执行（CPU 密集型计算卸载至线程池，严禁阻塞事件循环）
+            saved_path = await asyncio.to_thread(_sync_render_painting, recipe, output_path, self._canvas_size)
+    ```
+    *核心收益*：顶层协议纯净稳定；垂直 Agent 职责单一、零继承无包袱，CPU 渲染完全不阻塞 Uvicorn 异步主循环。
+
+---
