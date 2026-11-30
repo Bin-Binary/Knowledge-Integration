@@ -234,3 +234,34 @@ Q_22：在 LangChain 适配器与本地正则清洗切面中，如何规避列�
         summary = m.group(1).strip() if m else None
     ```
     *核心收益*：实现真正的幂等增量刷新——源码正文与最新更改保持同步，同时历史沉淀的语义摘要与图谱拓扑零丢失。
+
+---
+
+### Q_28：为什么代码仓知识采集（如 `PythonSourceHandler`）必须执行“AST 区间吞并去重 + 相邻逻辑块贪心聚合”与“过滤易变配置参数”，而不能按单个小函数或单行常量逐条切片？
+
+- **归属档案**：[[QA_04_Micro_Tricks_And_Storage]]（精细粒度：微观代码技巧、特定算法、序列化/存储格式、防呆与边界防御细节）
+- **核心疑惑**：在将源码文件切分为 `Information`（L1）并送入大模型提取概念图谱（L2~L4）时，为什么精细的 AST 策略反而会导致推理超时、落盘文件爆炸和求解召回失败？
+- **核心释义**：**结构化区间吞并与语义块贪心聚合（Span Subsumption & Semantic Block Coalescing）**是指在 AST 采集后处理阶段，先剔除被父级函数/类完全包含的子级异常/日志碎片，再将相邻的短小常量与辅助函数按目标行数窗口（80~160 行）合并为高内聚逻辑单元的预处理算法。
+- **核心答案**：
+  1. **消除重复提取与本地推理调度放大**：多个 AST 子策略（`business_logic` + `exception_boundary`）扫描同一文件时，函数内部的 `try/guard/log` 会被重复切出，导致同一段代码被多次送入 LLM 评估与提取；同时单行全局常量（`const:Lxx`）若不合并，480 行脚本会切出 50~90 条碎片，在本地大模型单次调度耗时 20~30s 的场景下直接触发 `480s` 阶段超时，并生成上百个零散 Markdown 文件。
+  2. **防止碎片霸占检索 Top-K 名额与知识陈旧**：大量 1~2 行常量切片不仅提取不出 L2 概念（导致 L1 摘要为空），还会在 `storage.retrieve` 时挤占核心业务函数的召回名额；同时遵循“只记路径/机制、不记易变版本号与具体参数值”的提取红线，可防止知识图谱随配置变更快速腐化。
+- **真实正反例对比**：
+  - ❌ **反例（Anti-Pattern）**：
+    ```python
+    # 反例：直接将多个 AST 子策略产出的 RawChunk 拼在一起，不做区间去重与相邻聚合
+    raw_chunks = []
+    for strategy_fn in self._strategies:
+        raw_chunks.extend(strategy_fn(tree, lines, rel_path))
+    # 结果：一个 480 行脚本产生 92 条切片（含大量 1 行 const:L28 和函数内子碎片），组织耗时 >485s 超时崩溃
+    ```
+    *死穴*：推理请求数按碎片数量成倍放大，导致流水线超时、磁盘小文件爆炸，且召回时全捞出无意义的常量行。
+  - ✅ **正例（Best Practice）**：
+    ```python
+    # 1. data_model.py 中合并相邻常量区间（_merge_const_spans，max_gap=5）
+    # 2. python_source_handler.py 中先父子吞并去重，再按 80~160 行窗口贪心聚合相邻小函数
+    deduped = self._deduplicate_sub_chunks(raw_chunks)
+    coalesced = self._coalesce_adjacent_chunks(deduped, lines)
+    ```
+    *核心收益*：480 行 Python 脚本精准收敛为 **7 个高密度逻辑块**（19 个架构级概念、1 个完整本体），组织流水线总耗时从 `485s` 骤降至 **`92s`**，落盘文件数减少 75%，为多文件代码仓学习奠定性能基线。
+
+---
