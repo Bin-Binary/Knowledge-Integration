@@ -13,3 +13,4 @@ typing-extensions
 uvicorn
 qdrant-client 
 pyyaml
+pillow
