@@ -1,0 +1,304 @@
+# 结构唯一来源。维护者维护本文件；团队只维护 templates/*.template.md。
+# 改落点/视图/lint/枚举 → 改这里一处即可。可读视图：`node okl.mjs describe [types|views|shapes|tree]`。
+schema:
+  requiredFrontmatter: [title, type, repo, created, updated, confidence, status, sources]
+  confidence: [high, medium, low]
+  status: [active, partial, draft, deprecated]
+
+types:
+  use-case:
+    template: use-case
+    target: global/use-cases/{title}.md
+    view: usecase
+    summary: 跨仓端到端业务场景，编排 + 链接为主
+  domain:
+    template: domain
+    target: global/domains/{title}.md
+    view: logical
+    summary: 业务域概念字典
+  contract:
+    template: contract
+    target: global/contracts/{title}.md
+    view: contract
+    summary: 跨边界契约，定义一次被多 flow 引用
+    linkage:
+      - needLink: [repos/]
+        message: Contract page should link producer or consumer repo pages, submodule pages, or flow pages
+  overview:
+    template: overview
+    target: repos/{repo}/overview.md
+    view: development
+    summary: 模块定义、职责边界、上下文
+  constraints:
+    template: constraints
+    target: repos/{repo}/constraints.md
+    view: development
+    summary: 设计约束与原则
+  architecture:
+    template: architecture
+    target: repos/{repo}/architecture.md
+    view: logical
+    summary: 仓库逻辑视图 + 路由 + 架构图
+  glossary:
+    template: glossary
+    target: repos/{repo}/glossary.md
+    view: logical
+    summary: 仓内术语→链接索引
+  system-architecture:
+    template: system-architecture
+    target: global/architecture/system-architecture.md
+    view: logical
+    summary: 系统级架构叙事，每次 ingest 收尾综合重写
+  api-surface:
+    template: api-surface
+    target: repos/{repo}/api-surface.md
+    view: contract
+    summary: 仓内对外接口面
+  api-depend:
+    template: api-depend
+    target: repos/{repo}/api-depend.md
+    view: contract
+    summary: 本仓依赖外部接口
+  data-model:
+    template: data-models
+    target: repos/{repo}/data-models.md
+    view: development
+    summary: 仓内核心数据结构
+  specifications:
+    template: specifications
+    target: repos/{repo}/specifications.md
+    view: development
+    summary: 规格/可配置项/特性开关
+  resource-analysis:
+    template: resource-analysis
+    target: repos/{repo}/resource-analysis.md
+    view: development
+    summary: 资源占用分析
+  human-interfaces:
+    template: human-interfaces
+    target: repos/{repo}/human-interfaces.md
+    view: runtime
+    summary: 人机接口（CLI/MIB/SNMP）
+  candidate:
+    template: candidate-flow
+    target: repos/{repo}/candidate-flow.md
+    view: runtime
+    summary: 全量已识别流程清单（自动深挖进度）
+  candidate-flow:
+    template: candidate-flow
+    target: repos/{repo}/candidate-flow.md
+    view: runtime
+    pageType: candidate              # scaffold candidate-flow（ingest 在用）产出的页面 type: candidate
+    summary: candidate 的文件名别名（scaffold candidate-flow）
+  coverage:
+    template: coverage
+    target: global/architecture/coverage.md
+    view: meta
+    summary: 工作区覆盖记录（唯一、只追加）
+  extra:
+    template: extra
+    target: global/extra/{title}.md
+    view: meta
+    summary: 不属于标准页型的补充页
+  repo-usecase:
+    template: repo-usecase
+    target: repos/{repo}/usecases/{title}.md
+    view: usecase
+    summary: 每个行为场景一个文件
+  submodule:
+    view: development
+    summary: 仓内子模块细节，一主题一文件夹六件套（主锚 overview）
+    members:
+      overview:
+        template: submodule/overview
+        target: repos/{repo}/submodules/{topic}/overview.md
+      api-both:
+        template: submodule/api-both
+        target: repos/{repo}/submodules/{topic}/api-both.md
+      feature-coupling:
+        template: submodule/feature-coupling
+        target: repos/{repo}/submodules/{topic}/feature-coupling.md
+      state-transition:
+        template: submodule/state-transition
+        target: repos/{repo}/submodules/{topic}/state-transition.md
+      constrains:
+        template: constraints
+        target: repos/{repo}/submodules/{topic}/constrains.md
+      data-models:
+        template: data-models
+        target: repos/{repo}/submodules/{topic}/data-models.md
+  flow:                              # 复合型：六件套，每个成员各有自己的 template+target
+    view: runtime
+    summary: deep-analysis 深流程产物，一文件夹六件
+    linkage:
+      - needField: domain
+        message: Flow page is missing domain metadata
+      - needLink: [global/contracts/, /submodules/, /overview]
+        message: Flow page should link related contracts, submodules, or repo overview
+    members:
+      调用树:
+        template: flow/调用树
+        target: repos/{repo}/flows/{topic}/调用树.md
+      主干流程:
+        template: flow/主干流程
+        target: repos/{repo}/flows/{topic}/主干流程.md
+      分支主题:
+        template: flow/分支主题
+        target: repos/{repo}/flows/{topic}/分支主题.md
+      跨边界数据流:
+        template: flow/跨边界数据流
+        target: repos/{repo}/flows/{topic}/跨边界数据流.md
+      数据结构:
+        template: flow/数据结构
+        target: repos/{repo}/flows/{topic}/数据结构.md
+      自查报告:
+        template: flow/自查报告
+        target: repos/{repo}/flows/{topic}/自查报告.md
+  risk:
+    template: null
+    target: null
+    view: runtime
+  index:
+    template: index
+    target: index.md
+    view: meta
+    summary: 知识库全貌预览，每次 ingest 后综合重写的导览叙事
+  log:
+    template: null
+    target: log.md
+    view: meta
+    summary: 知识库操作流水（只追加）
+
+# ── 流程编排:阶段声明式注册,执行器(pipeline status/next)按 requires DAG 驱动 ──
+# 每 stage:id / produces(产物落点,占位 {repo}{topic}) / requires(依赖) /
+#   instructions(指导文件列表) / tracks(追踪表) / done(完成判定)。
+# instructions 按顺序拼接后的正文只写这步动作;结构/字段/约束引用 authoring/references。
+pipelines:
+  ingest:
+    description: 首次仓库分析,先建广度再补深度
+    stages:
+      - id: terrain
+        produces: [repos/{repo}/overview.md, repos/{repo}/architecture.md]
+        instructions:
+          - pipelines/general/input-consume.md
+          - pipelines/ingest/terrain.md
+        requires: []
+        done:
+          exists: produces
+      - id: submodules
+        produces:
+          - repos/{repo}/submodules/{submodule}/overview.md
+          - repos/{repo}/submodules/{submodule}/api-both.md
+          - repos/{repo}/submodules/{submodule}/feature-coupling.md
+          - repos/{repo}/submodules/{submodule}/constrains.md
+          - repos/{repo}/submodules/{submodule}/data-models.md
+          - repos/{repo}/submodules/{submodule}/state-transition.md
+        optionals:
+          - repos/{repo}/submodules/{submodule}/state-transition.md
+          - repos/{repo}/submodules/{submodule}/feature-coupling.md
+        instructions:
+          - pipelines/general/input-consume.md
+          - pipelines/ingest/submodules.md
+        requires: [terrain]
+        done:
+          exists: produces
+      - id: candidate-flows
+        produces: [repos/{repo}/candidate-flow.md]
+        instructions: [pipelines/ingest/candidate-flows.md]
+        requires: [submodules]
+        done:
+          exists: produces
+      - id: repo-usecases
+        instructions: [pipelines/ingest/repo-usecases.md]
+        requires: [candidate-flows]
+        done:
+          instructionSelfReport: true
+      - id: supplements
+        produces:
+          - repos/{repo}/glossary.md
+          - repos/{repo}/api-surface.md
+          - repos/{repo}/api-depend.md
+          - repos/{repo}/data-models.md
+          - repos/{repo}/specifications.md
+          - repos/{repo}/constraints.md
+          - repos/{repo}/resource-analysis.md
+          - repos/{repo}/human-interfaces.md
+        instructions:
+          - pipelines/general/input-consume.md
+          - pipelines/ingest/supplements.md
+        requires: [repo-usecases]
+        done:
+          exists: produces
+      - id: global-relate
+        instructions: [pipelines/ingest/global-relate.md]
+        requires: [submodules, supplements, repo-usecases]
+        done:
+          instructionSelfReport: true
+      - id: backlinks
+        instructions: [pipelines/ingest/backlinks.md]
+        requires: [global-relate]
+        done:
+          instructionSelfReport: true
+      - id: coverage
+        produces: [global/architecture/coverage.md]
+        instructions: [pipelines/ingest/coverage.md]
+        requires: [global-relate]
+        done:
+          exists: produces
+      - id: deep-dive
+        instructions: [pipelines/ingest/deep-dive.md]
+        requires: [candidate-flows, coverage, backlinks]
+        foreach: candidate-flow
+        runs: deep-analysis
+        tracks: repos/{repo}/candidate-flow.md
+        done:
+          tracksAllComplete: 已深挖
+          tracksEachProduces: deep-analysis
+      - id: global-synthesis
+        produces:
+          - index.md
+          - global/architecture/system-architecture.md
+        instructions: [pipelines/ingest/global-synthesis.md]
+        requires: [deep-dive]
+        done:
+          exists: produces
+          instructionSelfReport: true
+  deep-analysis:
+    description: 单个函数或流程的详尽追踪
+    stages:
+      - id: call-tree
+        produces: [repos/{repo}/flows/{topic}/调用树.md]
+        instructions: [pipelines/deep-analysis/call-tree.md]
+        requires: []
+        done:
+          exists: produces
+      - id: main-flow
+        produces: [repos/{repo}/flows/{topic}/主干流程.md]
+        instructions: [pipelines/deep-analysis/main-flow.md]
+        requires: [call-tree]
+        done:
+          exists: produces
+      - id: branches
+        produces: [repos/{repo}/flows/{topic}/分支主题.md]
+        instructions: [pipelines/deep-analysis/branches.md]
+        requires: [main-flow]
+        done:
+          exists: produces
+      - id: cross-boundary
+        produces: [repos/{repo}/flows/{topic}/跨边界数据流.md]
+        instructions: [pipelines/deep-analysis/cross-boundary.md]
+        requires: [branches]
+        done:
+          exists: produces
+      - id: data-structures
+        produces: [repos/{repo}/flows/{topic}/数据结构.md]
+        instructions: [pipelines/deep-analysis/data-structures.md]
+        requires: [cross-boundary]
+        done:
+          exists: produces
+      - id: self-check
+        produces: [repos/{repo}/flows/{topic}/自查报告.md]
+        instructions: [pipelines/deep-analysis/self-check.md]
+        requires: [data-structures]
+        done:
+          exists: produces
