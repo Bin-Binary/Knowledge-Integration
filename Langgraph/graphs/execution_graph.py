@@ -88,7 +88,6 @@ def _handle_execution_error(
         "recovery_outcome": None,
     }
 
-
 def create_execution_node(
     resolver: AgentResolverProtocol,
     map_exception: ExceptionMapperProtocol,
