@@ -1,17 +1,18 @@
 # /infra/middlewares/local_json_healer.py
 import json
 import re
-from typing import Any, AsyncIterator, Dict, List, Optional, Type, TypeVar
-from pydantic import BaseModel
+from typing import Any, AsyncIterator, Dict, List, Optional, Type, TypeVar, Sequence
+from pydantic import BaseModel, ValidationError
 
 from protocols import StreamingLLMProtocol, StructuredLLMProtocol
 from infra.exceptions import StructuredOutputError
+from protocols.llm import ToolCallingLLMProtocol
 
 T = TypeVar("T", bound=BaseModel)
 _MARKDOWN_JSON_RE = re.compile(r"```(?:json)?\s*([\s\(\S\)]*?)\s*```", re.IGNORECASE)
 
 
-class LocalJsonHealerMiddleware(StructuredLLMProtocol, StreamingLLMProtocol):
+class LocalJsonHealerMiddleware(StructuredLLMProtocol, StreamingLLMProtocol, ToolCallingLLMProtocol):
     """切面 2：拦截 StructuredOutputError 并执行零延迟 L1 本地格式清洗（直接实现协议，零基类继承）"""
 
     def __init__(self, inner: Any) -> None:
@@ -46,6 +47,14 @@ class LocalJsonHealerMiddleware(StructuredLLMProtocol, StreamingLLMProtocol):
                 continue
         return None
 
+    async def generate_with_tools(
+        self,
+        messages: Sequence[Any],
+        tools: Sequence[Any],
+        **kwargs: Any,
+    ) -> Any:
+        return await self._inner.generate_with_tools(messages, tools, **kwargs)
+
     async def generate_structured(
         self,
         messages: List[Dict[str, str]],
@@ -54,11 +63,15 @@ class LocalJsonHealerMiddleware(StructuredLLMProtocol, StreamingLLMProtocol):
     ) -> T:
         try:
             return await self._inner.generate_structured(messages, response_schema, **kwargs)
-        except StructuredOutputError as err:
-            healed = self._try_heal(err.raw_output, response_schema)
+        except (StructuredOutputError, ValidationError) as err:
+            raw = getattr(err, "raw_output", None)
+            if raw is None and isinstance(err, ValidationError):
+                raw = next((e["input"] for e in err.errors() if isinstance(e.get("input"), str)), None)
+            healed = self._try_heal(raw, response_schema)
             if healed is not None:
                 return healed
             raise
+
 
     async def astream_text(
         self,
