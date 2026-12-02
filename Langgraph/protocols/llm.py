@@ -1,5 +1,5 @@
 # protocols/llm.py
-from typing import Protocol, runtime_checkable, AsyncIterator, Type, TypeVar, List, Dict, Any
+from typing import Protocol, runtime_checkable, AsyncIterator, Type, TypeVar, List, Dict, Any, Sequence
 from pydantic import BaseModel
 
 T = TypeVar("T", bound=BaseModel)
@@ -32,4 +32,17 @@ class StreamingLLMProtocol(Protocol):
         messages: List[Dict[str, str]],
         **kwargs: Any,
     ) -> AsyncIterator[str]:
+        ...        
+
+@runtime_checkable
+class ToolCallingLLMProtocol(Protocol):
+    """工具调用大模型协议：支持绑定工具清单并执行单轮 Function Calling 推理"""
+
+    async def generate_with_tools(
+        self,
+        messages: Sequence[Any],
+        tools: Sequence[Any],
+        **kwargs: Any,
+    ) -> Any:
+        """异步绑定工具并执行单轮推理，返回包含 tool_calls 或最终文本的 AIMessage"""
         ...        
