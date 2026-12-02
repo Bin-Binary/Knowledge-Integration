@@ -21,6 +21,15 @@ from .exceptions import(
     
 )
 
+from .skills import(
+    SkillCatalog,
+    ScriptToolFactory,
+)
+
+from .mcp import(
+    McpClientManager,
+)
+
 __all__ = [
     # 观测组件
     "bind_observability_context", 
@@ -36,5 +45,10 @@ __all__ = [
     "StructuredOutputError",
     "KnowledgePipelineError",
     "ModelServiceUnavailableError",
+    # 外部扩展 - 技能
+    "SkillCatalog",
+    "ScriptToolFactory",
+    # 外部扩展 - MCP
+    "McpClientManager",
     
 ]
