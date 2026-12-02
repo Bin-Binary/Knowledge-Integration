@@ -1,7 +1,6 @@
 # /graphs/master_graph.py
-import inspect
 import logging
-from typing import Any, Callable, Literal, Optional
+from typing import Any, Literal, Optional, Sequence
 from langgraph.graph import StateGraph, START, END
 from langgraph.graph.state import CompiledStateGraph
 
@@ -11,203 +10,101 @@ from protocols import (
     ExceptionRecoveryProtocol,
     IntentRecognizerProtocol,
     RouterProtocol,
-    ContextWindowGuardProtocol,
-    MemoryCommitterProtocol,  
-    HumanApprovalGateProtocol,  
 )
-from components.internal_knowledge import InternalKnowledgeEngineProtocol
-from schemas import(
-    TargetDomain,
-    RouteDecision,
-
-) 
+from schemas import TargetDomain
 from infra import log_execution
 from graphs.state import MasterAgentState
 from graphs.intent_graph import create_intent_node
 from graphs.routing_graph import create_routing_node
-from graphs.knowledge_graph import build_knowledge_domain_subgraph
 from graphs.execution_graph import (
     create_execution_node,
     create_streaming_execution_node,
 )
 from graphs.recovery_graph import create_recovery_node
-from graphs.persistence_graph import (
-    create_context_guard_node,
-    create_memory_commit_node,
-)
-from graphs.governance_graph import create_approval_gate_node
-
+from graphs.guards import wrap_recovery_node, DEFAULT_MAX_RECOVERY_ATTEMPTS
+from graphs.middlewares import GraphMiddlewareProtocol, compose_middlewares
 
 logger = logging.getLogger(__name__)
 
-# 核心与扩展节点常量标识
-CONTEXT_GUARD_NODE = "context_guard"
+# 永久 4+1 核心节点标识
 INTENT_NODE = "intent_recognition"
 ROUTING_NODE = "routing"
-KNOWLEDGE_NODE = TargetDomain.KNOWLEDGE.value
-APPROVAL_GATE_NODE = "approval_gate"
 EXECUTION_NODE = TargetDomain.EXECUTION.value
 RECOVERY_NODE = "recovery_node"
-MEMORY_COMMIT_NODE = "memory_commit"
-
-# 默认最大自愈重试次数（防底层节点未计数导致的死循环）
-DEFAULT_MAX_RECOVERY_ATTEMPTS = 3
 
 
-def _resolve_post_routing_stage(
-    decision: RouteDecision,
-    has_knowledge: bool,
-    has_approval_gate: bool,
-) -> str:
-    """统一路由下游阶段决策：知识子图优先 -> 其次审批门禁 -> 最终执行节点"""
-    if has_knowledge and not decision.should_skip_knowledge:
-        return KNOWLEDGE_NODE
-    if has_approval_gate:
-        return APPROVAL_GATE_NODE
-    return EXECUTION_NODE
-
-
-@log_execution("route_after_context_guard", level=logging.DEBUG)
-def _route_after_context_guard(
+def _route_after_intent(
     state: MasterAgentState,
-) -> Literal["recovery_node", "intent_recognition", "finish_flow"]:
-    """上下文守卫出口边：拦截预处理异常或超限终止"""
+) -> Literal["recovery_node", "routing", "__end__"]:
+    """意图节点出口（含 entry_middlewares 拦截出口）：异常转自愈，终止态直达 END，正常进路由"""
     if state.get("failure_context") is not None:
         return RECOVERY_NODE
     if state.get("is_terminal", False):
-        return "finish_flow"
-    return INTENT_NODE
-
-
-@log_execution("route_after_intent", level=logging.DEBUG)
-def _route_after_intent(
-    state: MasterAgentState,
-) -> Literal["recovery_node", "routing"]:
-    """意图识别出口边：异常转自愈，其余一律进入路由调度"""
-    if state.get("failure_context") is not None:
-        return RECOVERY_NODE
+        return END
     return ROUTING_NODE
 
 
-@log_execution("route_after_execution", level=logging.DEBUG)
-def _route_after_execution(
+def _route_after_routing(
     state: MasterAgentState,
-) -> Literal["recovery_node", "finish_flow"]:
-    """执行节点出口边：捕获执行期未自愈异常时转入自愈，否则进入收尾阶段"""
+) -> Literal["recovery_node", "execution", "__end__"]:
+    """路由节点出口：异常转自愈，终止态直达 END，正常进入多态执行层"""
     if state.get("failure_context") is not None:
         return RECOVERY_NODE
-    return "finish_flow"
+    if state.get("is_terminal", False):
+        return END
+    if state.get("route_decision") is None:
+        return RECOVERY_NODE
+    return EXECUTION_NODE
 
 
-def _wrap_recovery_node(
-    raw_node: Callable[[MasterAgentState], Any],
-    max_attempts: int = DEFAULT_MAX_RECOVERY_ATTEMPTS,
-) -> Callable[[MasterAgentState], Any]:
+def _route_after_execution(
+    state: MasterAgentState,
+) -> Literal["recovery_node", "__end__"]:
+    """执行节点出口（含 execution_middlewares 拦截出口）：异常转自愈，其余正常结束"""
+    if state.get("failure_context") is not None:
+        return RECOVERY_NODE
+    return END
+
+
+def _route_after_recovery(
+    state: MasterAgentState,
+) -> Literal["intent_recognition", "routing", "execution", "__end__"]:
     """
-    【风险修复 1】自愈节点状态防火墙（兼容同步 / 异步节点）：
-    1. 记录原故障节点快照 _last_failed_node 后强制清理 failure_context，防止下游重试死循环；
-    2. 在编排层兜底熔断超过最大重试次数的自愈循环。
+    自愈节点统一出口：
+    - 若自愈已直接还原出目标业务产物 (recovered_data is not None)，推进到下一阶段；
+    - 若仅恢复外部运行环境 (recovered_data is None)，重放原故障节点；
+    - 若无法自愈或触发熔断 (is_terminal=True)，安全终止。
     """
+    outcome = state.get("recovery_outcome")
+    if (
+        outcome is None
+        or not getattr(outcome, "is_recovered", False)
+        or state.get("is_terminal", False)
+    ):
+        return END
 
-    def _post_process(
-        state: MasterAgentState,
-        raw_result: Any,
-        attempts: int,
-        last_failed_node: Optional[str],
-    ) -> dict[str, Any]:
-        update = dict(raw_result or {})
-        merged_state = {**state, **update}
-        outcome = merged_state.get("recovery_outcome")
+    raw_failed = state.get("_last_failed_node") or ""
 
-        if last_failed_node is not None:
-            update["_last_failed_node"] = last_failed_node
+    # 归一化前缀：子执行器与执行中间件均归属 EXECUTION_NODE；入口中间件归属 INTENT_NODE
+    if raw_failed.startswith(("agent_execution:", "middleware:knowledge_rag", "middleware:route_approval", "middleware:memory_commit")):
+        normalized_node = EXECUTION_NODE
+    elif raw_failed.startswith("middleware:"):
+        normalized_node = INTENT_NODE
+    else:
+        normalized_node = raw_failed
 
-        if outcome is not None and getattr(outcome, "is_recovered", False):
-            update["failure_context"] = None
+    # 情况 A：自愈插件已直接还原出该阶段的合法产物 -> 直接推进至下一阶段
+    if getattr(outcome, "recovered_data", None) is not None:
+        if normalized_node == INTENT_NODE:
+            return ROUTING_NODE
+        if normalized_node == ROUTING_NODE:
+            return EXECUTION_NODE
 
-        update["_recovery_attempts"] = attempts
-        return update
+    # 情况 B：仅恢复外部环境（无 recovered_data）-> 重放原故障阶段
+    if normalized_node in (INTENT_NODE, ROUTING_NODE, EXECUTION_NODE):
+        return normalized_node  # type: ignore[return-value]
 
-    if inspect.iscoroutinefunction(raw_node):
-
-        async def _async_guarded_recovery(state: MasterAgentState) -> dict[str, Any]:
-            attempts = int(state.get("_recovery_attempts", 0)) + 1
-            if attempts > max_attempts:
-                logger.error(
-                    "Max recovery attempts (%d) exceeded; forcing terminal termination.",
-                    max_attempts,
-                )
-                return {"_recovery_attempts": attempts, "is_terminal": True}
-
-            orig_failure = state.get("failure_context")
-            last_failed_stage = (
-                getattr(orig_failure, "failed_stage", None)
-                or getattr(orig_failure, "failed_node", None)
-                if orig_failure
-                else None
-            )
-            raw_result = await raw_node(state)
-            return _post_process(state, raw_result, attempts, last_failed_stage)
-
-        return _async_guarded_recovery
-
-    def _sync_guarded_recovery(state: MasterAgentState) -> dict[str, Any]:
-        attempts = int(state.get("_recovery_attempts", 0)) + 1
-        if attempts > max_attempts:
-            logger.error(
-                "Max recovery attempts (%d) exceeded; forcing terminal termination.",
-                max_attempts,
-            )
-            return {"_recovery_attempts": attempts, "is_terminal": True}
-
-        orig_failure = state.get("failure_context")
-        last_failed_stage = (
-            getattr(orig_failure, "failed_stage", None)
-            or getattr(orig_failure, "failed_node", None)
-            if orig_failure
-            else None
-        )
-        raw_result = raw_node(state)
-        return _post_process(state, raw_result, attempts, last_failed_stage)
-
-    return _sync_guarded_recovery
-
-
-def _wrap_memory_commit_node(
-    raw_node: Callable[[MasterAgentState], Any],
-) -> Callable[[MasterAgentState], Any]:
-    """
-    【风险修复 2】记忆提交幂等门禁（兼容同步 / 异步节点）：
-    当流程因未恢复异常、审批拒绝或参数缺失提前终止且无有效回复时，跳过记忆持久化，避免写入半成品脏数据。
-    """
-
-    def _should_skip(state: MasterAgentState) -> bool:
-        has_unresolved_error = state.get("failure_context") is not None
-        is_aborted_without_response = (
-            state.get("is_terminal", False) and not state.get("final_response")
-        )
-        if has_unresolved_error or is_aborted_without_response:
-            logger.warning(
-                "Skipping memory_commit due to unresolved error or empty terminal state."
-            )
-            return True
-        return False
-
-    if inspect.iscoroutinefunction(raw_node):
-
-        async def _async_guarded_memory_commit(state: MasterAgentState) -> dict[str, Any]:
-            if _should_skip(state):
-                return {}
-            return await raw_node(state)
-
-        return _async_guarded_memory_commit
-
-    def _sync_guarded_memory_commit(state: MasterAgentState) -> dict[str, Any]:
-        if _should_skip(state):
-            return {}
-        return raw_node(state)
-
-    return _sync_guarded_memory_commit
+    return END
 
 
 @log_execution("build_master_agent_graph")
@@ -217,250 +114,89 @@ def build_master_agent_graph(
     agent_resolver: AgentResolverProtocol,
     recovery_manager: ExceptionRecoveryProtocol,
     map_exception: ExceptionMapperProtocol,
-    knowledge_engine: Optional[InternalKnowledgeEngineProtocol] = None,
-    context_guard: Optional[ContextWindowGuardProtocol] = None,
-    approval_gate: Optional[HumanApprovalGateProtocol] = None,
-    memory_committer: Optional[MemoryCommitterProtocol] = None,
+    entry_middlewares: Sequence[GraphMiddlewareProtocol] = (),
+    execution_middlewares: Sequence[GraphMiddlewareProtocol] = (),
     checkpointer: Optional[Any] = None,
     max_recovery_attempts: int = DEFAULT_MAX_RECOVERY_ATTEMPTS,
-    enable_streaming: bool = False, 
-    knowledge_max_iterations: int = 3,
+    enable_streaming: bool = False,
 ) -> CompiledStateGraph:
     """
-    【封版】生产环境主控状态图构建器（全依赖倒置 + 正交热插拔扩展槽 + 状态防火墙）：
-    拓扑主干：
-    START -> [context_guard] -> intent_recognition -> routing
-          -> [knowledge] -> [approval_gate] -> execution -> [memory_commit] -> END
+    【封版】4+1 极简主控状态图构建器（全依赖倒置 + 洋葱模型中间件扩展槽）：
+    永久固定拓扑：
+    START -> [entry_middlewares] intent_recognition -> routing
+          -> [execution_middlewares] execution -> END
+          (任意阶段/中间件异常 -> recovery_node 自愈闭环)
     """
     workflow = StateGraph(MasterAgentState)
 
-    has_knowledge = knowledge_engine is not None
-    has_context_guard = context_guard is not None
-    has_approval_gate = approval_gate is not None
-    has_memory_committer = memory_committer is not None
-
-    # 1. 注册核心与扩展节点（全协议依赖注入）
-    if has_context_guard:
-        workflow.add_node(
-            CONTEXT_GUARD_NODE,
-            create_context_guard_node(context_guard, map_exception=map_exception),
-        )
-
-    workflow.add_node(
-        INTENT_NODE,
-        create_intent_node(intent_recognizer, map_exception=map_exception),
-    )
-    workflow.add_node(
-        ROUTING_NODE,
-        create_routing_node(router, map_exception=map_exception),
-    )
-
-    if has_knowledge:
-        workflow.add_node(
-            KNOWLEDGE_NODE,
-            build_knowledge_domain_subgraph(
-                engine=knowledge_engine,
-                map_exception=map_exception,
-                max_iterations=knowledge_max_iterations
-            ),
-        )
-
-    if has_approval_gate:
-        workflow.add_node(
-            APPROVAL_GATE_NODE,
-            create_approval_gate_node(approval_gate, map_exception=map_exception),
-        )
-
-    execution_node = (
+    raw_intent_node = create_intent_node(intent_recognizer, map_exception=map_exception)
+    raw_routing_node = create_routing_node(router, map_exception=map_exception)
+    raw_execution_node = (
         create_streaming_execution_node(agent_resolver, map_exception=map_exception)
         if enable_streaming
         else create_execution_node(agent_resolver, map_exception=map_exception)
     )
-    workflow.add_node(EXECUTION_NODE, execution_node)
 
+    # 挂载洋葱中间件管线（内置统一异常边界与 GraphInterrupt 放行）
+    wrapped_intent_node = compose_middlewares(
+        raw_intent_node, entry_middlewares, map_exception=map_exception
+    )
+    wrapped_execution_node = compose_middlewares(
+        raw_execution_node, execution_middlewares, map_exception=map_exception
+    )
+
+    workflow.add_node(INTENT_NODE, wrapped_intent_node)
+    workflow.add_node(ROUTING_NODE, raw_routing_node)
+    workflow.add_node(EXECUTION_NODE, wrapped_execution_node)
     workflow.add_node(
         RECOVERY_NODE,
-        _wrap_recovery_node(
+        wrap_recovery_node(
             create_recovery_node(recovery_manager),
             max_attempts=max_recovery_attempts,
         ),
     )
 
-    if has_memory_committer:
-        workflow.add_node(
-            MEMORY_COMMIT_NODE,
-            _wrap_memory_commit_node(
-                create_memory_commit_node(memory_committer, map_exception=map_exception)
-            ),
-        )
+    # 永久固定的 4+1 拓扑连边
+    workflow.add_edge(START, INTENT_NODE)
 
-    # 2. 拓扑连边：入口与上下文守卫
-    finish_target = MEMORY_COMMIT_NODE if has_memory_committer else END
-
-    if has_context_guard:
-        workflow.add_edge(START, CONTEXT_GUARD_NODE)
-        workflow.add_conditional_edges(
-            CONTEXT_GUARD_NODE,
-            _route_after_context_guard,
-            {
-                RECOVERY_NODE: RECOVERY_NODE,
-                INTENT_NODE: INTENT_NODE,
-                "finish_flow": finish_target,
-            },
-        )
-    else:
-        workflow.add_edge(START, INTENT_NODE)
-
-    # 3. 意图识别 -> 路由调度
     workflow.add_conditional_edges(
         INTENT_NODE,
         _route_after_intent,
         {
             RECOVERY_NODE: RECOVERY_NODE,
             ROUTING_NODE: ROUTING_NODE,
+            END: END,
         },
     )
 
-    # 4. 路由下游动态分发（知识子图 / 审批门禁 / 执行节点 / 自愈 / 收尾）
-    def _route_after_routing(state: MasterAgentState) -> str:
-        if state.get("failure_context") is not None:
-            return RECOVERY_NODE
-        if state.get("is_terminal", False):
-            return "finish_flow"
+    workflow.add_conditional_edges(
+        ROUTING_NODE,
+        _route_after_routing,
+        {
+            RECOVERY_NODE: RECOVERY_NODE,
+            EXECUTION_NODE: EXECUTION_NODE,
+            END: END,
+        },
+    )
 
-        decision: Optional[RouteDecision] = state.get("route_decision")
-        if decision is None:
-            return RECOVERY_NODE
-
-        return _resolve_post_routing_stage(
-            decision,
-            has_knowledge=has_knowledge,
-            has_approval_gate=has_approval_gate,
-        )
-
-    routing_targets: dict[str, str] = {
-        RECOVERY_NODE: RECOVERY_NODE,
-        EXECUTION_NODE: EXECUTION_NODE,
-        "finish_flow": finish_target,
-    }
-    if has_knowledge:
-        routing_targets[KNOWLEDGE_NODE] = KNOWLEDGE_NODE
-    if has_approval_gate:
-        routing_targets[APPROVAL_GATE_NODE] = APPROVAL_GATE_NODE
-
-    workflow.add_conditional_edges(ROUTING_NODE, _route_after_routing, routing_targets)
-
-    # 5. 知识子图出口边
-    if has_knowledge:
-        post_knowledge_target = APPROVAL_GATE_NODE if has_approval_gate else EXECUTION_NODE
-
-        def _route_after_knowledge(state: MasterAgentState) -> str:
-            if state.get("failure_context") is not None:
-                return RECOVERY_NODE
-            if state.get("is_terminal", False):
-                return "finish_flow"
-            # 【风险修复 3】学习模式（deep_learn）已产出 final_response，直接收尾；
-            # 仅检索模式（fast_retrieve）产出 rag_context 供下游 agent 消费时才继续走执行节点。
-            if state.get("final_response"):
-                return "finish_flow"
-            return post_knowledge_target
-
-        workflow.add_conditional_edges(
-            KNOWLEDGE_NODE,
-            _route_after_knowledge,
-            {
-                RECOVERY_NODE: RECOVERY_NODE,
-                post_knowledge_target: post_knowledge_target,
-                "finish_flow": finish_target,
-            },
-        )
-
-    # 6. 审批门禁出口边
-    if has_approval_gate:
-
-        def _route_after_approval(state: MasterAgentState) -> str:
-            if state.get("failure_context") is not None:
-                return RECOVERY_NODE
-            if state.get("is_terminal", False):
-                return "finish_flow"
-            return EXECUTION_NODE
-
-        workflow.add_conditional_edges(
-            APPROVAL_GATE_NODE,
-            _route_after_approval,
-            {
-                RECOVERY_NODE: RECOVERY_NODE,
-                EXECUTION_NODE: EXECUTION_NODE,
-                "finish_flow": finish_target,
-            },
-        )
-
-    # 7. 执行节点出口边
     workflow.add_conditional_edges(
         EXECUTION_NODE,
         _route_after_execution,
         {
             RECOVERY_NODE: RECOVERY_NODE,
-            "finish_flow": finish_target,
+            END: END,
         },
     )
 
-    # 8. 自愈节点出口边：
-    # - 若已直接还原出目标产物 (recovered_data is not None)，直接推进到该阶段的下一站！
-    # - 若仅修复了外部环境未产出血统数据 (recovered_data is None)，才重放原故障节点。
-    post_recovery_targets: dict[str, str] = {
-        INTENT_NODE: INTENT_NODE,
-        ROUTING_NODE: ROUTING_NODE,
-        EXECUTION_NODE: EXECUTION_NODE,
-        "finish_flow": finish_target,
-    }
-    if has_context_guard:
-        post_recovery_targets[CONTEXT_GUARD_NODE] = CONTEXT_GUARD_NODE
-    if has_knowledge:
-        post_recovery_targets[KNOWLEDGE_NODE] = KNOWLEDGE_NODE
-    if has_approval_gate:
-        post_recovery_targets[APPROVAL_GATE_NODE] = APPROVAL_GATE_NODE
-
-    # 定义各阶段自愈产出血统结果后的“下一站推进映射”
-    advance_stage_map: dict[str, str] = {
-        CONTEXT_GUARD_NODE: INTENT_NODE,
-        INTENT_NODE: ROUTING_NODE,
-        ROUTING_NODE: EXECUTION_NODE,  # 若包含知识/审批，下面动态判断
-    }
-
-    def _route_after_recovery(state: MasterAgentState) -> str:
-        outcome = state.get("recovery_outcome")
-        if (
-            outcome is not None
-            and getattr(outcome, "is_recovered", False)
-            and not state.get("is_terminal", False)
-        ):
-            last_node = state.get("_last_failed_node") or ""
-            if last_node.startswith("agent_execution:"):
-                last_node = EXECUTION_NODE
-            elif last_node.startswith("knowledge:"):
-                last_node = KNOWLEDGE_NODE                
-            # 情况 A：自愈插件已直接产出了该阶段的合法结果（如 DeepSeek 代替 GLM 跑出了 IntentResult）
-            if getattr(outcome, "recovered_data", None) is not None:
-                if last_node == INTENT_NODE:
-                    return ROUTING_NODE
-                if last_node == ROUTING_NODE and state.get("route_decision") is not None:
-                    return _resolve_post_routing_stage(
-                        state["route_decision"],
-                        has_knowledge=has_knowledge,
-                        has_approval_gate=has_approval_gate,
-                    )
-
-            # 情况 B：自愈插件仅做了环境恢复（未直接产出结果），重放原故障节点
-            if last_node in post_recovery_targets:
-                return last_node
-
-        return "finish_flow"
-
-    workflow.add_conditional_edges(RECOVERY_NODE, _route_after_recovery, post_recovery_targets)
-
-    # 9. 记忆提交收尾边
-    if has_memory_committer:
-        workflow.add_edge(MEMORY_COMMIT_NODE, END)
+    workflow.add_conditional_edges(
+        RECOVERY_NODE,
+        _route_after_recovery,
+        {
+            INTENT_NODE: INTENT_NODE,
+            ROUTING_NODE: ROUTING_NODE,
+            EXECUTION_NODE: EXECUTION_NODE,
+            END: END,
+        },
+    )
 
     return workflow.compile(checkpointer=checkpointer)
