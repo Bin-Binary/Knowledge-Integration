@@ -1,4 +1,4 @@
-﻿# /config/system_config.py
+# /config/system_config.py
 import json
 from pathlib import Path
 from typing import Optional, Dict, List, Any, Literal
@@ -127,27 +127,32 @@ class InternalKnowledgeConfig(BaseModel):
         base_dir: Path = (info.context or {}).get("base_dir") or detect_project_root()
         return str((base_dir / p).resolve())
 
-class ObservabilityConfig(BaseModel):
-    """质量评估与系统多维指标可观测性配置（不可变）"""
+class IntegrationConfig(BaseModel):
+    """外部扩展集成配置（仅路径指针，不硬编码内部细节）"""
     model_config = ConfigDict(frozen=True, extra="forbid")
 
-    enabled: bool = Field(default=True, description="是否开启评估多维指标旁路观测")
-    enabled_metrics: List[str] = Field(
-        default_factory=lambda: ["shannon_entropy"],
-        description="启用的观测指标算子名称列表（自动从 MetricRegistry 发现）",
+    enabled: bool = Field(default=False, description="是否启用外部扩展集成")
+    config_path: str = Field(
+        default="integrationagent/integrationagent.json",
+        min_length=1,
+        description="integrationagent.json 统一扩展清单文件路径（相对项目根目录或绝对路径）",
     )
-    sink_name: str = Field(
-        default="html_chart",
-        description="观测数据接收/可视化后端名称（自动从 SinkRegistry 发现）",
+    node_executable: str = Field(
+        default="node",
+        description="拉起 Skill 内置 .mjs/.js 脚本的 Node.js 解释器路径或命令",
     )
-    scope_key: str = Field(
-        default="global",
-        description="跨模块共享观测数据总线的作用域标识",
-    )
-    expose_ops_endpoints: bool = Field(
-        default=True,
-        description="是否在 FastAPI 中挂载 /v1/ops/observability/* 管理观测接口（生产建议配合内网隔离）",
-    )
+
+    @field_validator("config_path", mode="before")
+    @classmethod
+    def resolve_config_path(cls, v: Any, info: ValidationInfo) -> str:
+        if not isinstance(v, (str, Path)) or not str(v).strip():
+            raise ValueError("config_path must be a non-empty string or Path.")
+        p = Path(v).expanduser()
+        if p.is_absolute():
+            return str(p.resolve())
+        base_dir: Path = (info.context or {}).get("base_dir") or detect_project_root()
+        return str((base_dir / p).resolve())
+
 
 class AgentSystemConfig(BaseModel):
     """全系统根配置对象：仅管理基础设施、模型池与技术运行参数"""
@@ -160,7 +165,7 @@ class AgentSystemConfig(BaseModel):
     exception_handling: ExceptionHandlingConfig = Field(
         default_factory=ExceptionHandlingConfig
     )
-    observability: ObservabilityConfig = Field(default_factory=ObservabilityConfig)
+    integration: IntegrationConfig = Field(default_factory=IntegrationConfig)
 
     @classmethod
     def load_from_json(cls, json_path: str | Path) -> "AgentSystemConfig":
