@@ -1,7 +1,6 @@
-# /components/agents/general_chat_agent.py
 import logging
+from typing import Any, AsyncIterator, Dict, List
 from pydantic import Field
-from typing import AsyncIterator, List, Dict
 
 from protocols import (
     AgentProtocol,
@@ -30,15 +29,15 @@ class _DirectReplySchema(LLMOutputSchema):
 
 @AgentPluginCatalog.register_plugin(
     agent_id="general_chat_agent",
-    description="擅长常规问答、信息总结、文本改写、概念解释与逻辑推理",
+    description="擅长常规问答、信息总结、文本改写、概念解释与逻辑推理（纯对话与汇总节点，不执行外部工具）",
     plannable=True,
     default_llm_role="executor",
 )
 class GeneralChatAgent(AgentProtocol):
     """
-    通用问答与知识融合 Agent：
+    通用纯对话与结果汇总 Agent（职责单一）：
     - 非流式模式（run）：强制 JSON 结构化输出，保障接口强类型契约；
-    - 流式模式（stream）：直出自然语言 Token 流，实现打字机效果。
+    - 流式模式（stream）：直出自然语言 Token 流，同时作为 PlanAndSolveAgent 的默认最终汇总器。
     """
 
     def __init__(self, llm_client: StructuredLLMProtocol) -> None:
@@ -140,4 +139,3 @@ class GeneralChatAgent(AgentProtocol):
             ],
             metadata={"used_rag": bool(context.rag_context), "streamed": True},
         )
-
