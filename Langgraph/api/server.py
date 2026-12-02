@@ -229,6 +229,12 @@ def create_app(agent_app: Optional[AgentRuntimeProtocol] = None) -> FastAPI:
     async def lifespan(app: FastAPI):
         app.state.agent_app = runtime_app
         sys_cfg = runtime_app.sys_cfg
+
+        mcp_manager = getattr(runtime_app, "_mcp_manager", None)
+        if mcp_manager is not None:
+            await mcp_manager.startup()
+            logger.info("[Startup] MCP ClientManager started.")
+
         logger.info(
             "[Startup] AgentApplication ready | Host=%s:%s | IntentModel=%s",
             sys_cfg.server.host,
@@ -236,6 +242,11 @@ def create_app(agent_app: Optional[AgentRuntimeProtocol] = None) -> FastAPI:
             sys_cfg.get_llm_profile("intent").model_name,
         )
         yield
+
+        if mcp_manager is not None:
+            await mcp_manager.shutdown()
+            logger.info("[Shutdown] MCP ClientManager stopped.")
+
         logger.info("[Shutdown] Cleaning up AgentApplication resources...")
 
     application = FastAPI(title="Agent Server", version="1.0.0", lifespan=lifespan)
