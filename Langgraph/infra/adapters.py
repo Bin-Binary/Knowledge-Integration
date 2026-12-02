@@ -1,9 +1,10 @@
 # /infra/adapters.py
-from typing import Any, AsyncIterator, Dict, List, Literal, Optional, Type, TypeVar
+from typing import Any, AsyncIterator, Dict, List, Literal, Optional, Sequence, Type, TypeVar
 from pydantic import BaseModel
 from langchain_core.language_models import BaseChatModel
 
 from protocols import StreamingLLMProtocol, StructuredLLMProtocol
+from protocols.llm import ToolCallingLLMProtocol
 from infra.exceptions import StructuredOutputError  # 统一指向核心自描述异常模块
 from infra.observability import log_execution
 
@@ -90,8 +91,12 @@ class LangChainStructuredAdapter(StructuredLLMProtocol):
         return parsed
 
 
-class HybridLangChainAdapter(LangChainStructuredAdapter, StreamingLLMProtocol):
-    """同时具备强类型结构化输出与纯文本流式能力的复合适配器"""
+class HybridLangChainAdapter(
+    LangChainStructuredAdapter,
+    StreamingLLMProtocol,
+    ToolCallingLLMProtocol,
+):
+    """同时具备强类型结构化输出、纯文本流式与 Function Calling 工具调用能力的复合适配器"""
 
     async def astream_text(
         self,
@@ -101,3 +106,13 @@ class HybridLangChainAdapter(LangChainStructuredAdapter, StreamingLLMProtocol):
         async for chunk in self.chat_model.astream(messages, **kwargs):
             if chunk.content:
                 yield str(chunk.content)
+
+    @log_execution("LLM.generate_with_tools")
+    async def generate_with_tools(
+        self,
+        messages: Sequence[Any],
+        tools: Sequence[Any],
+        **kwargs: Any,
+    ) -> Any:
+        bound_llm = self.chat_model.bind_tools(list(tools)) if tools else self.chat_model
+        return await bound_llm.ainvoke(list(messages), **kwargs)
