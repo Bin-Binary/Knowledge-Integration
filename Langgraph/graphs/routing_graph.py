@@ -10,7 +10,6 @@ from infra import log_execution
 
 logger = logging.getLogger(__name__)
 
-
 def create_routing_node(
     router: RouterProtocol,
     map_exception: ExceptionMapperProtocol,
