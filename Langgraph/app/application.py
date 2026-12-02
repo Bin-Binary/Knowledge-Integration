@@ -53,7 +53,7 @@ class AgentApplication:
         self.payload_repairer: RawPayloadRepairerProtocol = LenientJsonPayloadRepairer()
         self.checkpointer = checkpointer or MemorySaver()
 
-        self.graph, self.streaming_graph = assemble_dual_graphs(
+        self.graph, self.streaming_graph, self._mcp_manager = assemble_dual_graphs(
             sys_cfg=sys_cfg,
             biz_cfg=biz_cfg,
             checkpointer=self.checkpointer,
@@ -68,17 +68,21 @@ class AgentApplication:
         sys_config_path: Optional[str | Path] = None,
         intent_catalog_path: Optional[str | Path] = None,
         route_catalog_path: Optional[str | Path] = None,
+        mcp_manager: Optional[Any] = None,
         **kwargs: Any,
     ) -> "AgentApplication":
         sys_path = sys_config_path or os.getenv("AGENT_CONFIG_PATH", "config/agent_settings.json")
         intent_path = intent_catalog_path or os.getenv("AGENT_INTENT_CATALOG_PATH", "config/intent_catalog.json")
         route_path = route_catalog_path or os.getenv("AGENT_ROUTE_CATALOG_PATH", "config/route_catalog.json")
 
-        return cls(
+        instance = cls(
             sys_cfg=AgentSystemConfig.load_from_json(sys_path),
             biz_cfg=load_business_config(intent_path=intent_path, route_path=route_path),
             **kwargs,
         )
+        if mcp_manager is not None:
+            instance._mcp_manager = mcp_manager
+        return instance
 
     def _prepare_turn(
         self,
