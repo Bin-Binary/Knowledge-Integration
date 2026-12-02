@@ -2,7 +2,7 @@
 import asyncio
 import json
 import logging
-from typing import Any, AsyncIterator, Dict, List, Optional, Tuple, Type, TypeVar
+from typing import Any, AsyncIterator, Dict, List, Optional, Tuple, Type, TypeVar, Sequence
 
 import httpx
 from langchain_core.exceptions import OutputParserException
@@ -18,6 +18,7 @@ from pydantic import BaseModel, ValidationError
 
 from infra.exceptions import ModelServiceUnavailableError, StructuredOutputError
 from protocols import StreamingLLMProtocol, StructuredLLMProtocol
+from protocols.llm import ToolCallingLLMProtocol
 
 logger = logging.getLogger(__name__)
 T = TypeVar("T", bound=BaseModel)
@@ -42,7 +43,7 @@ DEFAULT_FAILOVER_EXCEPTIONS: Tuple[Type[BaseException], ...] = (
 )
 
 
-class ModelFailoverMiddleware(StructuredLLMProtocol, StreamingLLMProtocol):
+class ModelFailoverMiddleware(StructuredLLMProtocol, StreamingLLMProtocol, ToolCallingLLMProtocol):
     """
     大模型网关高可用透明灾备切面（Middleware）：
     - 包裹在主模型适配器外层，对上层业务组件与 LangGraph 状态机完全透明；
@@ -112,3 +113,23 @@ class ModelFailoverMiddleware(StructuredLLMProtocol, StreamingLLMProtocol):
             )
             async for chunk in self._backup.astream_text(messages, **kwargs):
                 yield chunk
+
+    async def generate_with_tools(
+        self,
+        messages: Sequence[Any],
+        tools: Sequence[Any],
+        **kwargs: Any,
+    ) -> Any:
+        try:
+            return await self._primary.generate_with_tools(messages, tools, **kwargs)
+        except self._failover_exceptions as primary_err:
+            if self._backup is None:
+                raise
+            logger.warning(
+                "[ModelFailoverMiddleware] Primary tool-calling failed (%s), failing over to backup LLM...",
+                type(primary_err).__name__,
+            )
+            try:
+                return await self._backup.generate_with_tools(messages, tools, **kwargs)
+            except Exception as backup_err:
+                raise backup_err from primary_err                
