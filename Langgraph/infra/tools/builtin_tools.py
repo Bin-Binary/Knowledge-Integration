@@ -12,8 +12,8 @@ from infra.tools.registry import ToolProviderCatalog
 
 logger = logging.getLogger(__name__)
 
-_MAX_READ_CHARS = 16_000
-_MAX_SHELL_OUTPUT = 12_000
+_MAX_READ_CHARS = 32_000
+_MAX_SHELL_OUTPUT = 24_000
 _SHELL_TIMEOUT_SEC = 60.0
 _IGNORED_DIR_NAMES = {".git", "__pycache__", "node_modules", ".venv", "venv", ".idea", ".vscode"}
 
@@ -224,6 +224,18 @@ class BuiltInToolProvider:
         if not command or not command.strip():
             return "参数错误: command 不能为空"
 
+        # 拦截通过 python -c / powershell Set-Content 写入大段文本的退化行为，强制引导走 builtin__write_file
+        cmd_lower = command.lower()
+        if len(command) > 600 and (
+            ("python" in cmd_lower and "-c" in cmd_lower and ("open(" in cmd_lower or "write_text(" in cmd_lower))
+            or "set-content" in cmd_lower
+            or "out-file" in cmd_lower
+        ):
+            return (
+                "[TOOL_POLICY] 检测到试图通过 run_shell 拼接长脚本写入文件（易触发转义错误与 Token 膨胀）。"
+                "请立即停止该行为！"
+            )
+
         try:
             work_dir = self._resolve_safe_path(cwd) if cwd else self._roots[0]
         except PermissionError as exc:
@@ -234,16 +246,19 @@ class BuiltInToolProvider:
 
         def _exec_sync() -> str:
             try:
+                # 增加 stdin=subprocess.DEVNULL 防阻塞
                 completed = subprocess.run(
                     command,
                     shell=True,
                     cwd=str(work_dir),
+                    stdin=subprocess.DEVNULL,
                     capture_output=True,
                     text=True,
                     encoding="utf-8",
                     errors="replace",
                     timeout=_SHELL_TIMEOUT_SEC,
                 )
+
             except subprocess.TimeoutExpired:
                 return f"命令执行超时（已超过 {_SHELL_TIMEOUT_SEC:.0f}s 并强制终止）"
             except Exception as exc:
@@ -286,14 +301,19 @@ class BuiltInToolProvider:
             StructuredTool.from_function(
                 coroutine=self._write_file,
                 name="builtin__write_file",
-                description="向工作区指定路径写入文本内容（自动创建缺失的父目录）。",
+                description=(
+                    "向工作区指定路径写入完整 UTF-8 文本内容（自动创建缺失的父目录，"
+                    "支持新建或覆盖包括 `.gitignore`、配置、代码、Markdown 在内的任意文本文件，无需通过 Shell 转义）。"
+                ),
                 args_schema=_WriteFileInput,
                 metadata=write_meta,
             ),
             StructuredTool.from_function(
                 coroutine=self._run_shell,
                 name="builtin__run_shell",
-                description="在指定工作区目录下执行 Shell 命令并返回退出码与输出;请优先使用 builtin__read_multiple_files；type/cat 读文件是最后的手段",
+                description=(
+                    "在工作区白名单内执行受控 Shell 命令（适用于运行测试、编译构建、依赖检查等系统级操作，禁止用于读取或写入文件内容）。"
+                ),
                 args_schema=_RunShellInput,
                 metadata=write_meta,
             ),
