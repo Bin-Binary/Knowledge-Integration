@@ -260,6 +260,8 @@ def _build_core_dependencies(
             "max_iterations": knowledge_cfg.max_iterations,
             "skill_catalog": skill_catalog,
             "tool_registry": tool_registry,
+            "exception_mapper": exception_mapper,          # [新增] 注入给 DeepAgentWorkerRunner
+            "workspace_root": str(Path.cwd().resolve()),   # [新增] 注入工作区根目录            
         },
     )
 
