@@ -212,10 +212,11 @@ class GuardedLocalSandboxBackend(GuardedFilesystemBackend, SandboxBackendProtoco
         env["PYTHONIOENCODING"] = "utf-8"
 
         try:
-            # Windows 下优先用 cmd/powershell 默认 shell，非 Windows 统一使用探测到的 bash
             if sys.platform == "win32":
+                # 强制切换 UTF-8 代码页 (65001)，彻底解决 Windows cmd/dir 中文路径乱码导致的模型重试
+                win_cmd = f"chcp 65001 >nul & {command}"
                 completed = subprocess.run(
-                    command,
+                    win_cmd,
                     shell=True,
                     cwd=str(self._guard.primary_root),
                     stdin=subprocess.DEVNULL,
