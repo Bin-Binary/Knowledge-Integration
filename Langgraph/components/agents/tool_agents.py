@@ -75,6 +75,23 @@ class BaseDeepToolAgent(AgentProtocol, ABC):
         yield resp
 
 
+_CODE_EXPLORER_SUBAGENT: dict[str, str] = {
+    "name": "code_explorer",
+    "description": (
+        "高并发只读代码库与文档调研专家（Subagent）。"
+        "擅长批量扫描目录（ls/glob）、全文检索（grep/builtin__grep_search）、"
+        "一次性批量读取多个源码或文档文件（builtin__read_multiple_files）以及查询 Git 历史，"
+        "并返回高密度结构化技术摘要。严禁写入或修改任何文件。"
+    ),
+    "system_prompt": (
+        "你是一个高速、严谨的只读代码与架构调研专家（Code Explorer）。\n"
+        "1. 每次收到调研任务时，必须在单轮响应中并发调用多个检索/批量读取工具（优先使用 `builtin__read_multiple_files`、`builtin__grep_search`、`glob`、`ls`），严禁逐个文件串行读取；\n"
+        "2. 严格保持只读探索，不修改任何磁盘文件；\n"
+        "3. 提炼出精准的文件路径、核心函数/类签名、调用链依赖与关键配置事实后，输出结构化高密度摘要供主控智能体直接落盘。"
+    ),
+}
+
+
 @AgentPluginCatalog.register_plugin(
     agent_id="local_sandbox_agent",
     description="本地工作区沙箱执行器：负责目录浏览（ls/glob）、文件读写编辑（read_file/write_file/edit_file）、Git 历史查询与受控 Shell 命令执行（execute）",
@@ -87,10 +104,12 @@ class LocalSandboxAgent(BaseDeepToolAgent):
     _sandbox_prompt = (
         "你是一个本地工作区操作专家（Local Sandbox Executor）。\n"
         "请严格在授权的工作区白名单内使用原生工具与增强工具完成操作：\n"
-        "1. 目录浏览与检索优先使用 `ls`、`glob`、`grep`；\n"
-        "2. 单文件读写与局部修改使用 `read_file`、`write_file`、`edit_file`；批量读写多个文件优先使用 `builtin__read_multiple_files` 与 `builtin__write_multiple_files`；\n"
-        "3. Git 查询与提交导出优先使用 `git__log`、`git__status_diff` 与 `git__show_batch`；\n"
-        "4. 仅在运行测试、构建或系统命令时调用 `execute`，获取真实输出后整理清晰摘要返回。"
+        "1. 目录浏览与检索优先使用 `ls`、`glob`、`grep`、`builtin__grep_search`；\n"
+        "2. 单文件读写与局部修改使用 `read_file`、`write_file`、`edit_file`；批量读写多个文件必须优先使用 `builtin__read_multiple_files` 与 `builtin__write_multiple_files`，严禁一轮只调 1 个文件工具挤牙膏；\n"
+        "3. 【多模块并行外包（task + code_explorer）】当代码库分析、目录排查或问题定位涉及 3 个及以上独立模块/目录时，"
+        "必须在同一轮响应中并发调用多个 `task(subagent_type=\"code_explorer\", ...)` 同步并行调研，主智能体只负责汇总结果或最终落盘；\n"
+        "4. Git 查询与提交导出优先使用 `git__log`、`git__status_diff` 与 `git__show_batch`；\n"
+        "5. 仅在运行测试、构建或系统命令时调用 `execute`，获取真实输出后整理清晰摘要返回。"
     )
 
     def __init__(
@@ -107,7 +126,8 @@ class LocalSandboxAgent(BaseDeepToolAgent):
                 backend_profile="local_sandbox",
                 workspace_root=workspace_root,
                 enable_shell=True,
-                recursion_limit=80,
+                internal_subagents=(_CODE_EXPLORER_SUBAGENT,),
+                recursion_limit=160,
             ),
             llm_client=llm_client,
             tool_registry=tool_registry,
@@ -118,6 +138,10 @@ class LocalSandboxAgent(BaseDeepToolAgent):
     @property
     def agent_id(self) -> str:
         return "local_sandbox_agent"
+
+
+# components/agents/tool_agents.py（替换 SkillExecutorAgent 部分）
+
 @AgentPluginCatalog.register_plugin(
     agent_id="skill_executor_agent",
     description="受控技能执行器：严格按照外部技能手册（SKILL.md）及关联子技能规范执行多阶段标准化工作流",
@@ -128,7 +152,7 @@ class SkillExecutorAgent(BaseDeepToolAgent):
     """
     专司执行外部技能（Skill）标准化脚本与多阶段 SOP 流程的执行器：
     - 整合原生 SkillsMiddleware 渐进式加载 + SkillScriptToolProvider 受控脚本执行；
-    - 支持 120 步深度递归循环，自动触发长上下文压缩与大输出转存，避免多阶段源码分析上下文溢出。
+    - 装配并行只读 code_explorer 子智能体 + 300 步深度递归上限，实现多模块并发分析提速。
     """
 
     _skill_prompt = (
@@ -140,10 +164,13 @@ class SkillExecutorAgent(BaseDeepToolAgent):
         "3. 【拒绝示例占位符】手册中出现的本地路径、仓库名称（如 `ds-build` 等）均为示例占位符，严禁照抄，必须严格使用用户指定的真实路径；\n"
         "4. 【连续执行不中断】本节点为无人值守后台执行模式，绝对禁止输出“请稍候”、“正在生成中”等半成品状态回复！"
         "必须持续调用工具完成全部阶段（scaffold -> 读取源码 -> write_file / edit_file 落盘 -> 校验收尾），直到所有产物真实写入磁盘后再输出最终总结；\n"
-        "5. 【批量文件优先】需要查阅多个文件（如 `check-history` 记录、多个知识库模块文档或源码）时，"
-        "必须优先使用 `builtin__read_multiple_files` 一次性传入所有目标路径，或使用 `grep` / `builtin__grep_search` 精准检索关键内容；"
-        "严禁通过循环调用 `read_file` 或 `execute`（如 `type`/`cat`）逐个文件读取，最大限度压缩工具调用轮次；\n"
-        "6. 【Git 专属工具优先】查询仓库提交历史或批量导出 Commit Diff 时，必须优先使用 `git__log` 与 `git__show_batch`，"
+        "5. 【单轮并发批量铁律（Parallel Tool Calls）】需要读取多个目录、分析多个文件或写入多个 Markdown 产物时，"
+        "必须在**同一轮响应中并发发起多个工具调用**（或一次性调用 `builtin__read_multiple_files` / `builtin__write_multiple_files`），"
+        "严禁一轮只调 1 个 `read_file` 或 `write_file` 挤牙膏！\n"
+        "6. 【多模块并行外包（task + code_explorer）】当调研或源码分析涉及 3 个及以上独立模块、子目录或核心流程时，"
+        "必须在**同一轮响应中并发调用多个 `task(subagent_type=\"code_explorer\", ...)`** 同步并行拆解调研，"
+        "主智能体只负责汇总各子智能体返回的结构化结论并调用批量写入工具完成最终落盘；\n"
+        "7. 【Git 专属工具优先】查询仓库提交历史或批量导出 Commit Diff 时，必须优先使用 `git__log` 与 `git__show_batch`，"
         "禁止通过 `execute` 手动设置 Git PATH 或拼接循环命令导出提交记录。"
     )
 
@@ -163,7 +190,8 @@ class SkillExecutorAgent(BaseDeepToolAgent):
                 backend_profile="local_sandbox",
                 workspace_root=workspace_root,
                 enable_shell=True,
-                recursion_limit=120,
+                internal_subagents=(_CODE_EXPLORER_SUBAGENT,),
+                recursion_limit=300,
             ),
             llm_client=llm_client,
             tool_registry=tool_registry,
