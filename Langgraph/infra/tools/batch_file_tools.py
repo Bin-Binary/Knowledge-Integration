@@ -13,6 +13,7 @@ from infra.tools.registry import ToolProviderCatalog
 logger = logging.getLogger(__name__)
 
 _MAX_BATCH_READ_CHARS = 48_000
+_MAX_BATCH_WRITE_FILES = 30
 _IGNORED_DIR_NAMES = {".git", "__pycache__", "node_modules", ".venv", "venv", ".idea", ".vscode"}
 
 
@@ -37,6 +38,17 @@ class _GrepSearchInput(BaseModel):
     glob: str = Field(default="*.md", description="文件名通配符过滤，例如 *.md、*.py、*.yml")
     max_results: int = Field(default=30, ge=1, le=100, description="最多返回的匹配行条数")
 
+class _FileWriteItem(BaseModel):
+    path: str = Field(description="目标文件写入路径（须位于允许的工作区白名单内）")
+    content: str = Field(description="要写入的完整 UTF-8 文本内容")
+
+
+class _WriteMultipleFilesInput(BaseModel):
+    files: List[_FileWriteItem] = Field(
+        min_length=1,
+        max_length=_MAX_BATCH_WRITE_FILES,
+        description="要批量写入的文件列表（每项包含 path 与 content）",
+    )
 
 @ToolProviderCatalog.register_provider(
     provider_id="batch_file_tools",
@@ -52,6 +64,7 @@ class BatchFileToolProvider:
         self,
         allowed_roots: Optional[Sequence[str | Path]] = None,
         allowed_agents: Optional[Sequence[str]] = None,
+        require_approval_for_writes: bool = False,        
     ) -> None:
         raw_roots = allowed_roots or [Path.cwd()]
         self._roots: List[Path] = [Path(r).resolve() for r in raw_roots if str(r).strip()]
@@ -61,6 +74,35 @@ class BatchFileToolProvider:
         self._allowed_agents: Optional[set[str]] = (
             set(allowed_agents) if allowed_agents is not None else None
         )
+        self._require_approval = require_approval_for_writes
+
+    async def _write_multiple_files(self, files: List[_FileWriteItem]) -> str:
+        if not files:
+            return "参数错误: files 列表不能为空"
+
+        def _batch_write() -> str:
+            results: List[str] = []
+            for item in files:
+                try:
+                    target = self._resolve_safe_path(item.path)
+                except PermissionError as exc:
+                    results.append(f"❌ {item.path}: {exc}")
+                    continue
+
+                if target.exists() and target.is_dir():
+                    results.append(f"❌ {item.path}: 写入失败，目标路径是已存在的目录")
+                    continue
+
+                try:
+                    target.parent.mkdir(parents=True, exist_ok=True)
+                    target.write_text(item.content, encoding="utf-8")
+                    results.append(f"✅ {target} ({len(item.content)} 字符)")
+                except Exception as exc:
+                    results.append(f"❌ {item.path}: 写入异常 ({exc})")
+
+            return "\n".join(results)
+
+        return await asyncio.to_thread(_batch_write)
 
     def _resolve_safe_path(self, raw_path: str) -> Path:
         candidate = Path(raw_path)
@@ -195,4 +237,15 @@ class BatchFileToolProvider:
                 ),
                 args_schema=_GrepSearchInput,
             ),
+            StructuredTool.from_function(
+                coroutine=self._write_multiple_files,
+                name="builtin__write_multiple_files",
+                description=(
+                    "一次性批量创建或覆盖多个 UTF-8 文本文件（自动递归创建缺失的父目录，"
+                    "支持隐藏配置文件、Markdown、代码等任意文本文件）。当需要写入 2 个及以上文件时优先使用。"
+                ),
+                args_schema=_WriteMultipleFilesInput,
+                metadata={"requires_approval": self._require_approval},
+            ),
+
         ]
