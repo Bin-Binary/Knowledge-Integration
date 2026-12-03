@@ -45,6 +45,9 @@ class SkillExecutorAgent(BaseToolCallingAgent):
         "3. 【拒绝示例占位符】手册中出现的本地路径、仓库名称（如 `ds-build` 等）均为示例占位符，严禁照抄，必须严格使用用户指定的真实路径；\n"
         "4. 【连续执行不中断】本节点为无人值守后台执行模式，绝对禁止输出“请稍候”、“正在生成中”等半成品状态回复！"
         "必须持续调用工具完成全部阶段（scaffold -> 读取源码 -> write_file 落盘 -> 校验收尾），直到所有产物真实写入磁盘后再输出最终总结。"
+        "5. 【批量优先】需要多个文件（如 `check-history` 记录、多个知识库模块文档或源码）时，"
+        "必须优先使用 `builtin__read_multiple_files` 一次性传入所有目标路径，或使用 `builtin__grep_search` 精准检索关键内容；"
+        "严禁克制通过循环调用 `builtin__read_file` 或 `builtin__run_shell`（如 `type`/`cat`）逐个文件读取，最大限度压缩工具调用轮次。"           
     )
 
     def __init__(
