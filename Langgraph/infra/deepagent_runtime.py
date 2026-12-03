@@ -274,6 +274,19 @@ class DeepAgentWorkerRunner:
             )
 
 
+# 子智能体默认继承的高效只读批量工具白名单（严禁包含写文件或执行命令工具）
+_SUBAGENT_INHERITED_READONLY_TOOLS: frozenset[str] = frozenset(
+    {
+        "builtin__read_multiple_files",
+        "builtin__grep_search",
+        "git__log",
+        "git__show_batch",
+        "git__status_diff",
+        "skill__read_doc",
+    }
+)
+
+
 class DeepAgentRuntimeFactory:
     """单体 DeepAgent 运行时构建工厂"""
 
@@ -293,6 +306,51 @@ class DeepAgentRuntimeFactory:
                 continue
             filtered.append(tool)
         return filtered
+
+    @classmethod
+    def _prepare_subagents(
+        cls,
+        raw_subagents: Sequence[Dict[str, Any]],
+        safe_tools: Sequence[BaseTool],
+        worker_name: str,
+    ) -> Optional[List[Dict[str, Any]]]:
+        """为未显式指定 tools 的内部子智能体自动注入只读批量增强工具"""
+        if not raw_subagents:
+            return None
+
+        tool_by_name: Dict[str, BaseTool] = {t.name: t for t in safe_tools}
+        inherited_readonly_tools: List[BaseTool] = [
+            t for t in safe_tools if t.name in _SUBAGENT_INHERITED_READONLY_TOOLS
+        ]
+
+        prepared: List[Dict[str, Any]] = []
+        for sa in raw_subagents:
+            sa_copy = dict(sa)
+            sa_name = str(sa_copy.get("name", "unnamed_subagent"))
+            explicit_tools = sa_copy.get("tools")
+
+            if explicit_tools is None:
+                if inherited_readonly_tools:
+                    sa_copy["tools"] = list(inherited_readonly_tools)
+                    logger.info(
+                        "[DeepAgentRuntime:%s] 子智能体 '%s' 自动继承 %d 个只读批量工具: %s",
+                        worker_name,
+                        sa_name,
+                        len(inherited_readonly_tools),
+                        [t.name for t in inherited_readonly_tools],
+                    )
+            elif isinstance(explicit_tools, Sequence) and not isinstance(explicit_tools, (str, bytes)):
+                resolved_tools: List[BaseTool] = []
+                for item in explicit_tools:
+                    if isinstance(item, BaseTool):
+                        resolved_tools.append(item)
+                    elif isinstance(item, str) and item in tool_by_name:
+                        resolved_tools.append(tool_by_name[item])
+                sa_copy["tools"] = resolved_tools
+
+            prepared.append(sa_copy)
+
+        return prepared
 
     @classmethod
     @log_execution("DeepAgentRuntime.build_worker")
@@ -341,13 +399,18 @@ class DeepAgentRuntimeFactory:
         )
 
         effective_checkpointer = checkpointer if spec.local_interrupt_on else None
+        prepared_subagents = cls._prepare_subagents(
+            spec.internal_subagents,
+            safe_tools,
+            spec.worker_name,
+        )
 
         worker_graph = create_deep_agent(
             model=primary_model,
             tools=safe_tools,
             system_prompt=spec.system_prompt,
             middleware=[guard_middleware],
-            subagents=list(spec.internal_subagents) if spec.internal_subagents else None,
+            subagents=prepared_subagents,
             skills=resolved_skills if resolved_skills else None,
             interrupt_on=dict(spec.local_interrupt_on) if spec.local_interrupt_on else None,
             checkpointer=effective_checkpointer,
@@ -362,6 +425,6 @@ class DeepAgentRuntimeFactory:
             spec.enable_shell,
             len(safe_tools),
             len(resolved_skills),
-            len(spec.internal_subagents),
+            len(prepared_subagents or ()),
         )
         return worker_graph
