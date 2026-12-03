@@ -128,7 +128,7 @@ class BaseToolCallingAgent(AgentProtocol, ABC):
         context: RouteContext,
         tools: List[BaseTool],
     ) -> tuple[str, List[AgentStep], int]:
-        """驱动多轮 Function Calling 工具执行循环"""
+        """驱动多轮 Function Calling 工具执行循环（支持单轮多工具并发执行）"""
         if not isinstance(self._llm, ToolCallingLLMProtocol):
             raise TypeError(
                 f"{type(self).__name__} 需要实现 ToolCallingLLMProtocol 的模型客户端，"
@@ -149,43 +149,67 @@ class BaseToolCallingAgent(AgentProtocol, ABC):
             if not tool_calls:
                 return self._extract_ai_text(ai_msg), steps, tool_calls_count
 
-            for tc in tool_calls:
+            # 1. 顺序前置校验（去重拦截 + 审批 interrupt 护栏，避免并发触发 interrupt 导致状态错乱）
+            results_by_idx: Dict[int, tuple[str, str]] = {}
+            runnable_tasks: List[tuple[int, str, str, Dict[str, Any], BaseTool]] = []
+
+            for idx, tc in enumerate(tool_calls):
                 tc_name = tc.get("name", "")
                 tc_args = tc.get("args") or {}
-                tc_id = tc.get("id") or f"call_{round_idx}_{tc_name}"
+                tc_id = tc.get("id") or f"call_{round_idx}_{idx}_{tc_name}"
                 tool_calls_count += 1
 
                 call_sig = f"{tc_name}:{json.dumps(tc_args, sort_keys=True, ensure_ascii=False)}"
                 if call_sig in seen_calls:
                     obs = f"[WARNING] 检测到重复调用相同的工具与参数 (`{tc_name}`)，请勿重复执行，直接基于已有信息总结或更换有效工具。"
-                    steps.append(AgentStep(step_index=len(steps) + 1, thought=f"拦截重复工具调用 `{tc_name}`", action=tc_name, action_input=tc_args, observation=obs))
-                    messages.append(ToolMessage(content=obs, tool_call_id=tc_id))
+                    results_by_idx[idx] = (f"拦截重复工具调用 `{tc_name}`", obs)
                     continue
-                seen_calls.add(call_sig)                
+                seen_calls.add(call_sig)
 
                 target_tool = tool_map.get(tc_name)
                 if target_tool is None:
-                    obs = f"[ERROR] 工具 '{tc_name}' 未授权或不存在。"
-                else:
-                    self._check_approval_if_needed(target_tool, tc_name, tc_args)
-                    emit_component_status(f"🔧 [`{self.agent_id}`] 正在调用工具 `{tc_name}`...\n")
-                    logger.info("[%s] 调用工具 '%s' | args=%s", type(self).__name__, tc_name, tc_args)
-                    try:
-                        raw_obs = await target_tool.ainvoke(tc_args)
-                        obs = (
-                            raw_obs
-                            if isinstance(raw_obs, str)
-                            else json.dumps(raw_obs, ensure_ascii=False)
-                        )
-                    except Exception as tool_exc:
-                        if type(tool_exc).__name__ == "GraphInterrupt":
-                            raise
-                        obs = f"[TOOL_ERROR] 工具 '{tc_name}' 执行失败: {tool_exc}"
+                    results_by_idx[idx] = (f"工具 `{tc_name}` 校验失败", f"[ERROR] 工具 '{tc_name}' 未授权或不存在。")
+                    continue
+
+                self._check_approval_if_needed(target_tool, tc_name, tc_args)
+                runnable_tasks.append((idx, tc_id, tc_name, tc_args, target_tool))
+
+            # 2. 并发执行所有通过校验的工具调用
+            async def _invoke_single(
+                task_item: tuple[int, str, str, Dict[str, Any], BaseTool]
+            ) -> tuple[int, str, str]:
+                idx, _, tc_name, tc_args, target_tool = task_item
+                emit_component_status(f"🔧 [`{self.agent_id}`] 正在调用工具 `{tc_name}`...\n")
+                logger.info("[%s] 并发调用工具 '%s' | args=%s", type(self).__name__, tc_name, tc_args)
+                try:
+                    raw_obs = await target_tool.ainvoke(tc_args)
+                    obs = (
+                        raw_obs
+                        if isinstance(raw_obs, str)
+                        else json.dumps(raw_obs, ensure_ascii=False)
+                    )
+                except Exception as tool_exc:
+                    if type(tool_exc).__name__ == "GraphInterrupt":
+                        raise
+                    obs = f"[TOOL_ERROR] 工具 '{tc_name}' 执行失败: {tool_exc}"
+                return idx, f"调用工具 `{tc_name}`", obs
+
+            if runnable_tasks:
+                gathered = await asyncio.gather(*(_invoke_single(t) for t in runnable_tasks))
+                for idx, thought_text, obs in gathered:
+                    results_by_idx[idx] = (thought_text, obs)
+
+            # 3. 严格按原始 tool_calls 顺序追加 AgentStep 与 ToolMessage
+            for idx, tc in enumerate(tool_calls):
+                tc_name = tc.get("name", "")
+                tc_args = tc.get("args") or {}
+                tc_id = tc.get("id") or f"call_{round_idx}_{idx}_{tc_name}"
+                thought_text, obs = results_by_idx[idx]
 
                 steps.append(
                     AgentStep(
                         step_index=len(steps) + 1,
-                        thought=f"调用工具 `{tc_name}`",
+                        thought=thought_text,
                         action=tc_name,
                         action_input=tc_args,
                         observation=obs[:2000],
