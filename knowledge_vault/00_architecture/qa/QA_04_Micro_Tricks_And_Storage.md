@@ -265,3 +265,61 @@ Q_22：在 LangChain 适配器与本地正则清洗切面中，如何规避列�
     *核心收益*：480 行 Python 脚本精准收敛为 **7 个高密度逻辑块**（19 个架构级概念、1 个完整本体），组织流水线总耗时从 `485s` 骤降至 **`92s`**，落盘文件数减少 75%，为多文件代码仓学习奠定性能基线。
 
 ---
+
+### Q_NEW_4：工具遥测捕获异常与格式化超大入参时，必须守住哪两条微观边界防线？
+
+- **归属档案**：[[QA_04_Micro_Tricks_And_Storage]]（精细粒度：控制流异常边界防御与日志载荷截断）
+- **核心疑惑**：在 `awrap_tool_call` 中为了实现异常告警与参数可视化，我们引入了 `try...except Exception` 异常映射和 `args` 字符串格式化；若未处理 LangGraph 原生中断信号或批量文件列表（如一次传入 50 个文件路径），会导致人工审批失效或日志缓冲区爆炸。
+- **核心答案**：必须在异常处理分支最顶部显式放行 `GraphInterrupt` / `Interrupt` 控制流异常（绝不将其映射为业务失败），同时在参数预览（`_format_tool_args_preview`）与输出预览（`_format_result_preview`）中实施“高优语义键提取 + 列表采样截断（前 3 项 + `total=N`）+ 字符硬上限”。若不守住这两条微观边界，人工审批中断会被错误吞没成 `FAILED` 状态，而批量读写工具的巨型参数会瞬间撑爆前端 SSE 载荷与控制台日志。
+- **真实正反例对比**：
+  - ❌ **反例（Anti-Pattern）**：在 `awrap_tool_call` 中直接 `except Exception as exc: self._raise_mapped_if_configured(exc)` 拦截所有异常，并使用 `f"args={request.tool_call.get('args')}"` 直接拼接完整入参字典。**死穴所在**：前者会将 LangGraph 触发人工审批（`interrupt_on`）抛出的 `GraphInterrupt` 误判为工具报错并终止图运行；后者在调用 `builtin__write_multiple_files` 时会把数万字 Markdown 正文直接打入 SSE 进度流，导致前端卡顿甚至 JSON 解析崩溃。
+  - ✅ **正例（Best Practice）**：在 `DeepAgentGuardMiddleware.awrap_tool_call` 捕获异常首行判断 `if type(exc).__name__ in ("GraphInterrupt", "Interrupt"): raise`；同时在 `_format_tool_args_preview` 中针对 `paths` / `files` 列表仅采样前 3 个路径并附注 `(total=N)`，其余参数按 `priority_keys` 提取并强制 `max_len=160` 截断。**核心收益**：既完整保留了 LangGraph 人工审批中断机制，又让前后端遥测日志兼具高信息密度与极低传输开销。
+---
+
+### Q_NEW：在 `deepagents >= 0.7.0` 与 Python 3.11 环境下，如何实现知识库三阶段目录（`debug/gold/release`）的物理级防篡改隔离？
+* **归属档案**：[[QA_04_Micro_Tricks_And_Storage]]（精细粒度）
+* **核心疑惑**：如何防止自主执行器在生成知识库文档时绕过治理流水线直接篡改 `gold/` 或 `release/` 正式资产，同时规避 `deepagents >= 0.7.0` 接口变更与 Python 3.11 Pydantic 校验坑点？
+* **核心答案**：
+  1. **声明式路径守卫（`WorkspacePathGuard` + `GuardedFilesystemBackend`）**：在 `BackendFactory.create("wiki_restricted")` 中挂载 `WIKI_THREE_STAGE_RULES`，对 `gold/*`、`gold/**`、`release/*`、`release/**` 显式配置 `operations=("write", "edit"), mode="deny"`，同时全局拦截 `.env`、`*.pem`、`*.key`、`.git/**` 与 `..` 路径逃逸；越权时返回 `WriteResult(error=...)` / `EditResult(error=...)` / `ReadResult(error=...)` 结构化错误而非抛出未捕获崩溃，引导模型自主纠偏至 `debug/`。
+  2. **框架与环境微观对齐细节**：
+     * `deepagents >= 0.7.0` 移除了 `lambda runtime: StateBackend(runtime)` 工厂写法，`ephemeral` 模式必须直接返回 `StateBackend()` 实例；
+     * 新版 `FilesystemBackend.read()` 返回 `ReadResult` 数据类（文件内容在 `file_data` 字段而非 `content`），拦截读越权时必须返回 `ReadResult(error=str(exc))`；
+     * Python `< 3.12` 下 Pydantic v2 校验包含标准库 `typing.TypedDict`（如 `SubAgent`）的字段会抛出 `PydanticUserError`，`DeepWorkerSpec.internal_subagents` 类型注解须声明为 `Tuple[Dict[str, Any], ...]`。
+* **真实正反例对比**：
+  * ❌ **反例（Anti-Pattern）**：仅在 `_system_prompt` 中口头嘱咐“不要修改 `gold/` 目录”；`ephemeral` 返回 `lambda r: StateBackend(r)`；`GuardedFilesystemBackend.read` 越权时返回纯字符串 `"[SECURITY]..."`；`DeepWorkerSpec` 直接标注 `Tuple[SubAgent, ...]`。
+    * *死穴所在*：Prompt 约束无法防止大模型幻觉误写核心知识库；`deepagents 0.7+` 直接抛出 `TypeError: backend must be an initialized backend instance`；返回字符串会导致调用方读取 `.file_data` 时触发 `AttributeError`；Python 3.11 启动即报 `PydanticUserError`。
+  * ✅ **正例（Best Practice）**：通过 `WorkspacePathGuard` 拦截写/改操作并返回 `WriteResult(error=...)` / `ReadResult(error=...)`；`ephemeral` 直接实例化 `StateBackend()`；`DeepWorkerSpec` 使用 `Tuple[Dict[str, Any], ...]` 声明子智能体配置。
+    * *核心收益*：从存储驱动底层物理锁死 `gold/` 与 `release/` 只读红线，完美适配 Python 3.11 与 `deepagents 0.7+` 运行时契约。
+---
+### Q_NEW：Windows 环境下本地 Shell 沙箱执行为何会导致大模型陷入乱码重试死循环与长命令写文件退化？如何从基础设施层根治？
+* **归属档案**：[[QA_04_Micro_Tricks_And_Storage]]（精细粒度）
+* **核心疑惑**：实测日志中发现，大模型在 Windows 下调用 `execute` 运行 `dir /b` 时，中文目录名（如 `构建阶段驱动`）输出为 GBK 乱码，导致模型误以为路径异常并连续浪费 5 轮尝试 `chcp` 与 `powershell`；此外，模型有时会在 `execute` 中拼接超长 `python -c open()` 脚本写文件。
+* **核心答案**：
+  1. **强制 UTF-8 代码页与环境变量**：在 `GuardedLocalSandboxBackend.execute` 的 `sys.platform == "win32"` 分支中，自动为命令注入前缀 `chcp 65001 >nul & {command}`，并在子进程环境变量中强制设置 `PYTHONIOENCODING="utf-8"`、`PYTHONUTF8="1"` 与 `stdin=subprocess.DEVNULL`（防止交互提示永久挂起）。
+  2. **反退化护栏（`_is_degenerate_file_write_command`）**：当 `execute` 命令长度 `> 600` 字符且包含 `python -c ... open()/write_text()` 或 `Set-Content` / `Out-File` 时，直接拒绝执行并返回 `[TOOL_POLICY]` 提示引导改用原生 `write_file` / `edit_file`；同时在 `_skill_prompt` 中明确禁止用 `execute` 运行 `dir` / `Get-ChildItem` 列目录（强制使用原生 `ls` / `glob`）。
+* **真实正反例对比**：
+  * ❌ **反例（Anti-Pattern）**：在 `GuardedLocalSandboxBackend.execute` 中直接 `subprocess.run(command, shell=True)` 不切代码页，且不限制超长写文件命令。
+    * *死穴所在*：Windows `cmd.exe` 默认代码页 936 输出中文目录必现乱码，诱发 LLM 连续 4~6 轮无效自纠重试（白白消耗 1 分钟以上延迟）；超长内联写文件命令极易因引号转义失败而损坏目标源码。
+  * ✅ **正例（Best Practice）**：Windows 下自动封装 `win_cmd = f"chcp 65001 >nul & {command}"` + `PYTHONUTF8="1"`，拦截 `> 600` 字符的内联写文件命令，并在 Prompt 中约束列目录一律走原生 `ls` / `glob`（0ms 纯 Python 路径遍历，天然 UTF-8）。
+    * *核心收益*：彻底消灭 Windows 中文路径乱码引发的无效推理轮次，杜绝 Shell 转义写文件损坏磁盘产物。
+
+---
+### Q_NEW：为什么大模型在 Windows 下通过 `run_shell` 写多行文件或批量循环时经常静默写空或截断？如何从工具层彻底防御？
+归属档案：[[QA_04_Micro_Tricks_And_Storage]]（精细粒度）
+核心疑惑：日志显示 Agent 调 `builtin__run_shell` 执行 `(\necho ...\n) > .gitignore` 或 `python.exe -c "\nimport os\ncontent = '''..."` 后返回成功，但磁盘上的目标文件却是空的或根本未生成，根因是什么？
+核心释义（可选）：**CMD 换行符截断（Command-Line Newline Truncation）** 指在 Windows 环境下通过 `subprocess.run(..., shell=True)` 调用 `cmd.exe` 时，命令字符串中的真实换行符 `\n` 会直接终止当前语句，导致双引号内的多行脚本被腰斩。
+核心答案：**`subprocess.run(..., shell=True)` 在 Windows 上默认拉起 `cmd.exe`，遇到多行换行符会直接截断后续代码，导致只执行了半句命令就静默退出。** 必须从三方面防御：1）在 `builtin__write_file` / `builtin__write_multiple_files` 描述中明确支持 `.gitignore` 等隐藏文件且自动递归创建父目录（`target.parent.mkdir(parents=True, exist_ok=True)`），让文件写入完全绕开 Shell 解析；2）所有 `subprocess.run` 必须传入 `stdin=subprocess.DEVNULL` 防止交互式输入阻塞挂死；3）配置文件集中管理超时与截断阈值，避免硬编码魔术数字。
+真实正反例对比：
+- ❌ 反例（Anti-Pattern）：依赖 `builtin__run_shell` 拼接多行 `python -c` 或 PowerShell Here-String 写入 `.gitignore`/Markdown 文件，且 `subprocess.run` 未关闭标准输入（`stdin` 默认继承）。**死穴**：Windows `cmd.exe` 遇换行符截断命令导致写空文件，遇到密码提示或 `[y/N]` 确认时子进程卡死满超时周期。
+- ✅ 正例（Best Practice）：提供纯 Python 文件 I/O 工具（`BuiltInToolProvider._write_file` 与 `BatchFileToolProvider._write_multiple_files`），直接调用 `Path.write_text(content, encoding="utf-8")` 落盘；同时所有子进程调用（`BuiltInToolProvider._run_shell`、`GitToolProvider._run_git`、`ScriptToolFactory._create_tool`）统一注入 `stdin=subprocess.DEVNULL` 与分级超时常量。**核心收益**：彻底消除跨平台命令行转义与换行截断问题，大文本落盘 1 次成功、零进程挂死。
+
+---
+### Q_NEW：跨平台 Git 工具如何摆脱硬编码安装路径，并防止无免密凭据时后台进程无限期挂起？
+归属档案：[[QA_04_Micro_Tricks_And_Storage]]（精细粒度）
+核心疑惑：在 Windows 非登录终端或 Linux 守护进程（systemd/Docker）中，系统 `PATH` 往往不包含 Git 安装目录；同时当仓库未配置免密凭据时，`git clone/pull/push` 会弹出密码输入框导致后台 Agent 卡死，该如何解决？
+核心释义（可选）：**非交互式进程隔离（Non-Interactive Process Isolation）** 指通过切断子进程标准输入并注入屏蔽弹窗环境变量，强制 CLI 工具在缺少凭据时立即返回错误码而非等待人工输入。
+核心答案：**采用“环境变量覆写 -> `shutil.which` -> Windows 注册表（`SOFTWARE\GitForWindows`）/ Linux 标准目录 -> 合并扩展 `PATH` 再次 `shutil.which`”的四级动态探测链，并在每次执行 Git 子进程时强制切断交互输入。** 这样既不硬编码任何 `C:\Program Files` 盘符，又能兼容所有非标安装路径与容器环境。
+真实正反例对比：
+- ❌ 反例（Anti-Pattern）：在代码中写死 `r"C:\Program Files\Git\bin\git.exe"`，或让大模型每次在 `run_shell` 中手动拼接 `set PATH=... && git show`，且未设置非交互环境变量。**死穴**：跨平台/换盘符即失效，无免密凭据时 Git 弹出 Credential Manager 窗口导致进程无限期卡死。
+- ✅ 正例（Best Practice）：在 `GitToolProvider` 中通过 `_find_git_executable()` 动态读取环境变量（`GIT_EXECUTABLE`）、Windows 注册表 `InstallPath`、`%ProgramFiles%` 及 Linux `/usr/local/bin`、`~/.local/bin` 拼装扩展 `PATH` 后复用 `shutil.which`；执行时传入 `stdin=subprocess.DEVNULL`、注入 `_GIT_NON_INTERACTIVE_ENV`（`GIT_TERMINAL_PROMPT=0`、`GCM_INTERACTIVE=never`）并追加 `-c core.quotepath=false` 防止中文路径八进制转义。**核心收益**：全平台零硬编码自适应，无凭据秒级报错不卡死，批量导出与操作零语法踩坑。
+---
