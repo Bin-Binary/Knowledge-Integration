@@ -109,3 +109,14 @@ class KnowledgePipelineError(AgentBusinessError):
             user_friendly_hint=user_friendly_hint or message,
             metadata=merged_meta,
         )
+
+class SkillAccessDeniedError(AgentBusinessError):
+    """技能越权访问异常"""
+
+    def __init__(self, agent_name: str, skill_name: str) -> None:
+        super().__init__(
+            message=f"Agent '{agent_name}' 无权访问技能 '{skill_name}'",
+            error_code="integration.skill_access_denied",
+            user_friendly_hint="当前执行节点无权使用该技能，请联系管理员调整权限配置。",
+            metadata={"agent_name": agent_name, "skill_name": skill_name},
+        )
