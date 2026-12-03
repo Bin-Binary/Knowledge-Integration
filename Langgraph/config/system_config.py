@@ -154,6 +154,75 @@ class IntegrationConfig(BaseModel):
         return str((base_dir / p).resolve())
 
 
+class PlanningConfig(BaseModel):
+    """任务规划组件运行参数（不可变）"""
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    # [新增] 执行期优化：末步若已是汇总型节点且已产出完整答复，则跳过尾部二次汇总调用（省一次长文本 LLM 生成）
+    skip_redundant_synthesis: bool = Field(
+        default=True,
+        description="若计划末步已由汇总型节点产出完整答复，是否跳过额外的重复汇总调用",
+    )
+    # [新增] 规划期优化：同一汇总型执行器在计划中至多保留一步（保留末步），避免"先分析再汇总"重复生成
+    collapse_redundant_steps: bool = Field(
+        default=True,
+        description="是否在规划阶段收敛同类型汇总步骤（保留末步），避免同一执行器被连续排入多个分析/汇总步骤",
+    )
+
+
+class AgentWorkspaceConfig(BaseModel):
+    """Agent 工作区与文件工具访问白名单配置（不可变，所有路径在加载期归一化为绝对路径）"""
+    model_config = ConfigDict(frozen=True, extra="forbid", validate_default=True)
+
+    workspace_root: str = Field(
+        default="../workspace",
+        min_length=1,
+        description="Agent 工作区根目录（相对项目根目录或绝对路径）",
+    )
+    allowed_roots: List[str] = Field(
+        default_factory=list,
+        description="额外允许访问的根目录白名单；workspace_root 始终包含在内",
+    )
+
+    @field_validator("workspace_root", mode="before")
+    @classmethod
+    def resolve_workspace_root(cls, v: Any, info: ValidationInfo) -> str:
+        if not isinstance(v, (str, Path)) or not str(v).strip():
+            raise ValueError("workspace_root must be a non-empty string or Path.")
+
+        p = Path(v).expanduser()
+        if p.is_absolute():
+            return str(p.resolve())
+
+        base_dir: Path = (info.context or {}).get("base_dir") or detect_project_root()
+        return str((base_dir / p).resolve())
+
+    @field_validator("allowed_roots", mode="before")
+    @classmethod
+    def resolve_allowed_roots(cls, v: Any, info: ValidationInfo) -> List[str]:
+        if v is None:
+            return []
+        if isinstance(v, (str, Path)):
+            v = [v]
+
+        base_dir: Path = (info.context or {}).get("base_dir") or detect_project_root()
+        resolved: List[str] = []
+        for item in v:
+            if not isinstance(item, (str, Path)) or not str(item).strip():
+                raise ValueError("allowed_roots entries must be non-empty strings or Paths.")
+            p = Path(item).expanduser()
+            resolved.append(str(p.resolve() if p.is_absolute() else (base_dir / p).resolve()))
+        return resolved
+
+    def resolved_allowed_roots(self) -> List[str]:
+        """返回文件工具访问白名单（workspace_root 始终位于首位，去重后返回）"""
+        roots: List[str] = []
+        for root in [self.workspace_root, *self.allowed_roots]:
+            if root not in roots:
+                roots.append(root)
+        return roots
+
+
 class AgentSystemConfig(BaseModel):
     """全系统根配置对象：仅管理基础设施、模型池与技术运行参数"""
     model_config = ConfigDict(frozen=True, extra="forbid")
@@ -162,6 +231,8 @@ class AgentSystemConfig(BaseModel):
     llm_profiles: Dict[str, LLMProfileConfig]
     intent_recognition: IntentComponentConfig = Field(default_factory=IntentComponentConfig)
     internal_knowledge: InternalKnowledgeConfig = Field(default_factory=InternalKnowledgeConfig)
+    planning: PlanningConfig = Field(default_factory=PlanningConfig)
+    agent_workspace: AgentWorkspaceConfig = Field(default_factory=AgentWorkspaceConfig)
     exception_handling: ExceptionHandlingConfig = Field(
         default_factory=ExceptionHandlingConfig
     )

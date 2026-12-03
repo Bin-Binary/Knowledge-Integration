@@ -49,12 +49,16 @@ class PlanAndSolveAgent(AgentProtocol):
         synthesizer_node: str = "general_chat_agent",
         max_replans: int = 2,
         skill_catalog: Optional[SkillCatalogProtocol] = None,
+        # [新增] 执行期优化开关：末步已是汇总节点且答复非空时，跳过尾部的二次汇总 LLM 调用
+        skip_redundant_synthesis: bool = True,
     ) -> None:
         self._planner = planner
         self._resolver = resolver
         self._synthesizer_node = synthesizer_node
         self._max_replans = max_replans
         self._skill_catalog = skill_catalog
+        # [新增] 保存开关，供终态分支判定是否直出末步结果
+        self._skip_redundant_synthesis = skip_redundant_synthesis
 
     @property
     def agent_id(self) -> str:
@@ -203,6 +207,17 @@ class PlanAndSolveAgent(AgentProtocol):
 
         yield final_text
 
+    def _has_terminal_answer(
+        self, completed_steps: List[AgentStep]
+    ) -> bool:
+        """判断末步是否已由汇总型节点直接产出面向用户的完整答复（用于跳过重复汇总）"""
+        if not completed_steps:
+            return False
+        last_step = completed_steps[-1]
+        if last_step.action != self._synthesizer_node:
+            return False
+        return bool((last_step.observation or "").strip())
+
     def _build_planning_context(
         self, context: RouteContext, decision: RouteDecision
     ) -> RouteContext:
@@ -304,15 +319,27 @@ class PlanAndSolveAgent(AgentProtocol):
                     error_reason=str(exc),
                 )
 
-        # 2. 独立执行最终流式汇总（避免一旦吐出 Token 后因异常触发重规划导致文本重叠）
+        # 2. 终态直出：末步已由汇总型节点产出完整答复时，跳过重复的二次汇总调用
         final_answer = ""
-        async for synth_item in self._stream_synthesize_final_answer(
-            context, decision, plan, completed_steps
-        ):
-            if isinstance(synth_item, AgentToken):
-                yield synth_item
-            elif isinstance(synth_item, str):
-                final_answer = synth_item
+        # [新增] 记录本次是否走了"跳过汇总"分支，写入 metadata 便于遥测统计优化命中率
+        synthesis_skipped = False
+        if self._skip_redundant_synthesis and self._has_terminal_answer(completed_steps):
+            # [新增] 直出路径：末步 observation 即为最终答复，省去一次完整的长文本 LLM 生成
+            synthesis_skipped = True
+            final_answer = completed_steps[-1].observation or ""
+            emit_component_status(
+                "✅ 末步已产出完整答复，跳过重复汇总，直接返回结果...\n"
+            )
+            yield AgentToken(content=final_answer)
+        else:
+            # 独立执行最终流式汇总（避免一旦吐出 Token 后因异常触发重规划导致文本重叠）
+            async for synth_item in self._stream_synthesize_final_answer(
+                context, decision, plan, completed_steps
+            ):
+                if isinstance(synth_item, AgentToken):
+                    yield synth_item
+                elif isinstance(synth_item, str):
+                    final_answer = synth_item
 
         yield AgentResponse(
             status=AgentStatus.COMPLETED,
@@ -322,6 +349,7 @@ class PlanAndSolveAgent(AgentProtocol):
                 "goal": plan.goal,
                 "total_steps": len(completed_steps),
                 "replan_count": replan_attempts,
+                "synthesis_skipped": synthesis_skipped,
             },
         )
 
@@ -339,4 +367,3 @@ class PlanAndSolveAgent(AgentProtocol):
     ) -> AsyncIterator[AgentStep | AgentToken | AgentResponse]:
         async for item in self._execute_with_stream(context, decision):
             yield item
-

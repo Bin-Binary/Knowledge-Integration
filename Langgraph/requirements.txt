@@ -14,3 +14,5 @@ uvicorn
 qdrant-client 
 pyyaml
 pillow
+deepagents
+langchain-mcp-adapters

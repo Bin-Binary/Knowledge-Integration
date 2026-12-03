@@ -78,12 +78,20 @@
   },
   "internal_knowledge": {
     "enabled": true,
-    "vault_root": "../knowledge_vault/20_wiki",
-    "workspace_root": "../knowledge_vault",
+    "vault_root": "../workspace/knowledge_vault/20_wiki",
+    "workspace_root": "../workspace/knowledge_vault",
     "quality_threshold": 0.5,
     "max_concurrency": 4,
     "max_iterations": 1,
     "organize_timeout_seconds": 480.0
+  },
+  "planning": {
+    "skip_redundant_synthesis": true,
+    "collapse_redundant_steps": true
+  },
+  "agent_workspace": {
+    "workspace_root": "../workspace",
+    "allowed_roots": []
   },
   "exception_handling": {
     "max_error_length": 1000,

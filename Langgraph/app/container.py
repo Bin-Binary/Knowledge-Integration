@@ -84,10 +84,11 @@ def _build_integration_components(
                 mcp_manager = McpClientManager(manifest=manifest)
 
     kn_cfg = sys_cfg.internal_knowledge
+    workspace_cfg = sys_cfg.agent_workspace
 
     tool_registry = AggregatedToolRegistry.build_from_catalog(
-        # 仅限项目工作空间，不再混入 internal_knowledge 的 vault_root / workspace_root
-        allowed_roots=[Path.cwd(), Path.cwd().parent],
+        # 仅限配置的 Agent 工作区白名单，不再混入 internal_knowledge 的 vault_root / workspace_root
+        allowed_roots=workspace_cfg.resolved_allowed_roots(),
         require_approval_for_writes=False,
         skill_catalog=skill_catalog,
         node_executable=sys_cfg.integration.node_executable,
@@ -137,6 +138,7 @@ def build_agent_registry(
             available_executors=plannable_executors,
             default_executor="general_chat_agent",
             skill_catalog=extra_deps.get("skill_catalog"),
+            collapse_redundant_steps=extra_deps.get("collapse_redundant_steps", True),
         )
         registry.register_instance(
             PlanAndSolveAgent(
@@ -145,6 +147,7 @@ def build_agent_registry(
                 synthesizer_node=biz_cfg.route_catalog.default_fallback_node,
                 max_replans=2,
                 skill_catalog=extra_deps.get("skill_catalog"),
+                skip_redundant_synthesis=extra_deps.get("skip_redundant_synthesis", True),
             )
         )
 
@@ -261,7 +264,9 @@ def _build_core_dependencies(
             "skill_catalog": skill_catalog,
             "tool_registry": tool_registry,
             "exception_mapper": exception_mapper,          # [新增] 注入给 DeepAgentWorkerRunner
-            "workspace_root": str(Path.cwd().resolve()),   # [新增] 注入工作区根目录            
+            "workspace_root": sys_cfg.agent_workspace.workspace_root,  # [新增] 注入配置化的工作区根目录
+            "skip_redundant_synthesis": sys_cfg.planning.skip_redundant_synthesis,  # [新增] 末步已是汇总节点时跳过重复汇总
+            "collapse_redundant_steps": sys_cfg.planning.collapse_redundant_steps,  # [新增] 规划期收敛同类型汇总步骤
         },
     )
 

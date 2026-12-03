@@ -1,7 +1,7 @@
 # /components/planning/llm_planner.py
 import json
 import logging
-from typing import Dict, List, Optional
+from typing import Any, Dict, List, Optional
 
 from protocols import PlannerProtocol, StructuredLLMProtocol
 from protocols.integration import SkillCatalogProtocol
@@ -34,10 +34,14 @@ class LLMPlanner(PlannerProtocol):
         available_executors: Dict[str, str],
         default_executor: Optional[str] = None,
         skill_catalog: Optional[SkillCatalogProtocol] = None,
+        # [新增] 规划期优化开关：开启后在 _sanitize_plan_nodes 中收敛重复的汇总型步骤
+        collapse_redundant_steps: bool = True,
     ) -> None:
         if not available_executors:
             raise ValueError("LLMPlanner 初始化失败：available_executors 不能为空。")
         self._llm = llm_client
+        # [新增] 记录收敛开关，供 _sanitize_plan_nodes 判定是否执行步骤裁剪
+        self._collapse_redundant_steps = collapse_redundant_steps
         self._available_executors = available_executors
         self._default_executor = (
             default_executor
@@ -74,6 +78,51 @@ class LLMPlanner(PlannerProtocol):
             lines.append(f"- `{skill_name}` (授权节点: {allowed_nodes}): {desc}")
         return "\n".join(lines)
 
+    # [新增] 规划期优化：确定性收敛同一汇总型执行器的重复步骤，不依赖 LLM 是否遵守提示词
+    def _collapse_redundant_summarizer_steps(
+        self, steps: List[Any]
+    ) -> List[Any]:
+        """确定性收敛：汇总型执行器在计划中至多保留一个步骤（取最后一个），
+        被删除步骤的前置依赖平移到保留步骤上，避免"先分析再汇总"造成两次重复的长文本生成。"""
+        # [新增] 仅当同一执行器被排入 ≥2 步时才触发裁剪；1 步计划原样返回
+        summarizer_steps = [s for s in steps if s.assigned_node == self._default_executor]
+        if len(summarizer_steps) <= 1:
+            return steps
+
+        keep_step = summarizer_steps[-1]
+        removed_ids = {s.step_id for s in summarizer_steps if s.step_id != keep_step.step_id}
+        inherited_deps: List[int] = []
+        for removed in summarizer_steps:
+            if removed.step_id in removed_ids:
+                for dep in removed.depends_on:
+                    if dep not in removed_ids and dep not in inherited_deps:
+                        inherited_deps.append(dep)
+
+        collapsed: List[Any] = []
+        for step in steps:
+            if step.step_id in removed_ids:
+                continue
+            if step.step_id == keep_step.step_id:
+                deps = [d for d in step.depends_on if d not in removed_ids]
+                for dep in inherited_deps:
+                    if dep not in deps:
+                        deps.append(dep)
+                step = step.model_copy(update={"depends_on": deps})
+            elif any(dep in removed_ids for dep in step.depends_on):
+                step = step.model_copy(
+                    update={
+                        "depends_on": [d for d in step.depends_on if d not in removed_ids]
+                    }
+                )
+            collapsed.append(step)
+
+        logger.info(
+            "[LLMPlanner] 已收敛冗余汇总步骤 %s，保留末步 %d",
+            sorted(removed_ids),
+            keep_step.step_id,
+        )
+        return collapsed
+
     def _sanitize_plan_nodes(self, plan: ExecutionPlan) -> ExecutionPlan:
         """防御性校验：若模型输出了未注册的 assigned_node，自动收敛至 default_executor"""
         sanitized_steps = []
@@ -93,14 +142,28 @@ class LLMPlanner(PlannerProtocol):
             else:
                 sanitized_steps.append(step)
 
-        return plan.model_copy(update={"steps": sanitized_steps}) if changed else plan
+        # [新增] 节点归属校验后执行步骤收敛，开关关闭时保持原始计划不变
+        collapsed = (
+            self._collapse_redundant_summarizer_steps(sanitized_steps)
+            if self._collapse_redundant_steps
+            else sanitized_steps
+        )
+        if len(collapsed) != len(sanitized_steps):
+            changed = True
+
+        return plan.model_copy(update={"steps": collapsed}) if changed else plan
 
     def _build_plan_step_prompt(self) -> str:
         return (
             "【DAG节点规则】\n"
             f"1. Skill即SOP: 若任务语义匹配某个Skill，按该Skill的标准流程拆解步骤，在 `tool_hints` 中填入 `\"{SKILL_HINT_PREFIX}<技能标识>\"` 并将 `assigned_node` 指向对应授权节点；\n"
             "2. 依赖精准：无前置依赖的步骤 `depends_on` 设为空列表 `[]`；需要前序结果的步骤必须填写对应的 `step_id`；\n"
-            "3. 信息透传：在 `expected_output` 中明确写出该步骤应输出的关键信息，方便下游步骤消费。"
+            "3. 信息透传：在 `expected_output` 中明确写出该步骤应输出的关键信息，方便下游步骤消费；\n"
+            "4. 同器合并：同一 `assigned_node` 内的连续信息收集动作（例如先 ls/glob 列目录、再读取文件）必须合并为一个步骤，"
+            "在步骤描述中要求一次性完成（如\"先列目录再批量读取代表性文件\"），严禁拆成多个串行步骤；\n"
+            "5. 终态直出：若最终需要向用户输出完整答复，应由末步的汇总型执行器（如 general_chat_agent）直接产出终版答案，"
+            "其 `expected_output` 需明确要求\"输出面向用户的完整最终答复\"；严禁在末步之后追加额外的汇总/整理步骤，"
+            "也严禁在其之前再插入一个同类型但不产出最终答复的纯分析步骤（分析与总结应合并进同一步）。"
         )
 
     @staticmethod
