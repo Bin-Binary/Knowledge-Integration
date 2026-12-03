@@ -354,3 +354,37 @@ stage: gold
     *核心收益*：依赖方向严格单向向下，零循环导入风险；全局路由空间始终精简高内聚，新增内部子策略只需往子包丢入新文件即可自动生效，上层编排器与装配容器（`app/container.py`）零修改。
 
 ---
+
+### Q_NEW_2：如何安全地为内部并行子智能体（Subagent）继承增强工具，同时防止其越权修改工作区？
+
+- **归属档案**：[[QA_02_Registry_And_Routing]]（中观粒度：子智能体职责分发与工具权限隔离）
+- **核心疑惑**：主智能体（如 `SkillExecutorAgent`、`LocalSandboxAgent`）拥有全量读写与 Shell 工具，若直接将主智能体的 `safe_tools` 全量透传给并行派发的 `code_explorer` 子智能体，会引发并发写文件冲突和权限失控；若完全不传，子智能体又无法使用批量检索提速工具。
+- **核心答案**：必须在运行时构建工厂（`DeepAgentRuntimeFactory._prepare_subagents`）中设置只读安全工具白名单 `_SUBAGENT_INHERITED_READONLY_TOOLS`（仅包含 `builtin__read_multiple_files`、`builtin__grep_search`、`git__log`、`git__show_batch`、`git__status_diff`、`skill__read_doc`），当子智能体未显式声明 `tools` 时自动过滤注入该只读子集。若不进行白名单收敛，多个并行 `code_explorer` 子智能体在单轮并发执行时可能同时触发 `write_file` 或 `execute` 造成磁盘竞态损坏与死锁。
+- **真实正反例对比**：
+  - ❌ **反例（Anti-Pattern）**：在 `DeepAgentRuntimeFactory.build_worker` 中直接把主智能体的 `safe_tools`（含 `write_file`、`edit_file`、`execute`）原封不动赋给 `subagent["tools"]`，或在业务 Agent 中硬编码传入 `ToolRegistry` 内部私有工具实例。**死穴所在**：既破坏了并行调研子智能体的“纯只读”安全边界，又让上层 Agent 反向耦合了底层工具注册细节。
+  - ✅ **正例（Best Practice）**：上层 Agent（如 `SkillExecutorAgent`）仅声明纯配置字典 `_CODE_EXPLORER_SUBAGENT`（省略 `tools` 字段），由 `DeepAgentRuntimeFactory._prepare_subagents` 统一按 `_SUBAGENT_INHERITED_READONLY_TOOLS` 白名单自动筛选注入。**核心收益**：实现“声明式配置 + 运行时最小权限自动继承”，多子智能体可安全地高并发读取源码，主智能体独占最终落盘写权限。
+
+---
+### Q_NEW：如何消除大型多模块仓库分析中的“单线程串行步数爆炸（GraphRecursionError）”与工具重名冲突？
+* **归属档案**：[[QA_02_Registry_And_Routing]]（中观粒度）
+* **核心疑惑**：`SkillExecutorAgent` 在分析大型代码库并批量生成知识文档时，单靠主循环串联调用工具容易打满 `recursion_limit`（耗时长达 14 分钟），同时外部工具注册中心与 DeepAgents 原生工具存在命名重叠风险。
+* **核心释义**：**隔离上下文并行外包（Isolated Subagent Delegation）**——主执行器通过原生 `task()` 工具将多个独立模块的只读调研并发派发给子智能体（`code_explorer`），子智能体拥有独立的步数预算与上下文窗口，主执行器仅接收提炼后的结构化摘要。
+* **核心答案**：
+  1. **工具注册去重与增强保留**：`DeepAgentRuntimeFactory` 接入 `AggregatedToolRegistry` 时，必须主动过滤 `_DEEPAGENTS_RESERVED_TOOL_NAMES`（`ls`、`read_file`、`write_file`、`edit_file`、`glob`、`grep`、`execute`、`task`、`write_todos`），同时完整保留 `BatchFileToolProvider`（`builtin__read_multiple_files`）与 `GitToolProvider`（`git__show_batch`）等高吞吐增强工具。
+  2. **并行分治与异常映射闭环**：为 `SkillExecutorAgent` 挂载只读型 `code_explorer` 子智能体并将 `recursion_limit` 提升至 `300`；同时在 `default_exception_specs.py` 中将 `GraphRecursionError` 映射为 `agent.recursion_limit_exceeded`，一旦触顶可引导 `LLMPlanner.replan` 自动拆分为更细粒度的并行步骤。
+* **真实正反例对比**：
+  * ❌ **反例（Anti-Pattern）**：保留旧版 `BuiltInToolProvider`（注册 `builtin__read_file` / `builtin__run_shell`），且不配置 `internal_subagents`，让主 `SkillExecutorAgent` 串行逐个 `read_file` 扫描 20 个子模块（`recursion_limit=120`）。
+    * *死穴所在*：原生 `read_file` 与 `builtin__read_file` 功能重复导致模型选择犹豫；单线程串行读满 40~50 轮直接触发 `GraphRecursionError` 且被归类为 `system.unknown_error`，`LLMPlanner.replan` 无法针对性拆分任务。
+  * ✅ **正例（Best Practice）**：删除 `builtin_tools.py`，由 `BackendFactory` 提供原生单文件/沙箱工具，`BatchFileToolProvider` 提供批量读写工具；为 `SkillExecutorAgent` 配置 `internal_subagents=(code_explorer_subagent,)` 并发调研，并注册 `GraphRecursionError -> agent.recursion_limit_exceeded` 映射规则。
+    * *核心收益*：多模块分析通过并发 `task()` 分摊步数与耗时（压缩 60%+ 执行时间），主上下文零源码噪音污染，极端超限也能触发 `LLMPlanner.replan` 精准细化粒度。
+---
+### Q_NEW：外层工作流尚未实现 `resume` 恢复链路时，工具层的动态审批（`interrupt()`）该如何设计？
+归属档案：[[QA_02_Registry_And_Routing]]（中观粒度）
+核心疑惑：对于 `using-okl__okl` 这类兼具只读（`resolve`）与写入（`scaffold`）的多子命令 CLI 工具，静态文件名检测无法识别写入动作；但若直接在工具内部无条件调用 LangGraph `interrupt()`，在未实现 `Command(resume=...)` 的系统中会导致任务永久挂死，该如何兼顾安全性与平滑演进？
+核心释义（可选）：**渐进式状态流转控制（Progressive State Gating）** 指通过配置开关隔离“人工审批挂起”与“自动直通”两种状态流转模式，确保执行引擎在缺少外层恢复机制时不会陷入死锁。
+核心答案：**将工具按“纯粹写入型”与“多子命令混合型”区分处理，并由统一的 `requires_approval` 开关控制是否触发 `interrupt()`。** 纯写入工具（如 `builtin__write_multiple_files`、`git__push`）在注册时静态挂载 `metadata={"requires_approval": self._require_approval}`，由基类执行前统一拦截；混合型 CLI 工具（如 `ScriptToolFactory` 封装的 `okl.mjs`）在运行时异步回调内部增加二次子命令检测，且仅当 `self.requires_approval=True` 且静态检查未命中时才触发 `interrupt()`。
+真实正反例对比：
+- ❌ 反例（Anti-Pattern）：在 `ScriptToolFactory._run_script_async` 中无条件调用 `interrupt(...)`，或在静态已标记 `requires_approval=True` 后仍在函数内部再次调用 `interrupt(...)`。**死穴**：未接通 `resume` 链路时进程永久卡死在断点；接通后会导致同一高危操作触发两次重复审批弹窗。
+- ✅ 正例（Best Practice）：`ScriptToolFactory.__init__` 默认设置 `requires_approval: bool = False`（关闭挂起），待外层接通 `resume` 后全局开启为 `True`；内部动态拦截严格限定条件 `if factory_self.requires_approval and not static_requires_approval and factory_self._detect_requires_approval(script_path, script_name, args=args): decision = interrupt(...)`。**核心收益**：未实现 `resume` 前零挂起阻塞，接通后实现“静态文件名 + 动态子命令”双重精准审批且绝不重复弹窗。
+
+---
