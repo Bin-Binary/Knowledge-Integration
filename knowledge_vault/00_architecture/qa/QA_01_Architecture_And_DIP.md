@@ -281,3 +281,37 @@ stage: gold
     return GraphBatchContext(..., info_summaries=info_summaries)
     ```
     *核心收益*：新增任意依赖签名的业务 Agent 均实现“零改 `container.py` 自动装配”；跨层图谱元数据端到端无损闭环，L1 摘要渲染与检索加权全链路打通。
+
+### Q_14：如何在异步图（LangGraph）阻塞执行期间，打破前端 SSE 假死并避免双重遥测事件重复？
+
+- **归属档案**：[[QA_01_Architecture_And_DIP]]（粗粒度：全链路生命周期与异步通信边界）
+- **核心疑惑**：底层 `DeepAgentWorkerRunner.run` 调用的是阻塞式 `graph.ainvoke(...)`，必须等全部推理轮次结束才返回 `AgentStep` 列表；若同时引入实时 `progress_queue` 旁路推送与收尾阶段批量回放，如何兼顾“秒级进度可见”与“前端时间线不重复”？
+- **核心释义**：**双流聚合与状态去重（Dual-Stream Multiplexing & Deduplication）**是指在门面层通过独立异步协程并行消费“图状态更新流”与“ContextVars 旁路遥测队列”，并以状态标志位屏蔽收尾阶段的冗余回放。
+- **核心答案**：必须在应用门面层（`AgentApplication.astream_turn`）建立 `merged_queue` 并行泵取 `streaming_graph.astream` 与 `progress_queue`，同时设置 `has_realtime_telemetry` 标记屏蔽执行器收尾时批量回放的 `step` 事件，并增加 8 秒超时 `heartbeat` 保活。若不这样做，要么长耗时任务在执行期间前端长达数分钟无响应导致连接超时假死，要么任务结束瞬间前端时间线会重复刷出两份一模一样的工具调用卡片。
+- **真实正反例对比**：
+  - ❌ **反例（Anti-Pattern）**：仅依赖 `BaseDeepToolAgent.stream` 在 `await self.run()` 返回后遍历 `resp.steps` 吐出进度，或直接同时消费 `progress_queue` 与 `custom` 的 `step` 事件而不加过滤。**死穴所在**：前者导致 60 轮推理期间前端完全黑盒阻塞且易触发网关 SSE 超时断连；后者导致 `DeepAgentGuardMiddleware` 实时推送一次、收尾 `BaseDeepToolAgent.stream` 再回放一次，前端进度条出现双份噪声。
+  - ✅ **正例（Best Practice）**：在 `AgentApplication.astream_turn` 中并发启动 `_pump_graph` 与 `_pump_progress` 汇入 `merged_queue`，外层使用 `asyncio.wait_for(..., timeout=8.0)` 注入 `phase="heartbeat"` 保活心跳，并在收到首个 `progress` 事件后置位 `has_realtime_telemetry = True`，自动跳过 `chunk_type == "step"` 的收尾回放。**核心收益**：全链路实现毫秒级实时遥测透传、零重复卡片渲染与长推理防断连保活。
+
+### Q_15：引入 DeepAgents 等自主智能体框架时，如何防止它吞并自研主控图并守住四层依赖倒置（DIP）边界？
+* **归属档案**：[[QA_01_Architecture_And_DIP]]（粗粒度）
+* **核心疑惑**：DeepAgents 自带规划（`write_todos`）、记忆、人工审批与路由能力，直接用它替换现有 `graphs/` 还是仅下沉到 `infra/`？全量替换会破坏什么？
+* **核心释义**：**防腐层与下沉运行时（Anti-Corruption Runtime）**——将外部重型 Agent 框架封装在基础设施层（`infra/`）内，仅借用其“长上下文自动压缩 + 沙箱工具 + 隔离子智能体”能力，严禁其反向控制全局路由、审批门与状态持久化。
+* **核心答案**：
+  1. **架构定位必须是“确定性大脑 + 自主化特种兵”**：全局意图识别、8节点主图拓扑（`master_graph`）、路由审批（`governance_graph`）、DAG 任务重规划（`LLMPlanner`）与三阶段知识库治理（`debug → gold → release`）必须保留自研，保证业务确定性；DeepAgents 仅下沉到 `infra/deepagent_runtime.py`，作为单兵深度执行引擎供 `SkillExecutorAgent` 等原子节点调用。
+  2. **零反向依赖铁律**：`infra/` 下任何模块严禁导入 `components/`、`graphs/` 或 `app/`。通过 `DeepWorkerSpec` 不可变配置接收提示词与能力边界，内部异常统一经 `RegistryExceptionMapper` 映射为 `FailureContext` 上抛，由外层 `recovery_node` 接管。
+* **真实正反例对比**：
+  * ❌ **反例（Anti-Pattern）**：在 `graphs/master_graph.py` 中直接用 `create_deep_agent` 替代整个主状态图，并在 `infra/deepagent_runtime.py` 中直接 `from components.internal_knowledge import ...` 硬编码知识库路径与审批逻辑。
+    * *死穴所在*：彻底破坏四层隔离（循环依赖），且 DeepAgents 线性 `write_todos` 无法替代 `LLMPlanner` 的显式 DAG 并发与动态重规划，同时绕过了 `RouteApprovalMiddleware` 路由级审批门。
+  * ✅ **正例（Best Practice）**：在 `infra/deepagent_runtime.py` 中构建纯底层工厂 `DeepAgentRuntimeFactory` 与 `DeepAgentWorkerRunner`，在 `components/agents/tool_agents.py` 中让 `SkillExecutorAgent` 组合该 Runner，外部仍暴露标准 `AgentProtocol`（`RouteContext -> AgentResponse`）。
+    * *核心收益*：上层 `PlanAndSolveAgent` 调度逻辑一行未改，底层却白嫖了长上下文自动压缩与大输出转存能力，完美消除 60+ 轮源码分析的 Token 溢出。
+
+### Q_16：底层通用工具是否应在描述中引导调用上层扩展工具？如何防止大模型“工具退化”走 Shell 绕路？
+归属档案：[[QA_01_Architecture_And_DIP]]（粗粒度）
+核心疑惑：本地大模型习惯性通过 `builtin__run_shell` 执行 `type` 或 `python -c` 变相读写文件、调 Git，若直接在 `BuiltInToolProvider` 中点名引导调用 `git__*` 或 `builtin__read_multiple_files` 是否合理？
+核心释义（可选）：**反向耦合（Reverse Coupling）** 指底层基础组件显式依赖或知晓上层可选扩展插件的存在，导致底层无法独立复用或环境裁剪时产生误导。
+核心答案：**不合理，底层 Provider 必须保持绝对纯净，仅声明自身职责禁区；路由导向由基类用一句不点名任何具体工具的通用原则统一兜底。** 如果在 `BuiltInToolProvider` 中点名 `git__*` 或批量工具，一旦某环境未挂载对应插件，System Prompt 就会诱导模型调用不存在的工具；如果在基类中用 `if "tool_name" in bound_names` 硬编码拼接提示，则会违反开闭原则（OCP），导致每新增一个工具都要修改基类源码。
+真实正反例对比：
+- ❌ 反例（Anti-Pattern）：在底层 `BuiltInToolProvider.get_tools_for_agent` 的 `run_shell` 描述中写死 `"Git 操作请优先使用 git__* 专属工具，批量读请用 builtin__read_multiple_files"`，或在 `BaseToolCallingAgent` 中硬编码判断工具名动态拼接路由规则。**死穴**：底层组件反向耦合上层可选插件，扩展新工具时需反复修改核心基类。
+- ✅ 正例（Best Practice）：`BuiltInToolProvider` 仅界定自身边界（`"仅适用于测试、编译、环境探测等系统级操作，严禁用于读取或写入文本文件"`）；同时在 `BaseToolCallingAgent._assemble_messages` 的 `os_hint` 中注入一句通用原则（`"存在专用工具时必须优先调用专用工具，严禁通过通用 Shell 命令行变相替代"`），各扩展工具（`GitToolProvider`、`BatchFileToolProvider`）仅通过自身标准的 `description` 自治描述能力。**核心收益**：零反向耦合、零自定义元数据字段，未来新增任何工具插件均无需修改基类。
+
+---
