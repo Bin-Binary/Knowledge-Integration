@@ -316,3 +316,52 @@ stage: gold
     *核心收益*：顶层协议纯净稳定；垂直 Agent 职责单一、零继承无包袱，CPU 渲染完全不阻塞 Uvicorn 异步主循环。
 
 ---
+
+### Q_NEW_3：为什么要在中间件层（`AgentMiddleware`）通过环绕拦截实现推理心跳与工具遥测，而不是侵入业务 Agent 或工具实现？
+
+- **归属档案**：[[QA_03_Patterns_And_Contracts]]（细粒度：环绕增强模式与切面职责切分）
+- **核心疑惑**：DeepAgent 内部包含数十轮模型推理（`ModelRequest`）与工具调用（`ToolCallRequest`），如果在每个自定义 `BaseTool` 或各个 `BaseDeepToolAgent` 子类中手写耗时统计与 SSE 状态推送，会导致日志代码散落且无法覆盖框架原生工具（如 `read_file`、`task`）。
+- **核心释义**：**中间件环绕增强模式（Around-Advice Middleware Pattern）**是指在统一的执行链拦截器中包裹模型调用（`awrap_model_call`）与工具调用（`awrap_tool_call`），在不修改业务与工具代码的前提下统一织入横切关注点。
+- **核心答案**：必须将“轮次心跳计数（`_round_counter`）”与“工具入参/耗时/结果预览遥测”下沉到 `DeepAgentGuardMiddleware` 的 `awrap_model_call` 和 `awrap_tool_call` 钩子中，并在 `abefore_agent` 中重置计数器。若不采用切面统一拦截，原生内置工具（`ls`、`glob`、`task`）将完全处于遥测盲区，且上下文消息膨胀（`messages=N`）无法在推理前被实时预警。
+- **真实正反例对比**：
+  - ❌ **反例（Anti-Pattern）**：在 `SkillExecutorAgent` 或自定义 `ToolProvider` 内部手动调用 `logger.info` 和 `emit_component_status` 记录单次工具执行。**死穴所在**：横切逻辑与业务逻辑强耦合，且对 DeepAgents 原生注入的 `task` 子智能体派发、`read_file` 等工具完全失效，造成前端遥测断档。
+  - ✅ **正例（Best Practice）**：在 `DeepAgentGuardMiddleware` 中统一实现 `abefore_agent`（重置 `_round_counter = 0`）、`awrap_model_call`（打印 `LLM Round #N (messages=M)` 并推送 `phase="llm_thinking"`）以及 `awrap_tool_call`（记录 `time.perf_counter()` 毫秒级耗时并推送 `tool_running` / `tool_done`）。**核心收益**：所有原生工具、MCP 工具与自定义脚本天然获得一致的全透明可观测性，业务执行器保持零遥测代码污染。
+---
+
+### Q_NEW：外部执行框架（DeepAgents）的同步实例化、中间件洋葱链与底层异常如何无损桥接到平台现有契约？
+* **归属档案**：[[QA_03_Patterns_And_Contracts]]（细粒度）
+* **核心疑惑**：`app/container.py` 的插件注册是同步构造函数，传入的是包裹了多层中间件的 `HybridLangChainAdapter`（而非裸 `BaseChatModel`），且内部执行进度与异常必须复用现有 SSE 队列与 `FailureContext` 规范。
+* **核心释义**：**适配器 + 桥接中间件模式（Adapter + Bridge Middleware）**——通过 `DeepAgentWorkerRunner` 延迟异步编译（Lazy Compile）适配同步构造契约，并通过实现 `AgentMiddleware` 的 `DeepAgentGuardMiddleware` 将平台切面无缝织入内部执行循环。
+* **核心答案**：
+  1. **同步包装 + 懒编译**：`DeepAgentWorkerRunner.__init__` 保持同步并调用 `extract_chat_models(llm_client)` 从 `ModelFailoverMiddleware -> LocalJsonHealerMiddleware -> HybridLangChainAdapter` 链条中自动解包主备 `BaseChatModel`；首次 `run()` 时再异步拉取工具并编译缓存 `CompiledStateGraph`。
+  2. **四重护城河桥接（`DeepAgentGuardMiddleware`）**：
+     * `abefore_agent`：调用 `InputSanitizationPipeline.asanitize` 清洗最新 `HumanMessage`；
+     * `awrap_model_call`：输出轮次心跳日志，捕获 `DEFAULT_FAILOVER_EXCEPTIONS` 时通过 `request.override(model=backup_model)` 透明切换备模型；
+     * `awrap_tool_call`：记录工具入参、耗时与结果摘要，同步调用 `emit_component_status` 推送至 SSE 队列（**严禁吞没 `GraphInterrupt` 审批信号**）；
+     * `map_deepagent_exception`：严格调用 `RegistryExceptionMapper.__call__(exc, trace_id=..., failed_stage=...)` 生成不可变 `FailureContext` 并包装为 `DeepAgentExecutionError`。
+* **真实正反例对比**：
+  * ❌ **反例（Anti-Pattern）**：修改 `app/llm_factory.py` 强行返回裸 `BaseChatModel` 字典，在 `SkillExecutorAgent.__init__` 中同步阻塞调用 `asyncio.run(create_deep_agent(...))`，或在 `awrap_tool_call` 中用 `except Exception:` 捕获所有异常并统一转为 `AgentBusinessError`。
+    * *死穴所在*：破坏现有结构化输出与容灾适配器；事件循环嵌套导致启动死锁；吞掉 `GraphInterrupt` 会导致高危工具的人工审批挂起机制彻底失效。
+  * ✅ **正例（Best Practice）**：使用 `extract_chat_models` 无损解包主备模型，通过 `DeepAgentWorkerRunner.ensure_compiled()` 实现首次调用懒编译；在 `DeepAgentGuardMiddleware.awrap_tool_call` 中显式放行 `if type(exc).__name__ in ("GraphInterrupt", "Interrupt"): raise`，其余异常经 `map_deepagent_exception` 输出标准 `FailureContext`。
+    * *核心收益*：零入侵兼容 `app/container.py` 同步依赖注入，内部每一轮思考与工具耗时全透明可视化，审批挂起与自愈恢复 100% 闭环。
+---
+### Q_NEW：在支持 LangGraph `interrupt()` 审批护栏的前提下，如何安全实现单轮多工具并发（`asyncio.gather`）？
+归属档案：[[QA_03_Patterns_And_Contracts]]（细粒度）
+核心疑惑：当大模型在同一轮回复中吐出多个 `tool_calls` 时，串行 `await ainvoke` 会导致 I/O 耗时成倍叠加；但若直接对所有 `tool_calls` 无脑执行 `asyncio.gather`，多个协程同时触发 LangGraph `interrupt()` 会在状态恢复（Resume）时引发索引错乱，该如何划分执行契约？
+核心释义（可选）：**两阶段管线拆分（Validate-Then-Gather）** 指在并发执行异步 I/O 前，先通过顺序循环完成去重校验、权限检查与中断挂起，再将纯执行任务批量投递给事件循环。
+核心答案：**将 `BaseToolCallingAgent._run_tool_loop` 拆分为“顺序前置校验 -> `asyncio.gather` 并发执行 -> 严格按原索引顺序回填 `ToolMessage`”三步契约。** 顺序前置阶段处理 `seen_calls` 去重与 `_check_approval_if_needed` 审批挂起，确保同一时刻最多只有一个工具触发 `interrupt()`；通过校验的无状态 I/O 任务统一收集后并发拉起，最后严格按原始 `tool_calls` 下标顺序组装 `AgentStep` 与 `ToolMessage`，保证对话历史消息序列完全确定性。
+真实正反例对比：
+- ❌ 反例（Anti-Pattern）：在 `BaseToolCallingAgent._run_tool_loop` 中直接写成 `results = await asyncio.gather(*[run_one(tc) for tc in tool_calls])`，将 `_check_approval_if_needed` 和 `seen_calls.add()` 混入并发协程内部。**死穴**：多高危工具并发触发 `interrupt()` 导致图状态恢复错乱，且 `seen_calls` 竞态失去同轮去重保护。
+- ✅ 正例（Best Practice）：在 `BaseToolCallingAgent._run_tool_loop` 中先用 `for idx, tc in enumerate(tool_calls):` 顺序执行 `seen_calls` 拦截与 `_check_approval_if_needed`，将合法任务存入 `runnable_tasks`；再用 `await asyncio.gather(*(_invoke_single(t) for t in runnable_tasks))` 并发执行 `ainvoke`，最后按 `idx` 顺序回填 `messages.append(ToolMessage(...))`。**核心收益**：多工具 I/O 耗时从 $\sum T_i$ 降至 $\max(T_i)$，同时 100% 兼容 LangGraph 中断审批与消息顺序契约。
+
+---
+
+### Q_NEW：为支持 Skill 下用户自定义多语言脚本（`.py`/`.mts`/`.sh`），`ScriptToolFactory` 是否需要重构为横向注册模式？
+归属档案：[[QA_03_Patterns_And_Contracts]]（细粒度）
+核心疑惑：为了兼容技能目录下自定义的 `.py`、`.mts`、`.ts`、`.sh`、`.ps1` 等多种后缀脚本，是否应该将 `ScriptToolFactory` 重构为策略注册模式（Strategy Registry），以及纯适配器 `McpToolProvider` 是否需要引入 `StructuredTool`？
+核心释义（可选）：**避免过度抽象（YAGNI）** 指在业务变体有限且外层已有统一插件目录（`ToolProviderCatalog`）的前提下，内部局部映射保持轻量配置，避免引入多层嵌套注册表。
+核心答案：**不需要引入注册模式，保持 `ScriptToolFactory` 内部轻量扩展名白名单与命令前缀解析即可；同理，`McpToolProvider` 作为纯透传适配器不应冗余导入 `StructuredTool`。** 系统外层已经通过 `ToolProviderCatalog` 实现了插件自发现与依赖注入，脚本语言解释器映射属于有限枚举集合，在 `ScriptToolFactory._resolve_command_prefix` 中做跨平台命令解析（返回 `List[str]` 以兼容 `npx tsx`、`powershell -File` 等带子参数的解释器）即可完美闭环。
+真实正反例对比：
+- ❌ 反例（Anti-Pattern）：为 `.py`/`.mts`/`.sh` 单独设计一套 `ScriptRunnerRegistry` 注册中心，或仅将 `_resolve_executable` 返回单个字符串（如 `"bash"`）导致 Windows 下找不到 Git Bash 或无法传递 `powershell -NoProfile -File` 多段参数。**死穴**：架构过度设计增加维护成本，且单字符串解释器无法兼容带参数的运行时。
+- ✅ 正例（Best Practice）：在 `ScriptToolFactory` 顶部集中配置 `_SUPPORTED_SCRIPT_EXTENSIONS`，通过 `_resolve_command_prefix(script_path) -> List[str]` 动态解析跨平台命令前缀（Windows 下自动回退查找 Git for Windows 自带的 `bash.exe`），并对同目录下同名不同后缀脚本（如 `foo.py` 与 `foo.sh`）自动追加后缀去重（`skill__foo_py`）。**核心收益**：结构轻量、全平台零配置兼容多语言脚本，且彻底避免同名工具覆盖冲突。
+---
