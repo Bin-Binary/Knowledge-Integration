@@ -172,33 +172,71 @@ class AgentApplication:
                 await merged_queue.put(("error", exc))
 
         async def _pump_progress() -> None:
-            while True:
-                item = await progress_queue.get()
-                await merged_queue.put(("progress", item))
+            try:
+                while True:
+                    item = await progress_queue.get()
+                    await merged_queue.put(("progress", item))
+            except asyncio.CancelledError:
+                return
 
         graph_task = asyncio.create_task(_pump_graph())
         progress_task = asyncio.create_task(_pump_progress())
         has_streamed_tokens = False
-
+        has_realtime_telemetry = False
+        turn_start_ts = asyncio.get_running_loop().time()
+        idle_ticks = 0
         try:
             while True:
-                source, data = await merged_queue.get()
-
-                if source == "progress":
+                try:
+                    source, data = await asyncio.wait_for(merged_queue.get(), timeout=8.0)
+                    idle_ticks = 0
+                except asyncio.TimeoutError:
+                    idle_ticks += 1
+                    elapsed_sec = int(asyncio.get_running_loop().time() - turn_start_ts)
                     yield StreamEvent(
                         event="step",
-                        data={"content": data.get("message", ""), "phase": data.get("phase", "running")},
+                        data={
+                            "content": f"智能体正在深度推理与并行处理中（已耗时 {elapsed_sec}s）...",
+                            "phase": "heartbeat",
+                            "elapsed_sec": elapsed_sec,
+                            "idle_ticks": idle_ticks,
+                        },
                     )
+                    continue
+
+                if source == "progress":
+                    has_realtime_telemetry = True
+                    step_payload: Dict[str, Any] = {
+                        "content": data.get("message", ""),
+                        "phase": data.get("phase", "running"),
+                        "elapsed_sec": round(asyncio.get_running_loop().time() - turn_start_ts, 1),
+                    }
+                    # 透传额外结构化遥测字段（如 component / metadata 等）
+                    for extra_key in ("component", "tool_name", "elapsed_ms", "round"):
+                        if extra_key in data and data[extra_key] is not None:
+                            step_payload[extra_key] = data[extra_key]
+
+                    yield StreamEvent(event="step", data=step_payload)
+
                 elif source == "graph":
                     mode, chunk = data
                     if mode == "custom" and isinstance(chunk, dict):
-                        if chunk.get("type") == "token":
+                        chunk_type = chunk.get("type")
+                        if chunk_type == "token":
                             has_streamed_tokens = True
                             yield StreamEvent(event="token", data={"content": chunk.get("content", "")})
-                        elif chunk.get("type") == "step":
+                        elif chunk_type == "step":
+                            # 若已通过实时遥测（DeepAgentGuardMiddleware）推送过细粒度进度，
+                            # 跳过执行器收尾时批量回放的重复步骤，避免前端时间线出现双份卡片
+                            if has_realtime_telemetry:
+                                continue
                             yield StreamEvent(
                                 event="step",
-                                data={"content": chunk.get("thought", ""), "action": chunk.get("action", "")},
+                                data={
+                                    "content": chunk.get("thought", ""),
+                                    "action": chunk.get("action", ""),
+                                    "phase": "step_summary",
+                                },
                             )
                     elif mode == "updates" and isinstance(chunk, dict):
                         if "__interrupt__" in chunk:
@@ -215,16 +253,31 @@ class AgentApplication:
                             if isinstance(delta, dict) and not has_streamed_tokens and delta.get("final_response"):
                                 yield StreamEvent(event="token", data={"content": str(delta["final_response"])})
                                 has_streamed_tokens = True
+
                 elif source == "error":
                     raise data
+
                 elif source == "done":
                     while not progress_queue.empty():
-                        rem = progress_queue.get_nowait()
+                        try:
+                            rem = progress_queue.get_nowait()
+                        except asyncio.QueueEmpty:
+                            break
                         yield StreamEvent(
                             event="step",
-                            data={"content": rem.get("message", ""), "phase": rem.get("phase", "running")},
+                            data={
+                                "content": rem.get("message", ""),
+                                "phase": rem.get("phase", "running"),
+                                "elapsed_sec": round(asyncio.get_running_loop().time() - turn_start_ts, 1),
+                            },
                         )
-                    yield StreamEvent(event="done", data={"trace_id": tid})
+                    yield StreamEvent(
+                        event="done",
+                        data={
+                            "trace_id": tid,
+                            "elapsed_sec": round(asyncio.get_running_loop().time() - turn_start_ts, 1),
+                        },
+                    )
                     break
 
         except Exception as exc:
