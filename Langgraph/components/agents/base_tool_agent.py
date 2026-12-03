@@ -1,4 +1,4 @@
-# /components/agents/base_tool_agent.py
+# /components/agents/tool_agents.py
 import asyncio
 import json
 import platform
@@ -84,8 +84,12 @@ class BaseToolCallingAgent(AgentProtocol, ABC):
         return []
 
     def _assemble_messages(self, context: RouteContext) -> List[Dict[str, str]]:
-        os_hint = f"【运行环境】当前操作系统为 {platform.system()}，请使用与该系统兼容的命令与路径格式。"
+        os_hint = (
+            f"【运行环境】当前操作系统为 {platform.system()}，请使用与该系统兼容的命令与路径格式。\n"
+            "【工具选择规则】存在专用工具（如文件读写、批量读取、Git 操作）时必须优先调用专用工具，严禁通过通用 Shell 命令行变相替代。"
+        )
         sys_parts: List[str] = [self._system_prompt, os_hint, *self._extra_system_blocks(context)]
+
         if context.rag_context:
             sys_parts.append(f"【内部知识库参考资料】\n{context.rag_context}")
 
