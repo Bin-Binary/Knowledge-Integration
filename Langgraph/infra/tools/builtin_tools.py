@@ -293,7 +293,7 @@ class BuiltInToolProvider:
             StructuredTool.from_function(
                 coroutine=self._run_shell,
                 name="builtin__run_shell",
-                description="在指定工作区目录下执行 Shell 命令并返回退出码与输出。",
+                description="在指定工作区目录下执行 Shell 命令并返回退出码与输出;请优先使用 builtin__read_multiple_files；type/cat 读文件是最后的手段",
                 args_schema=_RunShellInput,
                 metadata=write_meta,
             ),
