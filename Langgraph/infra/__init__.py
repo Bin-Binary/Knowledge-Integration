@@ -1,39 +1,49 @@
-# /infra/__init__.py
+# infra/__init__.py
 from .observability import (
-    bind_observability_context, 
-    reset_observability_context, 
+    bind_observability_context,
+    reset_observability_context,
     setup_global_observability_logging,
     log_execution,
     emit_component_status,
-
 )
-
-from .adapters import(
+from .adapters import (
     LangChainStructuredAdapter,
-    HybridLangChainAdapter
+    HybridLangChainAdapter,
 )
-
-from .exceptions import(
+from .exceptions import (
+    AgentBusinessError,
     LowConfidenceIntentError,
     StructuredOutputError,
     KnowledgePipelineError,
     ModelServiceUnavailableError,
-    
+    SkillAccessDeniedError,
 )
-
-from .skills import(
+from .backends import (
+    BackendFactory,
+    BackendProfile,
+    GuardedFilesystemBackend,
+    GuardedLocalSandboxBackend,
+    WorkspacePathGuard,
+)
+from .deepagent_runtime import (
+    DeepWorkerSpec,
+    DeepAgentWorkerRunner,
+    DeepAgentRuntimeFactory,
+    extract_chat_models,
+)
+from .skills import (
     SkillCatalog,
     ScriptToolFactory,
+    DeepAgentSkillLoader,
 )
-
-from .mcp import(
+from .mcp import (
     McpClientManager,
 )
 
 __all__ = [
     # 观测组件
-    "bind_observability_context", 
-    "reset_observability_context", 
+    "bind_observability_context",
+    "reset_observability_context",
     "setup_global_observability_logging",
     "log_execution",
     "emit_component_status",
@@ -41,14 +51,26 @@ __all__ = [
     "LangChainStructuredAdapter",
     "HybridLangChainAdapter",
     # 异常定义
+    "AgentBusinessError",
     "LowConfidenceIntentError",
     "StructuredOutputError",
     "KnowledgePipelineError",
     "ModelServiceUnavailableError",
+    "SkillAccessDeniedError",
+    # DeepAgents 后端与运行时
+    "BackendFactory",
+    "BackendProfile",
+    "GuardedFilesystemBackend",
+    "GuardedLocalSandboxBackend",
+    "WorkspacePathGuard",
+    "DeepWorkerSpec",
+    "DeepAgentWorkerRunner",
+    "DeepAgentRuntimeFactory",
+    "extract_chat_models",
     # 外部扩展 - 技能
     "SkillCatalog",
     "ScriptToolFactory",
+    "DeepAgentSkillLoader",
     # 外部扩展 - MCP
     "McpClientManager",
-    
 ]
