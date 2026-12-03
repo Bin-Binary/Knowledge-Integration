@@ -172,6 +172,8 @@ class SkillExecutorAgent(BaseDeepToolAgent):
         "主智能体只负责汇总各子智能体返回的结构化结论并调用批量写入工具完成最终落盘；\n"
         "7. 【Git 专属工具优先】查询仓库提交历史或批量导出 Commit Diff 时，必须优先使用 `git__log` 与 `git__show_batch`，"
         "禁止通过 `execute` 手动设置 Git PATH 或拼接循环命令导出提交记录。"
+        "8. 【严禁用 execute 列目录】浏览目录结构或查找文件必须直接使用原生 `ls` 或 `glob` 工具，"
+        "严禁通过 `execute` 运行 `dir`、`Get-ChildItem`、`tree` 或 `find` 命令。"        
     )
 
     def __init__(
