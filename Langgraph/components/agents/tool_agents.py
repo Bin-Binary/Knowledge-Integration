@@ -1,3 +1,4 @@
+# /components/agents/tool_agents.py
 from typing import List, Optional
 
 from protocols.llm import ToolCallingLLMProtocol
@@ -9,7 +10,7 @@ from components.agents.registry import AgentPluginCatalog
 
 @AgentPluginCatalog.register_plugin(
     agent_id="local_sandbox_agent",
-    description="本地工作区沙箱执行器：负责目录浏览（list_dir）、文件读写（read_file/write_file）与受控 Shell 命令执行",
+    description="本地工作区沙箱执行器：负责目录浏览（list_dir）、文件读写（read_file/write_file）、Git 历史查询与受控 Shell 命令执行",
     plannable=True,
     default_llm_role="executor",
 )
@@ -18,7 +19,8 @@ class LocalSandboxAgent(BaseToolCallingAgent):
 
     _system_prompt = (
         "你是一个本地工作区操作专家（Local Sandbox Executor）。\n"
-        "请严格在授权的工作区白名单内使用内置文件与命令工具完成操作，获取真实输出后整理清晰摘要返回。"
+        "请严格在授权的工作区白名单内使用内置工具完成操作：读取多文件优先使用 `builtin__read_multiple_files` 或 `builtin__grep_search`，"
+        "Git 查询与提交导出优先使用 `git__log` 与 `git__show_batch`，获取真实输出后整理清晰摘要返回。"
     )
 
     @property
@@ -44,10 +46,12 @@ class SkillExecutorAgent(BaseToolCallingAgent):
         "禁止使用 `builtin__run_shell` 搜索脚本位置或手动拼接 `node` 命令；\n"
         "3. 【拒绝示例占位符】手册中出现的本地路径、仓库名称（如 `ds-build` 等）均为示例占位符，严禁照抄，必须严格使用用户指定的真实路径；\n"
         "4. 【连续执行不中断】本节点为无人值守后台执行模式，绝对禁止输出“请稍候”、“正在生成中”等半成品状态回复！"
-        "必须持续调用工具完成全部阶段（scaffold -> 读取源码 -> write_file 落盘 -> 校验收尾），直到所有产物真实写入磁盘后再输出最终总结。"
-        "5. 【批量优先】需要多个文件（如 `check-history` 记录、多个知识库模块文档或源码）时，"
+        "必须持续调用工具完成全部阶段（scaffold -> 读取源码 -> write_file 落盘 -> 校验收尾），直到所有产物真实写入磁盘后再输出最终总结；\n"
+        "5. 【批量文件优先】需要查阅多个文件（如 `check-history` 记录、多个知识库模块文档或源码）时，"
         "必须优先使用 `builtin__read_multiple_files` 一次性传入所有目标路径，或使用 `builtin__grep_search` 精准检索关键内容；"
-        "严禁克制通过循环调用 `builtin__read_file` 或 `builtin__run_shell`（如 `type`/`cat`）逐个文件读取，最大限度压缩工具调用轮次。"           
+        "严禁通过循环调用 `builtin__read_file` 或 `builtin__run_shell`（如 `type`/`cat`）逐个文件读取，最大限度压缩工具调用轮次；\n"
+        "6. 【Git 专属工具优先】查询仓库提交历史或批量导出 Commit Diff 时，必须优先使用 `git__log` 与 `git__show_batch`，"
+        "禁止通过 `builtin__run_shell` 手动设置 Git PATH 或拼接循环命令导出提交记录。"
     )
 
     def __init__(
