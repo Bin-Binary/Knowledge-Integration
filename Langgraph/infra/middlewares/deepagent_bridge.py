@@ -1,13 +1,14 @@
 # infra/middlewares/deepagent_bridge.py
 from __future__ import annotations
 
+import json
 import logging
-from typing import Any, Awaitable, Callable, Dict, Optional, Sequence, Tuple, Type
+import time
+from typing import Any, Awaitable, Callable, Dict, Optional, Tuple, Type
 
 from langchain.agents.middleware import AgentMiddleware, AgentState, ModelRequest, ModelResponse
 from langchain_core.language_models import BaseChatModel
 from langchain_core.messages import HumanMessage
-from langchain_core.tools import BaseTool
 from langgraph.prebuilt.tool_node import ToolCallRequest
 from langgraph.runtime import Runtime
 
@@ -64,12 +65,14 @@ def map_deepagent_exception(
         extra_metadata=extra_metadata,
     )
     return DeepAgentExecutionError(failure_ctx)
+
+
 class DeepAgentGuardMiddleware(AgentMiddleware):
     """
     DeepAgents 护城河全链路桥接中间件（实现 AgentMiddleware 协议）：
     1. abefore_agent: 调用 InputSanitizationPipeline 清洗进入 Worker 的最新用户消息；
-    2. awrap_model_call: 在主模型触发瞬态/解析异常时无缝切换至 backup_model 重试；
-    3. awrap_tool_call: 通过 emit_component_status 将内部工具执行进度实时推送至 SSE 遥测队列；
+    2. awrap_model_call: 记录推理轮次心跳日志，并在主模型触发瞬态/解析异常时无缝切换至 backup_model 重试；
+    3. awrap_tool_call: 提取关键入参、耗时与结果摘要，实时推送至后端控制台与 SSE 遥测队列；
     4. 异常拦截边界: 捕获执行期异常并经 RegistryExceptionMapper 标准化为 FailureContext。
     """
 
@@ -90,6 +93,81 @@ class DeepAgentGuardMiddleware(AgentMiddleware):
         self._exception_mapper = exception_mapper
         self._failover_exceptions = failover_exceptions
         self._emit_telemetry = emit_telemetry
+        self._round_counter = 0
+
+    @staticmethod
+    def _format_tool_args_preview(tool_name: str, args: Any, max_len: int = 160) -> str:
+        """提取工具核心参数摘要（文件路径/批量路径列表/命令/子智能体任务等）"""
+        if not args:
+            return ""
+        if not isinstance(args, dict):
+            raw = str(args).replace("\n", " ")
+            return raw[:max_len] + ("..." if len(raw) > max_len else "")
+
+        # 1. 子智能体派发 task(...)
+        if tool_name == "task" or "subagent_type" in args:
+            subagent = args.get("subagent_type", "subagent")
+            desc = str(args.get("description") or args.get("prompt") or "").replace("\n", " ")
+            preview = f"subagent={subagent}, task={desc}"
+            return preview[:max_len] + ("..." if len(preview) > max_len else "")
+
+        # 2. 批量文件读写 builtin__read_multiple_files / builtin__write_multiple_files
+        if "paths" in args and isinstance(args["paths"], list):
+            paths = [str(p) for p in args["paths"]]
+            sample = ", ".join(paths[:3])
+            suffix = f" ... (+{len(paths) - 3} files)" if len(paths) > 3 else ""
+            return f"paths=[{sample}{suffix}] (total={len(paths)})"
+
+        if "files" in args and isinstance(args["files"], list):
+            paths = [
+                str(item.get("file_path") or item.get("path") or "?")
+                for item in args["files"]
+                if isinstance(item, dict)
+            ]
+            sample = ", ".join(paths[:3])
+            suffix = f" ... (+{len(paths) - 3} files)" if len(paths) > 3 else ""
+            return f"files=[{sample}{suffix}] (total={len(paths)})"
+
+        # 3. 高频单参数提取
+        priority_keys = (
+            "file_path",
+            "path",
+            "command",
+            "pattern",
+            "query",
+            "doc_path",
+            "action",
+            "url",
+        )
+        parts: list[str] = []
+        for k in priority_keys:
+            if k in args and args[k] not in (None, ""):
+                val = str(args[k]).replace("\n", " ")
+                if len(val) > 90:
+                    val = val[:90] + "..."
+                parts.append(f"{k}={val}")
+
+        if not parts:
+            try:
+                dumped = json.dumps(args, ensure_ascii=False)
+            except Exception:
+                dumped = str(args)
+            dumped = dumped.replace("\n", " ")
+            return dumped[:max_len] + ("..." if len(dumped) > max_len else "")
+
+        joined = ", ".join(parts)
+        return joined[:max_len] + ("..." if len(joined) > max_len else "")
+
+    @staticmethod
+    def _format_result_preview(result: Any, max_len: int = 120) -> str:
+        """提取工具执行输出精简摘要"""
+        if result is None:
+            return "None"
+        raw = getattr(result, "content", result)
+        text = str(raw).replace("\n", " ").strip()
+        if not text:
+            return "<empty>"
+        return text[:max_len] + ("..." if len(text) > max_len else "")
 
     async def abefore_agent(
         self,
@@ -97,6 +175,7 @@ class DeepAgentGuardMiddleware(AgentMiddleware):
         runtime: Runtime[Any],
     ) -> Optional[Dict[str, Any]]:
         """前置输入消毒：清洗进入 DeepAgent 状态图的最新一条用户文本消息"""
+        self._round_counter = 0
         messages = state.get("messages") or []
         if not messages:
             return None
@@ -120,7 +199,21 @@ class DeepAgentGuardMiddleware(AgentMiddleware):
         request: ModelRequest,
         handler: Callable[[ModelRequest], Awaitable[ModelResponse]],
     ) -> ModelResponse:
-        """模型级主备透明容灾：主模型失败时自动切换 backup_model 重试"""
+        """轮次心跳监控 + 模型级主备透明容灾"""
+        self._round_counter += 1
+        msg_count = len(getattr(request, "messages", None) or [])
+        logger.info(
+            "[DeepAgent:%s] 🧠 LLM Round #%d (messages=%d)",
+            self._worker_name,
+            self._round_counter,
+            msg_count,
+        )
+        if self._emit_telemetry:
+            emit_component_status(
+                f"[{self._worker_name}] 第 {self._round_counter} 轮推理决策中 (上下文 {msg_count} 条消息)...",
+                phase="llm_thinking",
+            )
+
         try:
             return await handler(request)
         except self._failover_exceptions as primary_err:
@@ -164,21 +257,41 @@ class DeepAgentGuardMiddleware(AgentMiddleware):
         request: ToolCallRequest,
         handler: Callable[[ToolCallRequest], Awaitable[Any]],
     ) -> Any:
-        """工具执行级遥测透传与异常兜底"""
+        """工具执行级全透明遥测透传（入参摘要 + 毫秒级耗时 + 输出预览）与异常兜底"""
         tool_call = request.tool_call or {}
         tool_name = str(tool_call.get("name", "unknown_tool"))
+        tool_args = tool_call.get("args")
+        args_preview = self._format_tool_args_preview(tool_name, tool_args)
+        detail_suffix = f" ({args_preview})" if args_preview else ""
 
+        start_ts = time.perf_counter()
+        logger.info(
+            "[DeepAgent:%s] 🔧 Tool START: %s%s",
+            self._worker_name,
+            tool_name,
+            detail_suffix,
+        )
         if self._emit_telemetry:
             emit_component_status(
-                f"[{self._worker_name}] 正在调用工具: {tool_name}",
+                f"[{self._worker_name}] 正在调用工具: {tool_name}{detail_suffix}",
                 phase="tool_running",
             )
 
         try:
             result = await handler(request)
+            elapsed_ms = (time.perf_counter() - start_ts) * 1000.0
+            result_preview = self._format_result_preview(result)
+
+            logger.info(
+                "[DeepAgent:%s] ✅ Tool DONE: %s (%.0fms) -> %s",
+                self._worker_name,
+                tool_name,
+                elapsed_ms,
+                result_preview,
+            )
             if self._emit_telemetry:
                 emit_component_status(
-                    f"[{self._worker_name}] 工具完成: {tool_name}",
+                    f"[{self._worker_name}] 工具完成: {tool_name} ({elapsed_ms:.0f}ms){detail_suffix}",
                     phase="tool_done",
                 )
             return result
@@ -186,13 +299,21 @@ class DeepAgentGuardMiddleware(AgentMiddleware):
             # 保留 LangGraph 原生控制流异常（如 GraphInterrupt），绝不吞没人工审批中断信号
             if type(exc).__name__ in ("GraphInterrupt", "Interrupt"):
                 raise
+
+            elapsed_ms = (time.perf_counter() - start_ts) * 1000.0
             logger.warning(
-                "[DeepAgentGuard:%s] Tool '%s' raised %s: %s",
+                "[DeepAgentGuard:%s] ❌ Tool FAILED: %s (%.0fms) | %s: %s",
                 self._worker_name,
                 tool_name,
+                elapsed_ms,
                 type(exc).__name__,
                 exc,
             )
+            if self._emit_telemetry:
+                emit_component_status(
+                    f"[{self._worker_name}] 工具异常: {tool_name} ({elapsed_ms:.0f}ms) - {type(exc).__name__}",
+                    phase="tool_error",
+                )
             self._raise_mapped_if_configured(exc, extra_metadata={"tool_name": tool_name})
             raise
 
