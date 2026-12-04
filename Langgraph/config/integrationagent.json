@@ -1,0 +1,28 @@
+{
+  "mcpServers": {
+    "cloud-pipeline-mcp": {
+      "transport": "streamable_http",
+      "url": "http:/",
+      "headers": {
+        "x-auth-group-id": "",
+        "x-auth-token": "x",
+        "x-auth-user-name": "0"
+      },
+      "timeout": 30000,
+      "enabled": true
+    }    
+  },
+  "skills": {
+    "dirs": ["../../workspace/skills"],
+    "global": [],
+    "agents": {
+      "skill_executor_agent": ["*"]
+    }
+  },
+  "mcpBindings": {
+    "global": [],
+    "agents": {
+      "mcp_tool_agent": ["cloud-pipeline-mcp"]
+    }
+  }
+}
