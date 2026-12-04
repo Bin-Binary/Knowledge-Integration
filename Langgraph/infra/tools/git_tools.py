@@ -197,9 +197,15 @@ class GitToolProvider:
         self._git_bin = _find_git_executable()
 
     def _resolve_safe_path(self, raw_path: str) -> Path:
-        candidate = Path(raw_path)
-        if not candidate.is_absolute():
-            candidate = self._roots[0] / candidate
+        clean = raw_path.strip()
+        # 兼容沙箱虚拟根路径格式（如 "/temp_repos/buildframe" -> "<workspace_root>/temp_repos/buildframe"）
+        if sys.platform == "win32" and clean.startswith(("/", "\\")) and not clean.startswith("//"):
+            candidate = self._roots[0] / clean.lstrip("/\\")
+        else:
+            candidate = Path(clean)
+            if not candidate.is_absolute():
+                candidate = self._roots[0] / candidate
+
         resolved = candidate.resolve()
         for root in self._roots:
             try:
