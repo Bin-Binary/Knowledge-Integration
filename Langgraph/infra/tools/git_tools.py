@@ -132,10 +132,26 @@ class _GitStatusDiffInput(BaseModel):
     staged: bool = Field(default=False, description="是否查看已暂存区（--cached）的变更差异")
 
 
+class _GitBranchInput(BaseModel):
+    repo_path: str = Field(description="Git 仓库根目录路径")
+    include_remote: bool = Field(default=True, description="是否包含远程分支列表（对应 -a）")
+    fetch_first: bool = Field(default=False, description="查询前是否先执行 git fetch 同步远程分支")
+
+
+class _GitCheckoutInput(BaseModel):
+    repo_path: str = Field(description="Git 仓库根目录路径")
+    branch: str = Field(description="目标分支名称（如 'master' 或 'debug_l60130933'）")
+    create: bool = Field(default=False, description="是否基于当前 HEAD 新建并切换分支（对应 -b）")
+    fetch_first: bool = Field(default=True, description="切换前是否先执行 git fetch 更新远程引用（新建分支时自动忽略）")
+
+
 class _GitCloneInput(BaseModel):
     repo_url: str = Field(description="远程仓库地址（HTTPS 或 SSH）")
     target_dir: str = Field(description="克隆落盘的目标目录路径（须位于允许的工作区白名单内）")
-    branch: Optional[str] = Field(default=None, description="指定克隆的分支名称")
+    branch: Optional[str] = Field(
+        default=None,
+        description="指定克隆的目标分支名称。若已知需要切换到特定分支，请务必在此直接传入，避免克隆后再二次切换",
+    )
     depth: Optional[int] = Field(default=None, ge=1, description="浅克隆深度（如 1 表示仅拉取最新提交）")
 
 
@@ -164,7 +180,7 @@ class _GitPushInput(BaseModel):
     priority=20,
 )
 class GitToolProvider:
-    """受控全功能 Git 工具集（支持历史查询、批量 Diff 导出、状态对比、克隆、拉取、提交与受控推送）"""
+    """受控全功能 Git 工具集（支持历史查询、批量 Diff 导出、状态对比、分支管理、克隆、拉取、提交与受控推送）"""
 
     def __init__(
         self,
@@ -325,6 +341,63 @@ class GitToolProvider:
 
         return await asyncio.to_thread(_exec)
 
+    async def _git_branch(
+        self,
+        repo_path: str,
+        include_remote: bool = True,
+        fetch_first: bool = False,
+    ) -> str:
+        try:
+            repo_dir = self._resolve_safe_path(repo_path)
+        except PermissionError as exc:
+            return str(exc)
+
+        def _exec() -> str:
+            try:
+                if fetch_first:
+                    self._run_git(repo_dir, ["fetch", "--prune"], timeout=_REMOTE_GIT_TIMEOUT_SEC)
+                cmd = ["branch", "-a"] if include_remote else ["branch"]
+                out = self._run_git(repo_dir, cmd)
+                return out.strip() or "(未检测到任何分支)"
+            except Exception as exc:
+                return f"[GIT_ERROR] {exc}"
+
+        return await asyncio.to_thread(_exec)
+
+    async def _git_checkout(
+        self,
+        repo_path: str,
+        branch: str,
+        create: bool = False,
+        fetch_first: bool = True,
+    ) -> str:
+        clean_branch = branch.strip()
+        if not clean_branch:
+            return "参数错误: branch 不能为空"
+        if clean_branch.startswith("origin/"):
+            clean_branch = clean_branch[len("origin/"):]
+
+        try:
+            repo_dir = self._resolve_safe_path(repo_path)
+        except PermissionError as exc:
+            return str(exc)
+
+        def _exec() -> str:
+            try:
+                if create:
+                    self._run_git(repo_dir, ["checkout", "-b", clean_branch])
+                else:
+                    if fetch_first:
+                        self._run_git(repo_dir, ["fetch", _DEFAULT_REMOTE_NAME], timeout=_REMOTE_GIT_TIMEOUT_SEC)
+                    self._run_git(repo_dir, ["checkout", clean_branch])
+
+                current = self._run_git(repo_dir, ["rev-parse", "--abbrev-ref", "HEAD"]).strip()
+                latest_commit = self._run_git(repo_dir, ["log", "-1", "--oneline"]).strip()
+                return f"✅ 已切换至分支: {current}\n当前最新提交: {latest_commit}"
+            except Exception as exc:
+                return f"[GIT_ERROR] {exc}"
+
+        return await asyncio.to_thread(_exec)
     async def _git_clone(
         self,
         repo_url: str,
@@ -451,9 +524,21 @@ class GitToolProvider:
                 args_schema=_GitStatusDiffInput,
             ),
             StructuredTool.from_function(
+                coroutine=self._git_branch,
+                name="git__branch",
+                description="查看 Git 仓库的本地及远程分支列表（支持可选先执行 fetch 同步远程分支）。",
+                args_schema=_GitBranchInput,
+            ),
+            StructuredTool.from_function(
+                coroutine=self._git_checkout,
+                name="git__checkout",
+                description="切换 Git 仓库分支（自动支持远程分支检出、创建新分支并返回最新提交信息，内置全平台 Git 环境）。",
+                args_schema=_GitCheckoutInput,
+            ),
+            StructuredTool.from_function(
                 coroutine=self._git_clone,
                 name="git__clone",
-                description="将远程 Git 仓库克隆到工作区白名单内的指定目录（支持指定分支与浅克隆 depth）。",
+                description="将远程 Git 仓库克隆到工作区白名单内的指定目录（支持直接指定分支与浅克隆 depth）。",
                 args_schema=_GitCloneInput,
             ),
             StructuredTool.from_function(
