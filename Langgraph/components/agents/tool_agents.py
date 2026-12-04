@@ -129,6 +129,7 @@ class LocalSandboxAgent(BaseDeepToolAgent):
         "- 【文件与并发调用】单文件与批量读写统一使用原生 `read_file`、`write_file`、`edit_file`；需要读取或写入多个文件时，必须在**同一轮响应中并发发起多个 `read_file` / `write_file` 调用**，严禁每轮只调 1 个文件挤牙膏；\n"
         "- 【多模块并行外包】涉及 2 个及以上独立模块/目录调研时，必须在同一轮响应中并发调用多个 `task(subagent_type=\"readonly_explorer\", ...)` 并行拆解，主智能体负责汇总与最终落盘；\n"
         "- 【Git 专属工具】Git 查询与提交导出优先使用 `git__log`、`git__status_diff` 与 `git__show_batch`。"
+        "- 【探索未知仓库目录结构】，优先使用 glob(pattern=\"**/*\") 一次性列出全量文件树，避免逐层多次调用 "
     )
 
     def __init__(
