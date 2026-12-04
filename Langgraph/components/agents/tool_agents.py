@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import logging
 import platform
+from pathlib import Path
 from abc import ABC
 from typing import Any, AsyncIterator, List, Optional, Sequence
 
@@ -39,8 +40,15 @@ class BaseDeepToolAgent(AgentProtocol, ABC):
         "获取真实执行输出后整理清晰、客观的结果摘要返回。"
     )
 
-    def __init__(self, runner: DeepAgentWorkerRunner) -> None:
+    def __init__(
+        self,
+        runner: DeepAgentWorkerRunner,
+        workspace_root: Optional[str] = None,
+    ) -> None:
         self._runner = runner
+        self._resolved_workspace: Optional[str] = (
+            str(Path(workspace_root).resolve()) if workspace_root and str(workspace_root).strip() else None
+        )
 
     def _extra_system_blocks(self, context: RouteContext) -> List[str]:
         """子类扩展钩子：按需向单次执行上下文追加动态提示块"""
@@ -50,16 +58,21 @@ class BaseDeepToolAgent(AgentProtocol, ABC):
     def _build_runtime_blocks(self, context: RouteContext) -> Sequence[str]:
         sys_name = platform.system()
         win_hint = (
-            "（Windows 环境严禁使用 `pwd`、`ls`、`mkdir -p`、`rm -rf` 等 Linux Shell 命令；列目录必须用 `ls`/`glob` 工具）"
+            "（Windows 环境严禁使用 `pwd`、`ls`、`mkdir -p`、`rm -rf` 等 Linux 命令；列目录必须用 `ls` 或 `glob` 工具）"
             if sys_name == "Windows"
             else ""
         )
-        os_hint = (
-            f"【运行环境】当前操作系统为 {sys_name}{win_hint}，请使用与该系统兼容的路径与命令格式。\n"
+        lines = [
+            f"【运行环境】当前操作系统为 {sys_name}{win_hint}，请使用与该系统兼容的路径与命令格式。",
             "【工具选择优先级】存在专用工具（如 `ls`、`glob`、`read_file`、`write_file`、`edit_file`、`builtin__read_multiple_files`、`git__*`）时"
-            "必须优先调用专用工具，严禁通过 `execute` 命令行变相读写文件、列目录或执行 Git 操作。"
-        )
-        return [os_hint, *self._extra_system_blocks(context)]
+            "必须优先调用专用工具，严禁通过 `execute` 命令行变相读写文件、列目录或执行 Git 操作。",
+        ]
+        if self._resolved_workspace:
+            lines.append(
+                f"【授权工作空间（强制约束）】系统配置的默认工作空间根目录为：`{self._resolved_workspace}`。"
+                "所有读写操作必须落在该工作空间目录下"
+            )
+        return ["\n".join(lines), *self._extra_system_blocks(context)]
 
     @log_execution("BaseDeepToolAgent.run")
     async def run(self, context: RouteContext, decision: RouteDecision) -> AgentResponse:
