@@ -396,6 +396,7 @@ class DeepAgentRuntimeFactory:
             sanitizer=sanitizer,
             exception_mapper=exception_mapper,
             emit_telemetry=spec.enable_telemetry,
+            workspace_root=spec.workspace_root if spec.backend_profile != "ephemeral" else None,
         )
 
         effective_checkpointer = checkpointer if spec.local_interrupt_on else None
