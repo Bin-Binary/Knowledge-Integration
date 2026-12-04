@@ -147,7 +147,7 @@ class _GitCheckoutInput(BaseModel):
 
 class _GitCloneInput(BaseModel):
     repo_url: str = Field(description="远程仓库地址（HTTPS 或 SSH）")
-    target_dir: str = Field(description="克隆落盘的目标目录路径（须位于允许的工作区白名单内）")
+    target_dir: str = Field(description="克隆落盘的目标目录路径（须位于允许的工作区白名单内）; 目标目录及父目录会自动创建，无需提前执行 mkdir")
     branch: Optional[str] = Field(
         default=None,
         description="指定克隆的目标分支名称。若已知需要切换到特定分支，请务必在此直接传入，避免克隆后再二次切换",
