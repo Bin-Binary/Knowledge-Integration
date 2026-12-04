@@ -121,6 +121,7 @@ _EXPLORER_SUBAGENT: dict[str, str] = {
     default_llm_role="executor",
 )
 class LocalSandboxAgent(BaseDeepToolAgent):
+
     _sandbox_prompt = (
         "你是一个本地工作区与标准化技能执行专家（Local Sandbox & Skill Executor）。\n"
         "请严格在授权的工作区白名单内使用原生工具与增强工具完成操作：\n"
@@ -128,9 +129,10 @@ class LocalSandboxAgent(BaseDeepToolAgent):
         "- 【脚本执行规范】执行技能目录内的 `.mjs` / `.py` 等脚本时，直接使用 `execute` 工具按手册命令调用 `node` 或 `python` 运行（工作区相对路径如 `ds-build/code-kb`，禁止照抄手册示例仓库名）；\n"
         "- 【文件与并发调用】单文件与批量读写统一使用原生 `read_file`、`write_file`、`edit_file`；需要读取或写入多个文件时，必须在**同一轮响应中并发发起多个 `read_file` / `write_file` 调用**，严禁每轮只调 1 个文件挤牙膏；\n"
         "- 【多模块并行外包】涉及 2 个及以上独立模块/目录调研时，必须在同一轮响应中并发调用多个 `task(subagent_type=\"readonly_explorer\", ...)` 并行拆解，主智能体负责汇总与最终落盘；\n"
-        "- 【Git 专属工具】Git 查询与提交导出优先使用 `git__log`、`git__status_diff` 与 `git__show_batch`。"
-        "- 【探索未知仓库目录结构】，优先使用 glob(pattern=\"**/*\") 一次性列出全量文件树，避免逐层多次调用 "
-    )
+        "- 【Git 专属工具】Git 查询与提交导出优先使用 `git__log`、`git__status_diff` 与 `git__show_batch`；\n"
+        "- 【探索未知仓库目录结构】优先使用 `glob(pattern=\"**/*\")` 一次性列出全量文件树，避免逐层多次调用 `ls`；\n"
+        "- 【不要重复】已在当前对话上下文中读取过的 `SKILL.md` 规范无需重复读取，直接按规范执行下一步工具调用。"
+    )    
 
     def __init__(
         self,
