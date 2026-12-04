@@ -210,13 +210,19 @@ class PlanAndSolveAgent(AgentProtocol):
     def _has_terminal_answer(
         self, completed_steps: List[AgentStep]
     ) -> bool:
-        """判断末步是否已由汇总型节点直接产出面向用户的完整答复（用于跳过重复汇总）"""
+        """判断末步是否已直接产出面向用户的完整答复（用于跳过重复汇总）"""
         if not completed_steps:
             return False
         last_step = completed_steps[-1]
-        if last_step.action != self._synthesizer_node:
+        if not (last_step.observation or "").strip():
             return False
-        return bool((last_step.observation or "").strip())
+        # 1. 末步本身就是汇总型节点（如 general_chat_agent）
+        if last_step.action == self._synthesizer_node:
+            return True
+        # 2. 整个计划仅有唯一 1 步（单原子节点已独立完成全部目标并生成摘要，无需再调一次大模型复述）
+        if len(completed_steps) == 1:
+            return True
+        return False
 
     def _build_planning_context(
         self, context: RouteContext, decision: RouteDecision
