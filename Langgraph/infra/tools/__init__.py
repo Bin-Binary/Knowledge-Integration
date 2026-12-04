@@ -1,4 +1,4 @@
-from infra.tools.batch_file_tools import BatchFileToolProvider
+# /infra/tools/__init__.py
 from infra.tools.git_tools import GitToolProvider
 from infra.tools.registry import (
     AggregatedToolRegistry,
@@ -12,6 +12,5 @@ __all__ = [
     "ToolProviderCatalog",
     "ToolProviderSpec",
     "AggregatedToolRegistry",
-    "BatchFileToolProvider",
     "GitToolProvider",
 ]
