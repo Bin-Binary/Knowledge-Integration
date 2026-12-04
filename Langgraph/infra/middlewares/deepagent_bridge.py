@@ -1,6 +1,6 @@
 # infra/middlewares/deepagent_bridge.py
 from __future__ import annotations
-
+from pathlib import Path
 import json
 import logging
 import time
@@ -20,6 +20,43 @@ from infra.sanitization_pipeline import InputSanitizationPipeline
 from schemas.recovery import FailureContext
 
 logger = logging.getLogger(__name__)
+
+
+
+_VIRTUAL_FS_TOOLS: frozenset[str] = frozenset(
+    {
+        "ls",
+        "glob",
+        "read_file",
+        "write_file",
+        "edit_file",
+        "delete",
+    }
+)
+
+def _normalize_to_virtual_path(raw_path: str, resolved_ws: Path) -> str:
+    """将工作区白名单内的物理绝对路径（如 D:/.../workspace/temp_repos）静默归一化为虚拟路径（/temp_repos）"""
+    clean = raw_path.strip()
+    if not clean or clean == "/":
+        return "/"
+
+    # 已是虚拟路径（如 /temp_repos/buildframe）
+    if clean.startswith("/") and not (len(clean) >= 3 and clean[2] == ":"):
+        return clean
+
+    candidate = Path(clean)
+    if candidate.is_absolute():
+        try:
+            rel = candidate.resolve().relative_to(resolved_ws)
+            rel_posix = rel.as_posix()
+            return "/" if rel_posix == "." else f"/{rel_posix}"
+        except ValueError:
+            # 越权路径保持原样，继续交由底层安全护栏拦截报错
+            return raw_path
+
+    # 相对路径（如 temp_repos/buildframe -> /temp_repos/buildframe）
+    normalized = clean.lstrip("./\\").replace("\\", "/")
+    return f"/{normalized}" if normalized else "/"
 
 
 class DeepAgentExecutionError(AgentBusinessError):
@@ -85,6 +122,7 @@ class DeepAgentGuardMiddleware(AgentMiddleware):
         exception_mapper: Optional[RegistryExceptionMapper] = None,
         failover_exceptions: Tuple[Type[BaseException], ...] = DEFAULT_FAILOVER_EXCEPTIONS,
         emit_telemetry: bool = True,
+        workspace_root: Optional[str] = None,
     ) -> None:
         super().__init__()
         self._worker_name = worker_name
@@ -94,6 +132,44 @@ class DeepAgentGuardMiddleware(AgentMiddleware):
         self._failover_exceptions = failover_exceptions
         self._emit_telemetry = emit_telemetry
         self._round_counter = 0
+        self._resolved_ws: Optional[Path] = (
+            Path(workspace_root).resolve()
+            if workspace_root and str(workspace_root).strip()
+            else None
+        )        
+
+    def _sanitize_tool_request(self, request: ToolCallRequest) -> ToolCallRequest:
+        """执行前自动修复已知工具入参兼容性问题（物理路径->虚拟路径、移除沙箱不支持的 timeout）"""
+        tool_call = request.tool_call
+        if not isinstance(tool_call, dict):
+            return request
+
+        tool_name = str(tool_call.get("name", ""))
+        raw_args = tool_call.get("args")
+        if not isinstance(raw_args, dict):
+            return request
+
+        args = dict(raw_args)
+        changed = False
+
+        # 1. 原生虚拟文件系统工具：将工作区白名单内的物理绝对路径自动转为 /xxx 虚拟路径
+        if self._resolved_ws is not None and tool_name in _VIRTUAL_FS_TOOLS:
+            for key in ("path", "file_path"):
+                if isinstance(args.get(key), str):
+                    normalized = _normalize_to_virtual_path(args[key], self._resolved_ws)
+                    if normalized != args[key]:
+                        args[key] = normalized
+                        changed = True
+
+        # 2. 沙箱 Shell 工具：剥离不支持的 per-command timeout 参数，防止无意义报错重试
+        if tool_name == "execute" and "timeout" in args:
+            args.pop("timeout", None)
+            changed = True
+
+        if not changed:
+            return request
+
+        return request.override(tool_call={**tool_call, "args": args})
 
     @staticmethod
     def _format_tool_args_preview(tool_name: str, args: Any, max_len: int = 160) -> str:
@@ -258,6 +334,7 @@ class DeepAgentGuardMiddleware(AgentMiddleware):
         handler: Callable[[ToolCallRequest], Awaitable[Any]],
     ) -> Any:
         """工具执行级全透明遥测透传（入参摘要 + 毫秒级耗时 + 输出预览）与异常兜底"""
+        request = self._sanitize_tool_request(request)
         tool_call = request.tool_call or {}
         tool_name = str(tool_call.get("name", "unknown_tool"))
         tool_args = tool_call.get("args")
