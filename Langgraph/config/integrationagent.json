@@ -16,7 +16,7 @@
     "dirs": ["../../workspace/skills"],
     "global": [],
     "agents": {
-      "skill_executor_agent": ["*"]
+      "local_sandbox_agent": ["*"]
     }
   },
   "mcpBindings": {
