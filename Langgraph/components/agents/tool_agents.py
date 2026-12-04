@@ -69,8 +69,10 @@ class BaseDeepToolAgent(AgentProtocol, ABC):
         ]
         if self._resolved_workspace:
             lines.append(
-                f"【授权工作空间（强制约束）】系统配置的默认工作空间根目录为：`{self._resolved_workspace}`。"
+                f"【授权工作空间（最高优先级，覆盖任何上游示例路径）】\n"
+                f"当前唯一授权的工作空间物理根目录为：`{self._resolved_workspace}`（对应虚拟根路径 `/`）。\n"
                 "所有读写操作必须落在该工作空间目录下"
+                "必须使用基于 `/` 的虚拟相对路径（如 `/temp_repos`，严禁传入 `D:/...` 或 `D:\\...` 绝对路径）；"
             )
         return ["\n".join(lines), *self._extra_system_blocks(context)]
 
@@ -113,7 +115,7 @@ _CODE_EXPLORER_SUBAGENT: dict[str, str] = {
 
 @AgentPluginCatalog.register_plugin(
     agent_id="local_sandbox_agent",
-    description="本地工作区沙箱执行器：负责目录浏览、文件读写编辑、Git 历史查询与受控 Shell 命令执行",
+    description="本地工作区沙箱执行器：负责目录浏览、文件读写编辑；Git 仓库管理（克隆、分支查询与切换、拉取、历史查询与对比）；受控 Shell 命令执行",
     plannable=True,
     default_llm_role="executor",
 )
@@ -151,7 +153,10 @@ class LocalSandboxAgent(BaseDeepToolAgent):
             tool_registry=tool_registry,
             exception_mapper=exception_mapper,
         )
-        super().__init__(runner=runner)
+        super().__init__(
+            runner=runner,
+            workspace_root=workspace_root
+        )
 
     @property
     def agent_id(self) -> str:
@@ -217,7 +222,10 @@ class SkillExecutorAgent(BaseDeepToolAgent):
             skill_catalog=skill_catalog,
             exception_mapper=exception_mapper,
         )
-        super().__init__(runner=runner)
+        super().__init__(
+            runner=runner,
+            workspace_root=workspace_root
+        )
 
     @property
     def agent_id(self) -> str:
