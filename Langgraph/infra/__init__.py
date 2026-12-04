@@ -33,7 +33,6 @@ from .deepagent_runtime import (
 )
 from .skills import (
     SkillCatalog,
-    ScriptToolFactory,
     DeepAgentSkillLoader,
 )
 from .mcp import (
@@ -69,7 +68,6 @@ __all__ = [
     "extract_chat_models",
     # 外部扩展 - 技能
     "SkillCatalog",
-    "ScriptToolFactory",
     "DeepAgentSkillLoader",
     # 外部扩展 - MCP
     "McpClientManager",
