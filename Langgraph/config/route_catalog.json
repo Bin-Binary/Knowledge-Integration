@@ -21,11 +21,6 @@
       "target_domain": "execution",
       "target_node": "plan_solve_agent",
       "skip_knowledge": false
-    },
-    "art_generate": {
-      "target_domain": "execution",
-      "target_node": "procedural_art_agent",
-      "skip_knowledge": false
     }
   }
 }

@@ -7,7 +7,6 @@ from schemas.intent_and_route_catalog import (
     RouteCatalog,
 )
 
-
 def load_business_config(
     intent_path: str | Path = "config/intent_catalog.json",
     route_path: str | Path = "config/route_catalog.json",
