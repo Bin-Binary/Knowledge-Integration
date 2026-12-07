@@ -388,3 +388,21 @@ stage: gold
 - ✅ 正例（Best Practice）：`ScriptToolFactory.__init__` 默认设置 `requires_approval: bool = False`（关闭挂起），待外层接通 `resume` 后全局开启为 `True`；内部动态拦截严格限定条件 `if factory_self.requires_approval and not static_requires_approval and factory_self._detect_requires_approval(script_path, script_name, args=args): decision = interrupt(...)`。**核心收益**：未实现 `resume` 前零挂起阻塞，接通后实现“静态文件名 + 动态子命令”双重精准审批且绝不重复弹窗。
 
 ---
+
+### Q_NEW：在多层异常自愈体系中（IO 容错、网关重试、编排器 Replan、主图 RecoveryNode），各层恢复策略的职责边界如何划分？
+- **归属档案**：`[[QA_02_Registry_And_Routing]]`（中观粒度）
+- **核心疑惑**：当底层工具读取、模型调用或路径校验发生异常时，哪些应该就地消化、哪些应该触发重规划、哪些才应该走到主图 `recovery_node`？是否需要单独新建“恢复策略文件”？
+- **核心答案**：恢复策略严禁脱离宿主模块单独建文件，必须按契约层级内聚在各自子包中，形成三级减震器：**L1 基础设施层就地消化**（存储编码容错、路径归一化、网关瞬态抽风原地重发，绝不上报）；**L2 编排层动态重规划**（仅在业务执行路径受阻需要调整子任务拆解时触发 `LLMPlanner.replan`）；**L3 主图 `recovery_node` 终态安全网**（承接可回填的结构化输出损坏 `LLMJsonRepairRecovery` 或彻底无法恢复的越权/双模型全挂降级 `UserHintFallbackRecovery`）。
+- **真实正反例对比**：
+  - ❌ **反例（Anti-Pattern）**：`GuardedFilesystemBackend` 遇到 Windows `GBK` 编码文件或 `outside root directory` 路径越权时直接抛出未捕获异常，一路炸穿 `tools` 节点和 `DeepAgentWorkerRunner`，迫使外层 `PlanAndSolveAgent` 耗费 6~8 分钟重新扫描全仓触发 `replan`（死穴：将底层环境杂音与可纠偏参数失误升级为全局任务重跑，造成严重时间空转）。
+  - ✅ **正例（Best Practice）**：将环境与编码容错内聚在 `infra/backends/filesystem.py` 与 `encoding_fallback.py` 中（返回 `ReadResult(error=...)` 让 LLM 自主纠偏）；仅当 L1 重试耗尽或发生硬性权限阻断时，经 `default_exception_specs.py` 映射为 `model.bad_request` / `integration.path_access_denied`，交由 `recovery_node` 责任链输出友好提示并设置 `is_terminal=True` 安全终止（核心收益：95% 瞬态异常在底层 0 秒内消化，主图状态机保持极简纯净）。
+
+---
+
+### Q_NEW：为什么 DeepAgents 主智能体挂载的中间件默认对并发子智能体（Subagent）无效，如何实现主/子智能体运行时平权？
+- **归属档案**：`[[QA_02_Registry_And_Routing]]`（中观粒度）
+- **核心疑惑**：主 Agent 已经挂载了遥测、滑动窗口与路径归一化中间件，但派发 `_explorer_subagent` 或 `general-purpose` 子智能体后，控制台长达数分钟没有任何工具日志输出，且子智能体仍会触发物理路径越权或早退，原因是什么？
+- **核心答案**：在 `deepagents` 框架中，传入顶层 `create_deep_agent(middleware=...)` 的中间件列表仅包裹主智能体图，不会自动透传给内部子智能体（Subagent 处于无中间件“裸跑”状态）。必须在编译装配阶段（`infra/deepagent/subagents.py`）为每个子智能体显式构建独立的洋葱中间件链，且对有状态中间件（如维护 `_round_counter` 的 `DeepAgentTelemetryMiddleware`）按 `worker_name/subagent_name` 命名空间隔离实例化。
+- **真实正反例对比**：
+  - ❌ **反例（Anti-Pattern）**：仅在 `create_deep_agent(middleware=middlewares)` 挂载中间件，或直接把主智能体的同一个 `DeepAgentTelemetryMiddleware` 实例引用复用到 4 个并发子智能体字典中（死穴：前者导致子智能体黑盒运行、无法享受窗口折叠与路径清洗；后者导致并发子智能体间 `_round_counter` 竞态混乱且日志无法区分归属）。
+  - ✅ **正例（Best Practice）**：在 `infra/deepagent/subagents.py` 中抽出统一的 `build_worker_middlewares(scoped_name=...)` 工厂函数，为每个子智能体注入专属作用域名称（如 `local_sandbox_agent/_explorer_subagent`）的独立遥测实例 + 共享无状态窗口压缩与路径清洗中间件 + `AGENTS.md` 契约（核心收益：子智能体执行轨迹实时可见，首次仓库探索耗时从 462s 降至 287s，提速 ~38%）。
