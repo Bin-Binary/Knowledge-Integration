@@ -10,10 +10,12 @@ from openai import (
     APIConnectionError,
     APIStatusError,
     APITimeoutError,
+    BadRequestError,
     InternalServerError,
     LengthFinishReasonError,
     RateLimitError,
 )
+
 from pydantic import BaseModel, ValidationError
 
 from infra.exceptions import ModelServiceUnavailableError, StructuredOutputError
@@ -41,6 +43,20 @@ DEFAULT_FAILOVER_EXCEPTIONS: Tuple[Type[BaseException], ...] = (
     ValidationError,
     json.JSONDecodeError,
 )
+
+_TRANSIENT_BAD_REQUEST_MARKERS: Tuple[str, ...] = (
+    "Unterminated string",
+    "Expecting value",
+    "Invalid JSON",
+    "JSONDecodeError",
+)
+
+def is_transient_gateway_bad_request(exc: BaseException) -> bool:
+    """识别内网模型网关（如 LiteLLM）在序列化上游长响应/tool_calls 时的瞬态 400 JSON 截断抽风"""
+    if not isinstance(exc, BadRequestError):
+        return False
+    msg = str(exc)
+    return any(marker in msg for marker in _TRANSIENT_BAD_REQUEST_MARKERS)
 
 
 class ModelFailoverMiddleware(StructuredLLMProtocol, StreamingLLMProtocol, ToolCallingLLMProtocol):
@@ -122,9 +138,24 @@ class ModelFailoverMiddleware(StructuredLLMProtocol, StreamingLLMProtocol, ToolC
     ) -> Any:
         try:
             return await self._primary.generate_with_tools(messages, tools, **kwargs)
-        except self._failover_exceptions as primary_err:
-            if self._backup is None:
+        except Exception as primary_err:
+            # 1. 优先拦截内网网关瞬态 400 JSON 序列化抽风：主模型原地重发 1 次
+            if is_transient_gateway_bad_request(primary_err):
+                logger.warning(
+                    "[ModelFailoverMiddleware] Gateway transient 400 JSON error on primary, retrying primary once..."
+                )
+                try:
+                    return await self._primary.generate_with_tools(messages, tools, **kwargs)
+                except Exception as retry_err:
+                    primary_err = retry_err
+
+            # 2. 常规白名单异常（或瞬态 400 重试仍失败）：切换备用模型容灾
+            if not isinstance(primary_err, (self._failover_exceptions, BadRequestError)):
                 raise
+
+            if self._backup is None:
+                raise primary_err
+
             logger.warning(
                 "[ModelFailoverMiddleware] Primary tool-calling failed (%s), failing over to backup LLM...",
                 type(primary_err).__name__,
@@ -132,4 +163,5 @@ class ModelFailoverMiddleware(StructuredLLMProtocol, StreamingLLMProtocol, ToolC
             try:
                 return await self._backup.generate_with_tools(messages, tools, **kwargs)
             except Exception as backup_err:
-                raise backup_err from primary_err                
+                raise backup_err from primary_err
+                   
