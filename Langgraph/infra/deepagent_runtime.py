@@ -274,11 +274,9 @@ class DeepAgentWorkerRunner:
             )
 
 
-# 子智能体默认继承的高效只读批量工具白名单（严禁包含写文件或执行命令工具）
+# 子智能体默认继承的自定义增强工具白名单（原生文件工具由 deepagents 框架自动挂载）
 _SUBAGENT_INHERITED_READONLY_TOOLS: frozenset[str] = frozenset(
     {
-        "builtin__read_multiple_files",
-        "builtin__grep_search",
         "git__log",
         "git__show_batch",
         "git__status_diff",
@@ -313,27 +311,51 @@ class DeepAgentRuntimeFactory:
         raw_subagents: Sequence[Dict[str, Any]],
         safe_tools: Sequence[BaseTool],
         worker_name: str,
+        agents_contract: str = "",
     ) -> Optional[List[Dict[str, Any]]]:
-        """为未显式指定 tools 的内部子智能体自动注入只读批量增强工具"""
-        if not raw_subagents:
-            return None
-
+        """为内部子智能体注入公共环境契约与批量增强工具，保留并发读写吞吐"""
         tool_by_name: Dict[str, BaseTool] = {t.name: t for t in safe_tools}
         inherited_readonly_tools: List[BaseTool] = [
             t for t in safe_tools if t.name in _SUBAGENT_INHERITED_READONLY_TOOLS
         ]
 
+        subagent_list: List[Dict[str, Any]] = list(raw_subagents) if raw_subagents else []
+        # 显式声明 general-purpose，确保其继承 AGENTS.md 路径规范与只读增强工具（同时保留原生并发 write_file/edit_file 能力）
+        if subagent_list and not any(str(sa.get("name")) == "general-purpose" for sa in subagent_list):
+            subagent_list.append(
+                {
+                    "name": "general-purpose",
+                    "description": (
+                        "通用并发执行子智能体：擅长多文件并发读取、源码分析与按目标路径并发批量落盘知识文档。"
+                    ),
+                    "system_prompt": (
+                        "你是一个高效、严谨的并发执行子智能体。\n"
+                        "1. 读取多个源码文件时，必须在同一轮响应中并发调用多个 `read_file`；\n"
+                        "2. 生成多个输出文件时，必须在同一轮响应中并发调用多个 `write_file` 直接落盘到指定虚拟路径（必须以 `/` 开头）；\n"
+                        "3. 完成后仅返回已落盘文件路径列表及简短执行摘要。"
+                    ),
+                }
+            )
+
+        if not subagent_list:
+            return None
+
+        contract_suffix = f"\n\n{agents_contract}" if agents_contract else ""
         prepared: List[Dict[str, Any]] = []
-        for sa in raw_subagents:
+
+        for sa in subagent_list:
             sa_copy = dict(sa)
             sa_name = str(sa_copy.get("name", "unnamed_subagent"))
             explicit_tools = sa_copy.get("tools")
+
+            if contract_suffix and sa_copy.get("system_prompt"):
+                sa_copy["system_prompt"] = str(sa_copy["system_prompt"]) + contract_suffix
 
             if explicit_tools is None:
                 if inherited_readonly_tools:
                     sa_copy["tools"] = list(inherited_readonly_tools)
                     logger.info(
-                        "[DeepAgentRuntime:%s] 子智能体 '%s' 自动继承 %d 个只读批量工具: %s",
+                        "[DeepAgentRuntime:%s] 子智能体 '%s' 自动继承 %d 个批量增强工具: %s",
                         worker_name,
                         sa_name,
                         len(inherited_readonly_tools),
@@ -390,13 +412,20 @@ class DeepAgentRuntimeFactory:
             workspace_root=spec.workspace_root if spec.backend_profile != "ephemeral" else None,
         )
 
+        # 仅在非内存沙箱模式下加载并全局注入 AGENTS.md
+        effective_ws = spec.workspace_root if spec.backend_profile != "ephemeral" else None
+        agents_contract = cls._load_agents_contract(effective_ws)
+        effective_system_prompt = (
+            f"{spec.system_prompt}\n\n{agents_contract}" if agents_contract else spec.system_prompt
+        )
+
         guard_middleware = DeepAgentGuardMiddleware(
             worker_name=spec.worker_name,
             backup_model=backup_model,
             sanitizer=sanitizer,
             exception_mapper=exception_mapper,
             emit_telemetry=spec.enable_telemetry,
-            workspace_root=spec.workspace_root if spec.backend_profile != "ephemeral" else None,
+            workspace_root=effective_ws,
         )
 
         effective_checkpointer = checkpointer if spec.local_interrupt_on else None
@@ -404,12 +433,13 @@ class DeepAgentRuntimeFactory:
             spec.internal_subagents,
             safe_tools,
             spec.worker_name,
+            agents_contract=agents_contract,
         )
 
         worker_graph = create_deep_agent(
             model=primary_model,
             tools=safe_tools,
-            system_prompt=spec.system_prompt,
+            system_prompt=effective_system_prompt,
             middleware=[guard_middleware],
             subagents=prepared_subagents,
             skills=resolved_skills if resolved_skills else None,
@@ -420,12 +450,13 @@ class DeepAgentRuntimeFactory:
         )
 
         logger.info(
-            "[DeepAgentRuntime] Built worker '%s' | backend=%s | shell=%s | tools=%d | skills=%d | subagents=%d",
+            "[DeepAgentRuntime] Built worker '%s' | backend=%s | shell=%s | tools=%d | skills=%d | subagents=%d | agents_md=%s",
             spec.worker_name,
             spec.backend_profile,
             spec.enable_shell,
             len(safe_tools),
             len(resolved_skills),
             len(prepared_subagents or ()),
+            bool(agents_contract),
         )
         return worker_graph
