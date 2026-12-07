@@ -1,26 +1,21 @@
 # infra/backends/__init__.py
-from infra.backends.factory import (
-    BackendFactory,
-    BackendProfile,
-    GuardedFilesystemBackend,
-    GuardedLocalSandboxBackend,
-)
-from infra.backends.permissions import (
+from .factory import BackendFactory, BackendProfile
+from .filesystem import GuardedFilesystemBackend
+from .permissions import (
     DEFAULT_DENIED_PATTERNS,
     WIKI_THREE_STAGE_RULES,
-    FileOperation,
     PathAccessRule,
     WorkspacePathGuard,
 )
+from .sandbox import GuardedLocalSandboxBackend
 
 __all__ = [
     "BackendFactory",
     "BackendProfile",
     "GuardedFilesystemBackend",
     "GuardedLocalSandboxBackend",
-    "DEFAULT_DENIED_PATTERNS",
-    "WIKI_THREE_STAGE_RULES",
-    "FileOperation",
-    "PathAccessRule",
     "WorkspacePathGuard",
+    "PathAccessRule",
+    "WIKI_THREE_STAGE_RULES",
+    "DEFAULT_DENIED_PATTERNS",
 ]
