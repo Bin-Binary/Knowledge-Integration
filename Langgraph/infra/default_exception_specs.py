@@ -11,6 +11,7 @@ from openai import (
     InternalServerError,
     LengthFinishReasonError,
     RateLimitError,
+    BadRequestError,
 )
 from pydantic import ValidationError
 
@@ -74,4 +75,19 @@ DEFAULT_EXCEPTION_SPECS: Tuple[ExceptionMappingSpec, ...] = (
         error_code="output.format_error",
         message_template="输出格式解析失败 ({exc_name}): {exc}",
     ),
+        # 3. 网关参数截断与工作区安全拦截
+    ExceptionMappingSpec(
+        exc_types=(BadRequestError,),
+        error_code="model.bad_request",
+        message_template="模型网关请求参数校验异常 ({exc_name}): {exc}",
+        user_friendly_hint="模型单次输出或请求参数超出网关限制（可能因单批内容过长导致截断），请尝试缩小任务范围后重试。",
+        static_metadata={"status_code": 400},
+    ),
+    ExceptionMappingSpec(
+        exc_types=(PermissionError,),
+        error_code="integration.path_access_denied",
+        message_template="工作区安全策略拦截: {exc}",
+        user_friendly_hint="操作路径超出授权工作区范围或触及只读保护规则，已安全拦截。",
+    ),
+
 )
