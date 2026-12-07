@@ -19,12 +19,15 @@ infra/
 ├── sanitization_pipeline.py         # 输入清洗与 JSON 容错修复管道
 ├── backends/
 │   ├── __init__.py                  # 子包导出
-│   ├── factory.py                   # DeepAgents 存储与执行后端工厂（兼容 Win32 扩展路径）
-│   └── permissions.py               # 工作区路径安全守卫与声明式访问规则
+│   ├── factory.py                   # DeepAgents 存储与执行后端工厂
+│   ├── filesystem.py                # 受控文件系统后端（兼容 Win32 扩展路径与 UTF-8 容错解码）
+│   ├── permissions.py               # 工作区路径安全守卫与声明式访问规则
+│   └── sandbox.py                   # 受控本地沙箱后端与反退化护栏
 ├── deepagent/
 │   ├── __init__.py                  # 子包门面导出
-│   ├── spec.py                      # DeepWorkerSpec 不可变规范 & extract_chat_models()
-│   ├── factory.py                   # DeepAgentRuntimeFactory（加载 AGENTS.md、装配中间件与子智能体）
+│   ├── spec.py                      # DeepWorkerSpec 不可变规范 & ResilientChatModel 统一容灾包装
+│   ├── subagents.py                 # AGENTS.md 环境契约加载、共享中间件链构建与 Subagent 装配
+│   ├── factory.py                   # DeepAgentRuntimeFactory（组装后端/工具/技能并编译图实例）
 │   └── runner.py                    # DeepAgentWorkerRunner（懒加载图缓存、上下文构建、轨迹提取）
 ├── mcp/
 │   ├── __init__.py                  # 子包导出
@@ -76,10 +79,11 @@ infra/
 
 - **`deepagent/spec.py`**：
   - **`DeepWorkerSpec`**：不可变配置规范（frozen Pydantic model），声明 worker 名称、系统提示词、后端 profile、工作区根目录、允许路径白名单、额外路径规则、Shell 开关与超时、技能目录、内部子智能体配置、递归限制以及内层滑动窗口策略（`enable_in_task_compaction`、`in_task_keep_recent`）。
-  - **`extract_chat_models()`**：从中间件洋葱链（`ModelFailoverMiddleware` → `LocalJsonHealerMiddleware` → `HybridLangChainAdapter`）中无损提取底层主、备 `BaseChatModel` 实例。
-
+  - **`ResilientChatModel` & `extract_chat_models()`**：从中间件洋葱链剥离底层主、备 `BaseChatModel` 并统一封装为原生 `ResilientChatModel`，在最底层集中承载网关瞬态 400 JSON 抽风原地重发 1 次与主备模型透明容灾，使主智能体与所有并发子智能体零重复容灾代码。
+- **`deepagent/subagents.py`**：
+  - 负责编译期加载工作区根目录 `AGENTS.md` 公共环境契约并渲染动态变量（`{{WORKSPACE_ROOT}}`、`{{OS_NAME}}`）；为主智能体与所有内部子智能体（含显式声明的 `general-purpose`）构建同构的洋葱中间件链（守卫、独立前缀遥测、内层滑动窗口、路径归一化）并注入只读增强工具白名单。
 - **`deepagent/factory.py`**：
-  - **`DeepAgentRuntimeFactory`**：静态工厂，`build_worker()` 组装后端 + 工具 + 技能 + 正交中间件链 + 子智能体，调用 `create_deep_agent()` 编译 LangGraph 图实例。编译期自动从工作区根目录加载 `AGENTS.md` 公共环境契约并渲染动态变量（`{{WORKSPACE_ROOT}}`、`{{OS_NAME}}`），同步注入主 Agent 与所有 Subagent（含显式声明的 `general-purpose`）；过滤与 DeepAgents 原生保留工具名冲突的自定义工具；为子智能体自动注入增强工具白名单（`git__log`/`git__show_batch`/`git__status_diff`/`skill__read_doc`）。
+  - **`DeepAgentRuntimeFactory`**：静态工厂，`build_worker()` 聚合后端、过滤冲突工具、解析技能目录，协同 `subagents.py` 装配主/子智能体后调用 `create_deep_agent()` 编译 LangGraph 图实例。
 
 - **`deepagent/runner.py`**：
   - **`DeepAgentWorkerRunner`**：面向平台 AgentPlugin 的开箱即用执行器包装，支持同步 `__init__` 实例化（契合 `container.py` 装配流程），首次调用时异步懒加载编译图并缓存复用，自动将 `RouteContext` 转换为输入消息并从最终状态提取结构化 `AgentStep` 轨迹与文本答复。
