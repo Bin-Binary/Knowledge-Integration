@@ -406,3 +406,14 @@ stage: gold
 - **真实正反例对比**：
   - ❌ **反例（Anti-Pattern）**：仅在 `create_deep_agent(middleware=middlewares)` 挂载中间件，或直接把主智能体的同一个 `DeepAgentTelemetryMiddleware` 实例引用复用到 4 个并发子智能体字典中（死穴：前者导致子智能体黑盒运行、无法享受窗口折叠与路径清洗；后者导致并发子智能体间 `_round_counter` 竞态混乱且日志无法区分归属）。
   - ✅ **正例（Best Practice）**：在 `infra/deepagent/subagents.py` 中抽出统一的 `build_worker_middlewares(scoped_name=...)` 工厂函数，为每个子智能体注入专属作用域名称（如 `local_sandbox_agent/_explorer_subagent`）的独立遥测实例 + 共享无状态窗口压缩与路径清洗中间件 + `AGENTS.md` 契约（核心收益：子智能体执行轨迹实时可见，首次仓库探索耗时从 462s 降至 287s，提速 ~38%）。
+---
+
+### Q_NEW：为什么解决文件编码崩溃与上下文窗口膨胀后，Subagent 反而出现“无限探索强迫症”（跑满 48 轮、236 条消息），如何实施代码级轮次预算硬熔断？
+- **归属档案**：`[[QA_02_Registry_And_Routing]]`（中观粒度）
+- **核心疑惑**：在修复了 Windows `GBK` 解码崩溃并接入 `DeepAgentContextWindowMiddleware` 滑动窗口折叠后，为什么 `_explorer_subagent` 反而连续运行了 48 轮（累积 236 条消息）仍不收手交卷？
+- **核心释义**：**预算熔断与工具剥离（Budget Circuit Breaker & Tool Stripping）**是指在自主智能体达到预设推理轮次上限（`max_rounds`）的最后一轮，通过中间件动态清空 `ModelRequest.tools` 列表并注入最高优先级收尾指令，从物理层面上强制模型停止调用工具并立刻输出最终汇总报告的硬控制机制。
+- **核心答案**：这是典型的“解除底层异常与上下文容量瓶颈后，必须同步补齐执行预算天花板”的架构规律。此前因为 `GBK` 报错或上下文撑爆，子智能体在半路就崩溃或截断早退了；当底层 IO 零报错且滑动窗口持续释放上下文空间后，若仅靠提示词“最多执行 5 轮”等软约束，模型在面对大量源码文件时会陷入“读完一个引用又发现下一个文件”的穷尽式强迫症，直到耗尽 LangGraph 默认递归限制（80~100 步）。必须在 `DeepAgentContextWindowMiddleware` 中增加 `max_rounds` 硬熔断（子智能体 `8` 轮、主智能体 `35` 轮），在到达阈值时通过 `request.override(tools=[], ...)` 物理剥离工具权限，强制其当轮交卷。
+- **真实正反例对比**：
+  - ❌ **反例（Anti-Pattern）**：仅在 `_explorer_subagent` 的 `system_prompt` 中写“最多 5 轮工具调用预算”软提示词，且依赖外层 `DeepWorkerSpec.recursion_limit=80` 作为唯一兜底（死穴：递归限制高达 80~100 步且触发时直接抛出 `GraphRecursionError` 导致前功尽弃；单兵子智能体跑满 48 轮消耗 15+ 分钟，完全丧失多路并发分治意义）。
+  - ✅ **正例（Best Practice）**：在 `DeepAgentContextWindowMiddleware` 中引入 `max_rounds` 硬熔断（`subagents.py` 为主智能体配置 `max_rounds=35`、子智能体配置 `max_rounds=8`），当 `_round_count >= max_rounds` 时自动清空 `tools=[]` 并注入 `[SYSTEM HARD STOP]` 交卷指令，同时在子智能体 `description` 中引导主智能体按目录并发派发多个实例（核心收益：单兵子智能体探索被严格锁死在 8 轮 / ~2 分钟内并保证完整输出结构化报告，零 `GraphRecursionError` 崩溃）。
+---
