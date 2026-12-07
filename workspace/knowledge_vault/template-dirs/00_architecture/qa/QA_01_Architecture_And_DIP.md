@@ -315,3 +315,27 @@ stage: gold
 - ✅ 正例（Best Practice）：`BuiltInToolProvider` 仅界定自身边界（`"仅适用于测试、编译、环境探测等系统级操作，严禁用于读取或写入文本文件"`）；同时在 `BaseToolCallingAgent._assemble_messages` 的 `os_hint` 中注入一句通用原则（`"存在专用工具时必须优先调用专用工具，严禁通过通用 Shell 命令行变相替代"`），各扩展工具（`GitToolProvider`、`BatchFileToolProvider`）仅通过自身标准的 `description` 自治描述能力。**核心收益**：零反向耦合、零自定义元数据字段，未来新增任何工具插件均无需修改基类。
 
 ---
+
+### Q_NEW：为什么主图洋葱链（ContextGuardMiddleware）无法治理 DeepAgent 内部的上下文膨胀，如何实现双层窗口协同与算法复用？
+- **归属档案**：`[[QA_01_Architecture_And_DIP]]`（粗粒度）
+- **核心疑惑**：主图入口已经挂载了 `ContextGuardMiddleware` 做上下文窗口治理，为什么 `local_sandbox_agent` 在单次长任务执行到 `Round #8+` 时，消息列表仍会膨胀到数十条导致单轮推理耗时从 20 秒暴增至数分钟？
+- **核心释义**：
+  - **外层会话窗口（Session-Level Window）**：治理跨多轮 HTTP 请求之间的历史对话记忆（`safe_history`），运行在进入执行节点之前。
+  - **内层执行窗口（In-Task Trajectory Window）**：治理单次节点内部 ReAct 循环中几十轮 `AIMessage` 与长文本 `ToolMessage` 的工具调用轨迹。
+- **核心答案**：两者的生命周期与所处时空维度完全隔离。主图 `ContextGuardMiddleware` 仅在 `execution` 节点启动前执行一次，无法介入单次节点内部的多轮工具调用循环。必须在 `infra/middlewares/` 中挂载内层滑动窗口中间件（`DeepAgentContextWindowMiddleware`），同时将滑动窗口压缩算法下沉抽取为无状态纯函数内核（`infra/context_compactor.py`），供内外两层共用同一套折叠逻辑，在不破坏 `tool_call_id` 配对骨架的前提下锁定单轮输入 Token 上限。
+- **真实正反例对比**：
+  - ❌ **反例（Anti-Pattern）**：仅依赖主图 `ContextGuardMiddleware` 裁剪 `context.safe_history[-6:]`，在 `DeepAgent` 内部对 `read_file` 返回的数万字符源码全文不做任何折叠，直接原样传给后续 20 轮 `awrap_model_call`（死穴：输入 Token 随轮次指数级滚雪球，后期单轮推理卡死数分钟，且提示词里被迫堆砌大量“单次只读 150 行”的保姆级软约束）。
+  - ✅ **正例（Best Practice）**：将折叠算法抽离至 `infra/context_compactor.py` 的 `compact_tool_messages()`，在 `DeepAgentContextWindowMiddleware.awrap_model_call` 中通过 `request.override(messages=...)` 构造临时视图，永久保留头部 `SystemMessage` + 首条 `HumanMessage` 与尾部最近 12 条交互，将中间早期超长 `ToolMessage` 原地折叠为 200 字摘要（核心收益：不污染 LangGraph 状态快照，单轮推理耗时恒定在 20~30 秒，大幅削减提示词软约束）。
+
+---
+
+### Q_NEW：当平台自研协议与第三方框架（DeepAgents / LangChain）并存导致执行通路分叉时，如何收口底层高可用容灾避免重复代码？
+- **归属档案**：`[[QA_01_Architecture_And_DIP]]`（粗粒度）
+- **核心疑惑**：平台常规组件走 `ModelFailoverMiddleware -> LocalJsonHealerMiddleware -> HybridLangChainAdapter` 洋葱链，而 `DeepAgentWorkerRunner` 编译前通过 `extract_chat_models()` 剥离了外层中间件，导致容灾逻辑不得不在 `ModelFailoverMiddleware` 和 `DeepAgentGuardMiddleware` 中写两遍，如何彻底收敛？
+- **核心释义**：**防腐层（Anti-Corruption Layer, ACL）**是在自研核心协议与外部第三方框架之间建立的隔离边界，防止外部原生对象（如 `BaseChatModel`）的接口契约反向污染上层业务架构。
+- **核心答案**：在集成异构框架时，通过 `extract_chat_models()` 隔离接口差异是合理的，但“主备模型容灾”与“网关瞬态 400 JSON 序列化抽风（如 LiteLLM 返回 `Unterminated string`）原地重试”属于最底层的物理模型基础设施能力，不应在中间层分叉。应将其下沉封装为继承自 LangChain 原生 `BaseChatModel` 的 `ResilientChatModel`，使两条通路在最底层共享唯一一套容灾内核。
+- **真实正反例对比**：
+  - ❌ **反例（Anti-Pattern）**：在 `ModelFailoverMiddleware.generate_with_tools` 和 `DeepAgentGuardMiddleware.awrap_model_call` 中各自维护一套 `try/except` 容灾切换与 `BadRequestError` 重试分支，甚至在 `PlanAndSolveAgent` 中硬编码匹配错误字符串触发重规划（死穴：双处维护极易漏改，且 `BadRequestError` 作为 `APIStatusError` 子类若捕获顺序不当会导致重试分支成为不可达代码）。
+  - ✅ **正例（Best Practice）**：提取公共判定器 `is_transient_gateway_bad_request()`，并在 `infra/deepagent/spec.py` 中定义原生 `ResilientChatModel(BaseChatModel)` 统一封装 `primary` 与 `backup` 模型（包括 `bind_tools` 透传 `with_fallbacks`），让 `DeepAgentGuardMiddleware` 剥离全部容灾分支瘦身至 ~110 行（核心收益：主智能体、并发子智能体与常规适配器 100% 共享唯一底层容灾通路，局部抽风 1 秒原地恢复，不惊动外层 `LLMPlanner.replan`）。
+
+---
