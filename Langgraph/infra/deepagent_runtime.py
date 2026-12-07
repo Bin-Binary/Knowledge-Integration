@@ -4,6 +4,8 @@ from __future__ import annotations
 import json
 import logging
 from typing import Any, Dict, List, Optional, Sequence, Tuple
+import platform
+from pathlib import Path
 
 from deepagents import create_deep_agent
 from langchain_core.language_models import BaseChatModel
@@ -288,6 +290,22 @@ _SUBAGENT_INHERITED_READONLY_TOOLS: frozenset[str] = frozenset(
 class DeepAgentRuntimeFactory:
     """单体 DeepAgent 运行时构建工厂"""
 
+    @staticmethod
+    def _load_agents_contract(workspace_root: Optional[str]) -> str:
+        """编译期从工作区根目录加载 AGENTS.md 公共环境契约并渲染动态变量"""
+        if not workspace_root or not str(workspace_root).strip():
+            return ""
+        resolved_ws = Path(workspace_root).resolve()
+        agents_md_path = resolved_ws / "AGENTS.md"
+        if not agents_md_path.is_file():
+            logger.warning("[DeepAgentRuntime] 未找到环境契约文件: %s", agents_md_path)
+            return ""
+        raw = agents_md_path.read_text(encoding="utf-8")
+        return (
+            raw.replace("{{WORKSPACE_ROOT}}", str(resolved_ws))
+            .replace("{{OS_NAME}}", platform.system())
+        )
+        
     @staticmethod
     def _filter_non_conflicting_tools(
         tools: Sequence[BaseTool],
