@@ -323,3 +323,22 @@ Q_22：在 LangChain 适配器与本地正则清洗切面中，如何规避列�
 - ❌ 反例（Anti-Pattern）：在代码中写死 `r"C:\Program Files\Git\bin\git.exe"`，或让大模型每次在 `run_shell` 中手动拼接 `set PATH=... && git show`，且未设置非交互环境变量。**死穴**：跨平台/换盘符即失效，无免密凭据时 Git 弹出 Credential Manager 窗口导致进程无限期卡死。
 - ✅ 正例（Best Practice）：在 `GitToolProvider` 中通过 `_find_git_executable()` 动态读取环境变量（`GIT_EXECUTABLE`）、Windows 注册表 `InstallPath`、`%ProgramFiles%` 及 Linux `/usr/local/bin`、`~/.local/bin` 拼装扩展 `PATH` 后复用 `shutil.which`；执行时传入 `stdin=subprocess.DEVNULL`、注入 `_GIT_NON_INTERACTIVE_ENV`（`GIT_TERMINAL_PROMPT=0`、`GCM_INTERACTIVE=never`）并追加 `-c core.quotepath=false` 防止中文路径八进制转义。**核心收益**：全平台零硬编码自适应，无凭据秒级报错不卡死，批量导出与操作零语法踩坑。
 ---
+
+### Q_NEW：在 Windows 环境下封装 DeepAgents `FilesystemBackend` 时，如何一次性根治 `GBK` 解码崩溃、Win32 `\\?\` 路径前缀越界与 `ReadResult` 构造兼容问题？
+- **归属档案**：`[[QA_04_Micro_Tricks_And_Storage]]`（精细粒度）
+- **核心疑惑**：在 Windows 宿主机上运行 `local_sandbox_agent` 扫描旧代码仓时，频繁遭遇 `ValueError: Path:\\?\D:\... outside root directory`、`UnicodeDecodeError: 'gbk' codec can't decode`（在 `read_file` 或 `grep` 全仓搜索时炸穿），以及手动实例化 `ReadResult(content=...)` 触发 `TypeError`，如何系统性一次性封死？
+- **核心答案**：不能靠单点打补丁，必须对照 `BackendProtocol` 的全部 **8 组同步与异步接口**（`ls_info`/`als_info`、`read`/`aread`、`write`/`awrite`、`edit`/`aedit`、`grep_raw`/`agrep_raw`、`glob_info`/`aglob_info`、`upload_files`/`aupload_files`、`download_files`/`adownload_files`）做全量容错覆写，并在进程入口注入 `os.environ.setdefault("PYTHONUTF8", "1")`。
+- **真实正反例对比**：
+  - ❌ **反例（Anti-Pattern）**：仅在 `GuardedFilesystemBackend` 中覆写同步 `read()` 并硬编码 `ReadResult(content=...)`（死穴：Windows `Path.resolve()` 返回的 `\\?\` 前缀导致父类 `relative_to` 误判路径越界；调用 `grep` 或异步 `aread`/`agrep_raw` 时父类仍用默认 `gbk` 读取仓库旧脚本触发 `UnicodeDecodeError`；硬编码 `ReadResult(content=...)` 在不同版本协议下触发 `TypeError`）。
+  - ✅ **正例（Best Practice）**：① 覆写 `_strip_win_prefix` 与 `_resolve_path` 剥离 `\\?\`；② 抽离 `infra/backends/encoding_fallback.py`，在捕获 `UnicodeDecodeError` 时使用 `errors="replace"` 降级读取/检索，并通过反射探测 `ReadResult` 位置参数或字段名（极端情况回退 `ReadResult(error="[UTF-8 Fallback Read]\n...")`）；③ 全量覆写所有同步与异步方法统一捕获 `(PermissionError, ValueError, OSError)` 转化为结构化错误返回（核心收益：彻底消灭 Windows 路径与旧文件编码崩溃，确保任何 IO 失误均安全交由 LLM 自主纠偏）。
+
+---
+
+### Q_NEW：如何消除 LLM 调用文件系统工具时产生的“双层嵌套目录（如 `workspace/workspace/...`）”与物理绝对路径误用？
+- **归属档案**：`[[QA_04_Micro_Tricks_And_Storage]]`（精细粒度）
+- **核心疑惑**：尽管在提示词中告知了知识库路径，模型在并发调用 `write_file` 或 `read_file` 时仍会习惯性传入物理绝对路径（`D:\code-repo\...\workspace\ds-build\...`）或误带工作区目录名（`/workspace/ds-build/...`），导致要么触发安全守卫越权拦截，要么在磁盘上生成双层 `workspace\workspace` 嵌套脏目录，如何解决？
+- **核心答案**：采用“**静态编译期契约注入 + 动态执行前入参归一化**”双重闭环：① 在 `infra/deepagent/subagents.py` 编译期加载工作区根目录 `AGENTS.md`（渲染 `{{WORKSPACE_ROOT}}` 变量）并同时注入主智能体与所有子智能体；② 在 `DeepAgentToolSanitizerMiddleware.awrap_tool_call` 中对原生文件系统工具（`ls`/`glob`/`read_file`/`write_file`/`edit_file`/`delete`）的 `path`/`file_path` 参数执行 `normalize_to_virtual_path()`，静默剥离物理根目录与重复根目录前缀。
+- **真实正反例对比**：
+  - ❌ **反例（Anti-Pattern）**：仅在主智能体的 `system_prompt` 里口头强调路径规范，既不注入给子智能体（Subagent），也不在 `awrap_tool_call` 进入后端前做路径归一化（死穴：子智能体收到物理路径后直接传给虚拟模式 `FilesystemBackend`，将 `D:\...` 当作相对路径拼接到 `cwd` 下，瞬间制造双层 `workspace\workspace` 目录）。
+  - ✅ **正例（Best Practice）**：通过 `normalize_to_virtual_path(raw_path, resolved_ws)` 在工具调用前将 `D:\...\workspace\ds-build\a.md`、`/workspace/ds-build/a.md` 和 `workspace/ds-build/a.md` 统一静默归一化为标准虚拟根路径 `/ds-build/a.md`（核心收益：磁盘目录 100% 干净零嵌套，彻底消除路径格式导致的工具报错与无效重试）。
+---
