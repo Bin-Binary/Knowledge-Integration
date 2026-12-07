@@ -35,15 +35,23 @@ _VIRTUAL_FS_TOOLS: frozenset[str] = frozenset(
 )
 
 def _normalize_to_virtual_path(raw_path: str, resolved_ws: Path) -> str:
-    """将工作区白名单内的物理绝对路径（如 D:/.../workspace/temp_repos）静默归一化为虚拟路径（/temp_repos）"""
+    """将工作区白名单内的物理绝对路径或误加工作区目录名的路径（如 /workspace/ds-build）静默归一化为 /ds-build"""
     clean = raw_path.strip()
     if not clean or clean == "/":
         return "/"
 
-    # 已是虚拟路径（如 /temp_repos/buildframe）
+    root_name = resolved_ws.name  # 如 "workspace"
+
+    # 1. 已是虚拟路径（处理 /workspace/ds-build -> /ds-build）
     if clean.startswith("/") and not (len(clean) >= 3 and clean[2] == ":"):
+        stripped = clean.lstrip("/")
+        if stripped == root_name:
+            return "/"
+        if stripped.startswith(f"{root_name}/"):
+            return "/" + stripped[len(root_name) + 1 :]
         return clean
 
+    # 2. 物理绝对路径
     candidate = Path(clean)
     if candidate.is_absolute():
         try:
@@ -51,11 +59,14 @@ def _normalize_to_virtual_path(raw_path: str, resolved_ws: Path) -> str:
             rel_posix = rel.as_posix()
             return "/" if rel_posix == "." else f"/{rel_posix}"
         except ValueError:
-            # 越权路径保持原样，继续交由底层安全护栏拦截报错
             return raw_path
 
-    # 相对路径（如 temp_repos/buildframe -> /temp_repos/buildframe）
+    # 3. 相对路径（处理 workspace/ds-build -> /ds-build，或 ds-build -> /ds-build）
     normalized = clean.lstrip("./\\").replace("\\", "/")
+    if normalized == root_name:
+        return "/"
+    if normalized.startswith(f"{root_name}/"):
+        normalized = normalized[len(root_name) + 1 :]
     return f"/{normalized}" if normalized else "/"
 
 
