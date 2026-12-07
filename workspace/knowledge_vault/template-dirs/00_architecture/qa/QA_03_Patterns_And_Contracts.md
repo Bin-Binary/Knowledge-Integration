@@ -365,3 +365,24 @@ stage: gold
 - ❌ 反例（Anti-Pattern）：为 `.py`/`.mts`/`.sh` 单独设计一套 `ScriptRunnerRegistry` 注册中心，或仅将 `_resolve_executable` 返回单个字符串（如 `"bash"`）导致 Windows 下找不到 Git Bash 或无法传递 `powershell -NoProfile -File` 多段参数。**死穴**：架构过度设计增加维护成本，且单字符串解释器无法兼容带参数的运行时。
 - ✅ 正例（Best Practice）：在 `ScriptToolFactory` 顶部集中配置 `_SUPPORTED_SCRIPT_EXTENSIONS`，通过 `_resolve_command_prefix(script_path) -> List[str]` 动态解析跨平台命令前缀（Windows 下自动回退查找 Git for Windows 自带的 `bash.exe`），并对同目录下同名不同后缀脚本（如 `foo.py` 与 `foo.sh`）自动追加后缀去重（`skill__foo_py`）。**核心收益**：结构轻量、全平台零配置兼容多语言脚本，且彻底避免同名工具覆盖冲突。
 ---
+
+### Q_NEW：如何防范大模型单轮输出被截断（`finish_reason: length`）或仅输出过渡语导致 ReAct 循环“假完成”早退？
+- **归属档案**：`[[QA_03_Patterns_And_Contracts]]`（细粒度）
+- **核心疑惑**：主智能体在 `LLM Round #11` 准备并行派发 8 个子智能体（`task`）生成六件套时，控制台显示返回了 `HTTP/1.1 200 OK`，但回复正文只有一句“现在并行启动 8 个子 agent...”，`tool_calls` 列表为空，导致状态图误判任务已完成并直接退出了执行循环，为什么会这样？
+- **核心释义**：**伪终止（Premature Termination / 假完成）**是指模型在多轮工具调用任务中，因单轮输出参数总 Token 超过网关 `max_tokens` 上限被硬截断（`finish_reason="length"`），或模型习惯性先吐出过渡开场白而未生成实际 `tool_calls`，导致框架将一条纯文本过渡语当作最终答案终止循环的致命缺陷。
+- **核心答案**：不能仅靠提示词“请勿输出开场白”等软约束，必须在 `DeepAgentContextWindowMiddleware.awrap_model_call` 中实施**代码级防早退硬拦截**：在模型响应后检查 `last_ai.tool_calls`，若为空且处于多轮工具任务中（上下文已包含 `ToolMessage`），一旦命中 `finish_reason == "length"`、包含计划启动词（如“并行启动”/“分发子 agent”）、冒号结尾或输出过短（`< 600` 字符），中间件直接拒绝放行，自动追加一条 `[SYSTEM]` 纠偏指令（要求不写说明直接调工具，且单批并发控制在 3~4 个以内）并原地重调一次 `handler`。
+- **真实正反例对比**：
+  - ❌ **反例（Anti-Pattern）**：完全信任 `create_deep_agent` 默认循环终止条件（只要 `AIMessage.tool_calls` 为空即结束），且仅在 `AGENTS.md` 中写软约束（死穴：当模型单轮试图输出 8 个包含长路径与六件套描述的 `task(...)` 参数时，网关触发 `max_tokens` 截断丢弃了后半部分的 `tool_calls` JSON 块，只留下前面那句“现在并行启动 8 个子 agent...”，状态机瞬间以 `status=completed` 假成功退出，后续 8 个子模块全部漏生成）。
+  - ✅ **正例（Best Practice）**：在 `DeepAgentContextWindowMiddleware.awrap_model_call` 中提取 `_extract_last_ai_message(resp)`，结合 `finish_reason == "length"`、`has_tool_history and len(content_str) < 600` 与 `_PREMATURE_MARKERS` 实施结构化硬拦截，命中后原地构造 `request.override(messages=[*current_msgs, last_ai, nudge])` 重发（核心收益：从代码机制上彻底封死半途假完成早退，强迫模型拆分批次立刻发出真实 `tool_calls`，实现全自动零人工干预贯通）。
+
+---
+
+### Q_NEW：当核心中间件或运行时工厂类膨胀超过 300~500 行时，如何按“正交关注点”拆分而不破坏包门面与调用方兼容性？
+- **归属档案**：`[[QA_03_Patterns_And_Contracts]]`（细粒度）
+- **核心疑惑**：`deepagent_bridge.py` 膨胀到 400+ 行、`deepagent_runtime.py` 接近 500 行，同时混杂了模型提取、配置定义、遥测预览、路径归一化、上下文折叠与异常映射，如何拆分才能保持高内聚且不破坏现有导入？
+- **核心答案**：遵循**微内核正交拆分 + 门面收口（Facade）+ 兼容垫片（Shim）**三原则：① 按单一职责将大文件拆分为 100~160 行的独立子模块（如 `middlewares/` 下拆出 `deepagent_bridge.py`、`deepagent_telemetry.py`、`deepagent_context_window.py`、`deepagent_tool_sanitizer.py`；`deepagent/` 子包拆出 `spec.py`、`subagents.py`、`factory.py`、`runner.py`）；② 统一在 `infra/__init__.py` 和子包 `__init__.py` 维护公开符号导出契约；③ 对重命名的旧文件（`infra/deepagent_runtime.py`）保留 10 行向后兼容重导出垫片。
+- **真实正反例对比**：
+  - ❌ **反例（Anti-Pattern）**：把所有横切逻辑继续往 `DeepAgentGuardMiddleware` 一个类里塞，或拆分子包后直接删除旧文件路径并让上层业务代码（`components/`、`graphs/`）跨包深层导入 `infra.middlewares.xxx` 内部实现（死穴：巨型文件难以单测与排错，且任何内部结构调整都会导致上层业务大面积 `ImportError`）。
+  - ✅ **正例（Best Practice）**：将每个中间件严格控制在 150 行以内，通过 `create_deep_agent(middleware=[...])` 按洋葱顺序组合，同时在 `DeepWorkerSpec` 中通过追加带安全默认值的可选字段（如 `enable_in_task_compaction: bool = True`）实现纵向增量演进（核心收益：所有核心文件控制在 70~160 行黄金区间，存量调用方与单元测试零修改平滑过渡）。
+
+---
