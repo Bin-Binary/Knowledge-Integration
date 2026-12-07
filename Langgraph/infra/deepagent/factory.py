@@ -1,3 +1,4 @@
+# infra/deepagent/factory.py
 from __future__ import annotations
 
 import logging
@@ -17,6 +18,7 @@ from infra.deepagent.spec import (
     SUBAGENT_INHERITED_READONLY_TOOLS,
     DeepWorkerSpec,
 )
+from infra.middlewares.deepagent_telemetry import DeepAgentTelemetryMiddleware
 from infra.middlewares.deepagent_bridge import DeepAgentGuardMiddleware
 from infra.middlewares.deepagent_context_window import DeepAgentContextWindowMiddleware
 from infra.middlewares.deepagent_tool_sanitizer import DeepAgentToolSanitizerMiddleware
@@ -180,9 +182,11 @@ class DeepAgentRuntimeFactory:
         middlewares: List[Any] = [
             DeepAgentGuardMiddleware(
                 worker_name=spec.worker_name,
-                backup_model=backup_model,
                 sanitizer=sanitizer,
                 exception_mapper=exception_mapper,
+            ),
+            DeepAgentTelemetryMiddleware(
+                worker_name=spec.worker_name,
                 emit_telemetry=spec.enable_telemetry,
             ),
         ]
