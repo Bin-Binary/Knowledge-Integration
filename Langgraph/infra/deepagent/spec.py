@@ -1,45 +1,95 @@
 # /infra/deepagent/spec.py
 from __future__ import annotations
 
-from typing import Any, Dict, Optional, Tuple
+import logging
+from typing import Any, List, Optional, Tuple, Dict
 
+from langchain_core.callbacks import AsyncCallbackManagerForLLMRun, CallbackManagerForLLMRun
 from langchain_core.language_models import BaseChatModel
+from langchain_core.messages import BaseMessage
+from langchain_core.outputs import ChatResult
+from langchain_core.runnables import Runnable
+from openai import BadRequestError
 from pydantic import BaseModel, ConfigDict, Field
 
 from infra.backends.factory import BackendProfile
 from infra.backends.permissions import PathAccessRule
+from infra.middlewares.model_failover import (
+    DEFAULT_FAILOVER_EXCEPTIONS,
+    is_transient_gateway_bad_request,
+)
 
-# DeepAgents 原生注入的保留工具名集合（防止自定义 ToolProvider 重复注册引发冲突）
+logger = logging.getLogger(__name__)
+
 DEEPAGENTS_RESERVED_TOOL_NAMES: frozenset[str] = frozenset(
-    {
-        "ls",
-        "read_file",
-        "write_file",
-        "edit_file",
-        "glob",
-        "grep",
-        "execute",
-        "task",
-        "write_todos",
-    }
+    {"ls", "read_file", "write_file", "edit_file", "glob", "grep", "execute", "task", "write_todos"}
 )
 
-# 子智能体默认继承的自定义增强工具白名单（原生文件工具由 deepagents 框架自动挂载）
 SUBAGENT_INHERITED_READONLY_TOOLS: frozenset[str] = frozenset(
-    {
-        "git__log",
-        "git__show_batch",
-        "git__status_diff",
-        "skill__read_doc",
-    }
+    {"git__log", "git__show_batch", "git__status_diff", "skill__read_doc"}
 )
+
+
+class ResilientChatModel(BaseChatModel):
+    """
+    底层原生 BaseChatModel 高可用包装器：
+    - 统一承载网关瞬态 400 JSON 抽风原地重发 1 次 + 主备模型透明容灾；
+    - 完整透传 bind_tools / with_structured_output，使上层适配器与 DeepAgents 零重复容灾代码。
+    """
+
+    primary: BaseChatModel
+    backup: Optional[BaseChatModel] = None
+    failover_exceptions: Tuple[type[BaseException], ...] = DEFAULT_FAILOVER_EXCEPTIONS
+
+    @property
+    def _llm_type(self) -> str:
+        return f"resilient_{self.primary._llm_type}"
+
+    def bind_tools(self, tools: Any, **kwargs: Any) -> Runnable[Any, Any]:
+        bound_primary = self.primary.bind_tools(tools, **kwargs)
+        if self.backup is None:
+            return bound_primary
+        bound_backup = self.backup.bind_tools(tools, **kwargs)
+        return bound_primary.with_fallbacks([bound_backup], exceptions_to_handle=(*self.failover_exceptions, BadRequestError))
+
+    def _generate(
+        self,
+        messages: List[BaseMessage],
+        stop: Optional[List[str]] = None,
+        run_manager: Optional[CallbackManagerForLLMRun] = None,
+        **kwargs: Any,
+    ) -> ChatResult:
+        return self.primary._generate(messages, stop=stop, run_manager=run_manager, **kwargs)
+
+    async def _agenerate(
+        self,
+        messages: List[BaseMessage],
+        stop: Optional[List[str]] = None,
+        run_manager: Optional[AsyncCallbackManagerForLLMRun] = None,
+        **kwargs: Any,
+    ) -> ChatResult:
+        try:
+            return await self.primary._agenerate(messages, stop=stop, run_manager=run_manager, **kwargs)
+        except Exception as err:
+            if is_transient_gateway_bad_request(err):
+                logger.warning("[ResilientChatModel] 网关瞬态 400 JSON 抽风，原地重试主模型一次...")
+                try:
+                    return await self.primary._agenerate(messages, stop=stop, run_manager=run_manager, **kwargs)
+                except Exception as retry_err:
+                    err = retry_err
+
+            if self.backup is None or not isinstance(err, (*self.failover_exceptions, BadRequestError)):
+                raise err
+
+            logger.warning("[ResilientChatModel] 主模型失败 (%s)，切换备用模型容灾...", type(err).__name__)
+            try:
+                return await self.backup._agenerate(messages, stop=stop, run_manager=run_manager, **kwargs)
+            except Exception as backup_err:
+                raise backup_err from err
 
 
 def extract_chat_models(llm_client: Any) -> Tuple[BaseChatModel, Optional[BaseChatModel]]:
-    """
-    从平台适配器/中间件洋葱链（ModelFailoverMiddleware -> LocalJsonHealerMiddleware -> HybridLangChainAdapter）
-    中无损提取底层主、备 BaseChatModel 实例，供 create_deep_agent 使用。
-    """
+    """从平台中间件洋葱链剥离底层主、备 BaseChatModel，并自动包裹为统一的 ResilientChatModel"""
     if isinstance(llm_client, BaseChatModel):
         return llm_client, None
 
@@ -57,9 +107,7 @@ def extract_chat_models(llm_client: Any) -> Tuple[BaseChatModel, Optional[BaseCh
 
     primary_model = getattr(curr, "chat_model", curr)
     if not isinstance(primary_model, BaseChatModel):
-        raise TypeError(
-            f"无法从 '{type(llm_client).__name__}' 中提取有效的 BaseChatModel 实例。"
-        )
+        raise TypeError(f"无法从 '{type(llm_client).__name__}' 中提取有效的 BaseChatModel 实例。")
 
     backup_model: Optional[BaseChatModel] = None
     if backup_wrapper is not None:
@@ -73,11 +121,12 @@ def extract_chat_models(llm_client: Any) -> Tuple[BaseChatModel, Optional[BaseCh
         if isinstance(candidate, BaseChatModel):
             backup_model = candidate
 
-    return primary_model, backup_model
+    unified_model = ResilientChatModel(primary=primary_model, backup=backup_model)
+    return unified_model, backup_model
 
 
 class DeepWorkerSpec(BaseModel):
-    """单体 DeepAgent 工作节点不可变配置规范（Strict DIP：不反向依赖上层模块）"""
+    """单体 DeepAgent 工作节点不可变配置规范"""
 
     model_config = ConfigDict(frozen=True, arbitrary_types_allowed=True)
 
