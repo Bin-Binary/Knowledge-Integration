@@ -6,6 +6,7 @@ from infra.tools.registry import (
     ToolProviderProtocol,
     ToolProviderSpec,
 )
+from infra.tools.think_tools import ThinkToolProvider
 
 __all__ = [
     "ToolProviderProtocol",
@@ -13,4 +14,5 @@ __all__ = [
     "ToolProviderSpec",
     "AggregatedToolRegistry",
     "GitToolProvider",
+    "ThinkToolProvider",
 ]
