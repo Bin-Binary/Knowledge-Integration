@@ -58,23 +58,15 @@ class BaseDeepToolAgent(AgentProtocol, ABC):
     def _build_runtime_blocks(self, context: RouteContext) -> Sequence[str]:
         sys_name = platform.system()
         win_hint = (
-            "（Windows 环境严禁使用 `pwd`、`ls`、`mkdir -p`、`rm -rf` 等 Linux 命令；列目录必须用 `ls` 或 `glob` 工具）"
+            "（Windows 环境严禁使用 `pwd`、`ls`、`mkdir -p`、`rm -rf` 等 Linux 命令）"
             if sys_name == "Windows"
             else ""
         )
-        lines = [
-            f"【运行环境】当前操作系统为 {sys_name}{win_hint}，请使用与该系统兼容的路径与命令格式。",
-            "【工具选择优先级】存在专用工具（如 `ls`、`glob`、`read_file`、`write_file`、`edit_file`、`builtin__read_multiple_files`、`git__*`）时"
-            "必须优先调用专用工具，严禁通过 `execute` 命令行变相读写文件、列目录或执行 Git 操作。",
-        ]
-        if self._resolved_workspace:
-            lines.append(
-                f"【授权工作空间（最高优先级，覆盖任何上游示例路径）】\n"
-                f"当前唯一授权的工作空间物理根目录为：`{self._resolved_workspace}`（对应虚拟根路径 `/`）。\n"
-                "- 调用内置文件工具（`ls`、`glob`、`read_file`、`write_file`、`edit_file`）时，必须使用基于 `/` 的虚拟路径（如 `/temp_repos`，严禁传入 `D:/...`）；\n"
-                "- 调用 `execute` 运行外部命令行脚本（如 `node`、`python`）时，使用基于工作空间根目录的普通相对路径（如 `ds-build/code-kb` 或 `skills/using-okl/scripts/okl.mjs`）。"
-            )
-        return ["\n".join(lines), *self._extra_system_blocks(context)]
+        runtime_line = (
+            f"【运行环境】当前操作系统为 {sys_name}{win_hint}，请严格遵循 AGENTS.md 中的虚拟路径与并发调用规范。"
+        )
+        return [runtime_line, *self._extra_system_blocks(context)]
+
 
     @log_execution("BaseDeepToolAgent.run")
     async def run(self, context: RouteContext, decision: RouteDecision) -> AgentResponse:
@@ -95,9 +87,8 @@ class BaseDeepToolAgent(AgentProtocol, ABC):
             yield AgentToken(content=resp.final_answer)
         yield resp
 
-
 _EXPLORER_SUBAGENT: dict[str, str] = {
-    "name": "readonly_explorer",  # 建议用具备“只读调研”语义的名称，并确保与 _sandbox_prompt 中的 subagent_type 完全一致
+    "name": "_explorer_subagent",  # 建议用具备“只读调研”语义的名称，并确保与 _sandbox_prompt 中的 subagent_type 完全一致
     "description": (
         "高并发只读调研专家（Subagent）。"
         "擅长批量扫描目录、全文检索、"
@@ -128,11 +119,11 @@ class LocalSandboxAgent(BaseDeepToolAgent):
         "- 【技能规程（SOP）优先】若任务匹配了已加载的技能（SKILL.md），必须严格遵循其阶段步骤与关联子技能执行，严禁跳过校验或编造格式；\n"
         "- 【脚本执行规范】执行技能目录内的 `.mjs` / `.py` 等脚本时，直接使用 `execute` 工具按手册命令调用 `node` 或 `python` 运行（工作区相对路径如 `ds-build/code-kb`，禁止照抄手册示例仓库名）；\n"
         "- 【文件与并发调用】单文件与批量读写统一使用原生 `read_file`、`write_file`、`edit_file`；需要读取或写入多个文件时，必须在**同一轮响应中并发发起多个 `read_file` / `write_file` 调用**，严禁每轮只调 1 个文件挤牙膏；\n"
-        "- 【多模块并行外包】涉及 2 个及以上独立模块/目录调研时，必须在同一轮响应中并发调用多个 `task(subagent_type=\"readonly_explorer\", ...)` 并行拆解，主智能体负责汇总与最终落盘；\n"
+        "- 【多模块并行外包】涉及 2 个及以上独立子模块调研或批量文档生成时，必须在同一轮响应中并发调用多个 `task`（纯调研用 `_explorer_subagent`，需直接落盘多个独立子模块文档时用 `general-purpose` 并明确指定各自的输出虚拟路径）；\n"
         "- 【Git 专属工具】Git 查询与提交导出优先使用 `git__log`、`git__status_diff` 与 `git__show_batch`；\n"
         "- 【探索未知仓库目录结构】优先使用 `glob(pattern=\"**/*\")` 一次性列出全量文件树，避免逐层多次调用 `ls`；\n"
         "- 【不要重复】已在当前对话上下文中读取过的 `SKILL.md` 规范无需重复读取，直接按规范执行下一步工具调用。"
-    )    
+    )
 
     def __init__(
         self,
