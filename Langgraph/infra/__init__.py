@@ -1,4 +1,6 @@
 # infra/__init__.py
+import os
+os.environ.setdefault("PYTHONUTF8", "1")
 from .observability import (
     bind_observability_context,
     reset_observability_context,
