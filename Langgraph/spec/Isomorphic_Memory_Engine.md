@@ -1,24 +1,51 @@
-# 架构设计规范（Spec）：同构记忆引擎（Isomorphic Memory Engine）——在线运行时记忆与离线知识库融合架构
+# 架构设计规范（Spec）：同构记忆引擎（Isomorphic Memory Engine）——运行时工作记忆体与知识候选闭环沉淀架构
 
-- **文档版本**: `v2.1.0`
+- **文档版本**: `v3.0.0`
 - **建议落点**: `components/internal_knowledge/DESIGN_ISOMORPHIC_MEMORY.md`
-- **核心架构定位**: **同构记忆引擎（Isomorphic Memory Engine）** —— 将原本专为离线知识库构建设计的四层图谱内核（`internal_knowledge`），通过**契约复用与生命周期分流**，一库两用同时承担**【在线运行时工作记忆（引用降噪 + 实时检索）】**与**【离线/异步长期知识库构建（验真沉淀 + 静态基线融合）】**两大核心职能。
+- **核心架构定位**: **同构记忆引擎（Isomorphic Memory Engine）** —— 100% 复用现有 `internal_knowledge` 组件的四大底座能力（四层抽象粒度 `Information -> Labeling -> Relating -> Ontology` + 三层生命周期隔离 `debug -> release -> gold` + `PipelineEnvelope` 黑板模式 + 单层独立落盘 `save_informations`），通过**双轨实例化**，同时驱动**【在线运行时工作记忆体（Working Memory）】**与**【离线/异步知识候选闭环沉淀（Candidate Promotion Pipeline）】**。
 
 ---
 
-## 1. 核心理念：什么是“同构记忆引擎”？
+## 1. 核心架构设计：一套内核，双轨隔离（Working Memory vs. Global Knowledge）
 
-### 1.1 从“离线建库”到“在线与离线同构双驱”的架构升维
-传统 AI 系统通常将“运行期上下文记忆（Working Memory）”与“长期领域知识库（Knowledge Base）”割裂为两套异构存储与两套检索代码，导致数据转换胶水多、记忆无法自然沉淀为知识。
+### 1.1 为什么现有 `internal_knowledge` 是天生完美的同构记忆底座？
+为了彻底解决“子代理循环叠加上下文导致响应慢，同时需要保留原文给子代理、又不想撑爆主上下文”的核心痛点，我们借鉴“合理引用（文件外置 + 按引用查原文）”的思想，但**不引入任何破坏性的新轮子或独立的文本改写小模型**。
 
-**同构记忆引擎（Isomorphic Memory Engine）**的核心思想是：**离线知识库与在线运行时记忆共用同一套四层信息密度模型（`Information -> Labeling -> Relating -> Ontology`）、同一套存储检索协议（`KnowledgeStorageProtocol`）以及同一套 `mtime_ns` / 向量检索索引内核**，仅通过**物理隔离根目录**与**加工深度开关（快路径 vs. 全量闭环）**区分两种运行态：
+现有的 `internal_knowledge` 组件（四层抽象粒度 `Information -> Labeling -> Relating -> Ontology` + 三层生命周期隔离 `debug -> release -> gold` + `PipelineEnvelope` 黑板模式 + 单层独立落盘 `save_informations`）正是为**“运行时记忆体（Working Memory）+ 知识候选闭环沉淀”**量身定做的完美底座：
+- **不把运行时的杂乱中间过程混写进全局生产知识库 `./data/llm_wiki`**；
+- 而是利用现成的 `create_default_knowledge_engine(vault_root=...)` 工厂，实例化出**两个物理隔离、同构运转的引擎实例**：
 
-| 运行形态 | 物理载体 | 加工深度与延迟 | 核心职能与价值 |
-| :--- | :--- | :--- | :--- |
-| **在线态：运行时工作记忆**<br>*(Online Working Memory)* | 会话隔离沙盒<br>`data/runtime_memory/{session_id}/` | **极速 L1 读写（`<5ms`，零 LLM 延迟）**<br>直写 `Information` 卡片，复用索引内核支持运行期毫秒级全文/关键词检索与 ID 水合 | 1. **上下文引用瘦身**：大段源码与调研明细落盘，主上下文仅留 `[MemoryRef: info_xxx]`；<br>2. **运行期按需检索**：多智能体在长链路循环中随时检索本会话已探索过的记忆片段或按引用读取 100% 原文。 |
-| **离线态：长期知识库构建**<br>*(Offline / Async KB Building)* | 主权演进仓库<br>`data/llm_wiki/`<br>*(联合只读基线 `data/code-kb/`)* | **深度四阶图谱加工（异步后台执行，主链路 `0ms` 阻塞）**<br>经过**真实执行验真门禁**后，走 `Acquire -> Organize -> Save` 提炼 L2/L3/L4 图谱 | 1. **静态基线冷启动**：兼容外部 `okl-ingest` Skill 生成的 `code-kb/` 宏观骨架；<br>2. **实证经验沉淀与纠偏**：将执行验证通过的结晶异步沉淀至 `debug/`，审核晋升 `gold/` 后自动遮蔽旧基线偏差。 |
+#### 轨道一：会话级运行时工作记忆体（`WorkingMemoryEngine`）
+- **存储路径**：`vault_root="./data/runtime_memory/<session_id>"`（随会话物理隔离，任务结束可清理或归档）。
+- **核心用法（快路径 `fast_save_note` + `load_contents` + 运行期 `retrieve`）**：
+  1. **毫秒级零 LLM 延迟直写 L1**：不走昂贵的 `3.2 / 3.3 / 3.4` 全套 LLM 图谱加工（否则慢模型跑一次要几十秒，会拖垮实时响应），而是直接调用 `storage.save_informations([Information(...)])`，以纯本地磁盘 I/O 毫秒级（`<5ms`）落盘为标准 L1 卡片（`debug/information/info_<id>.md`）。
+  2. **轻量引用句柄交接（Context Reference）**：落盘后只向主智能体上下文返回一个轻量引用句柄，例如：
+     `[MemoryRef: info_a1b2c3d4 | 主题: auth_flow | 摘要: 登录鉴权与 Token 刷新核心链路 L45-L120]`
+  3. **100% 无损原文水合（Lossless Hydration）**：下游子智能体（如 `general-purpose`）收到 `info_a1b2c3d4` 后，直接调用工具按 `artifact_id` 触发 `storage.load_contents(["info_a1b2c3d4"])`，**100% 无损读取完整原始符号切片**（`# Information` 代码围栏原样留存）。
+  4. **运行期同构检索**：多智能体在长链路循环中还可随时调用 `storage.retrieve()`，复用 `LocalMarkdownStorage` 自带的 `mtime_ns` 内存索引与混合分词/向量内核检索本会话已探索过的记忆片段。
 
-### 1.2 全链路架构全景图
+#### 轨道二：闭环知识候选沉淀路径（`CandidatePromotionPipeline`）
+- **存储路径**：`vault_root="./data/llm_wiki"`（联合只读基线 `./data/code-kb`）。
+- **核心用法（真实执行验真 ➔ 异步后台图谱提炼 ➔ 生命周期晋升）**：
+  1. 当任务顺利达成（`outcome == SUCCESS` 且通过**真实执行验真门禁**）或智能体主动确认某条运行时记忆具备长期复用价值时；
+  2. 通过**异步后台任务**（`asyncio.create_task` 或主图 `memory_commit` 节点，对用户前端响应 `0ms` 阻塞）把实证答案、成功操作步骤（SOP）及命中的 `info_id` 原文送入全局知识库引擎（`./data/llm_wiki`）；
+  3. 触发 `organization.organize()` 提炼为 `Labeling`（概念/规则/故障模式）、`RelatingConcepts`（有向语义边）与 `Ontology`（知识闭环体），落盘写入全局 `debug/` 缓冲区；
+  4. 完成 **“运行时工作记忆（`runtime_memory`） ➔ 真实执行验真门禁 ➔ 候选知识沉淀（`llm_wiki/debug`） ➔ 审核/复现晋升（`release` / `gold`）”** 的完整闭环！
+
+---
+
+### 1.2 为什么这个设计完美解决所有痛点？（四维深度对比）
+
+| 核心痛点 | 传统做法 / 外部补丁方案的缺陷 | 同构记忆引擎（双轨运行时记忆体方案） |
+| :--- | :--- | :--- |
+| **1. 上下文膨胀导致推理慢** | 子智能体把 3,000 字源码/调研结果直接作为 `tool_call` 返回给主智能体，消息列表随轮次滚雪球 | 调研结果毫秒级写入运行时 `debug/information/info_xxx.md`，主智能体上下文里只留 **1 行 ID 引用 + 一句话摘要**（节省 **90%+** Input Token） |
+| **2. 摘要失真，下游缺少原文** | 只传抽象摘要会导致写文档或改代码的子智能体丢失路径、行号与边界细节，产生幻觉 | L1 `Information` 天然保存**高保真原始符号切片**（`# Information` 代码围栏原样留存），下游按 `info_id` 水合读取 **100% 无损原文** |
+| **3. 额外训练改写小模型成本高** | 对方方案需要单独标注数据、训练并部署文本改写小模型，增加网络 RTT 延迟与故障点 | **零额外模型成本**：写入 L1 纯本地磁盘 I/O（`<5ms`），检索复用系统自带的 `mtime_ns` 内存索引 + 双字滑窗/向量检索 |
+| **4. 临时记忆污染正式知识库** | 每次探索的中间试错废话全进正式库，导致正式库噪声爆炸 | **物理与生命周期双重隔离 + 验真门禁**：运行时记忆写在会话级 `runtime_memory/`，只有最终通过真实执行验证的候选才异步送入全局 `llm_wiki/debug/` |
+
+---
+
+### 1.3 全链路双驱架构全景图
 
 ```text
 ================================================================================
@@ -27,16 +54,16 @@
 ================================================================================
 
   ┌──────────────────────────────────────────────────────────────────────────┐
-  │                   【在线态：运行时工作记忆与联合检索】                      │
+  │                【轨道 A：WorkingMemoryEngine (在线运行时记忆)】             │
   │                                                                          │
   │  [1. 联邦前置检索]  FederatedKnowledgeStorage.retrieve()                  │
   │         ├─ 全局长期知识库: data/llm_wiki/ (gold=1.0, release=0.8)          │
   │         └─ 外部 Skill 基线: data/code-kb/ (high=0.65, low=0.45, 只读)     │
   │                                                                          │
-  │  [2. 运行期记忆闭环] LocalSandboxAgent / _explorer_subagent / Subagents   │
-  │         ├─ memory__store_note     ──▶ 毫秒级写入 runtime_memory/{sid}/    │
-  │         ├─ memory__search_working ──▶ 检索本会话工作记忆 + 全局知识库      │
-  │         └─ memory__read_refs      ──▶ 按 info_xxx / ont_xxx 无损水合原文   │
+  │  [2. 运行期引用闭环] LocalSandboxAgent / _explorer_subagent / Subagents   │
+  │         ├─ memory__store_note  ──▶ 毫秒级直写 runtime_memory/{sid}/ (<5ms) │
+  │         ├─ memory__search      ──▶ 检索本会话工作记忆 + 全局知识库         │
+  │         └─ memory__read_refs   ──▶ 按 info_xxx / ont_xxx 无损水合原文      │
   └────────────────────────────────────┬─────────────────────────────────────┘
                                        │ 任务收敛后进入【真实执行验真门禁】
                                        ▼
@@ -49,7 +76,7 @@
                                        │
                                        ▼
   ┌──────────────────────────────────────────────────────────────────────────┐
-  │                 【离线/异步态：长期知识库构建与自进化】                     │
+  │             【轨道 B：CandidatePromotionPipeline (离线候选沉淀)】           │
   │                                                                          │
   │  [3. 轨迹提纯采集] ExecutionTrajectoryAcquirer (SourceScheme.CHAT)        │
   │         └─ 提取：原始问题 + 实证答案 + 成功工具 SOP + 被引用的 info_xxx 原文 │
@@ -61,11 +88,10 @@
 
 ---
 
-## 2. 双库落盘治理规范（OverlayFS 物理隔离与遮蔽机制）
+## 2. 双库落盘治理与六边形架构红线
 
-由于外部 `code-kb/`（按 `repos/{repo}/submodules/`、`flows/`、`global/` 组织的强状态文档树）与自研 `llm_wiki/`（按 `{debug|release|gold}/{information|labeling|relating|ontology}/{id}.md` 组织的扁平不可变图谱）在物理结构与更新协议上互斥，系统强制执行**三区物理隔离 + 跨库单向引用 + 检索层叠加遮蔽**：
-
-### 2.1 物理分区矩阵
+### 2.1 三区物理隔离矩阵（OverlayFS 治理模型）
+由于外部 `okl-ingest` / `okl-authoring` Skill 群生成的 `code-kb/`（按 `repos/{repo}/submodules/`、`flows/`、`global/` 组织的强状态文档树）与自研 `llm_wiki/`（按 `{debug|release|gold}/{information|labeling|relating|ontology}/{id}.md` 组织的扁平不可变图谱）在物理结构与更新协议上互斥，系统强制执行**三区物理隔离 + 跨库单向引用 + 检索层叠加遮蔽**：
 
 ```text
 data/
@@ -74,24 +100,24 @@ data/
 │   ├── repos/{repo}/...          本系统对其拥有 100% 读权限，0% 写权限
 │   └── global/...                （重跑 Skill 刷新基线时，绝不与自研产物冲突）
 │
-├── runtime_memory/           ◀── 【在线瞬态工作区 (Online Ephemeral Vault)】
+├── runtime_memory/           ◀── 【在线瞬态工作区 (WorkingMemoryEngine)】
 │   └── {session_id}/             会话级同构存储（info_xxx.md），随会话隔离
 │       └── debug/information/    支持运行期高速检索与按 ID 水合；任务失败即焚
 │
-└── llm_wiki/                 ◀── 【离线/长期主权演进层 (UpperDir / Read-Write)】
+└── llm_wiki/                 ◀── 【离线/长期主权演进层 (GlobalKnowledgeEngine)】
     ├── .patch_queue.jsonl        自研四层图谱仓库，拥有完整写与晋升权限
     ├── debug/                    仅接收经过【执行验真门禁】的候选知识
     ├── release/                  人工审核通过的知识
     └── gold/                     生产验证通过的黄金知识（检索权重 1.0，覆盖基线偏差）
 ```
 
-### 2.2 四条核心治理铁律
+### 2.2 四条不可妥协的工程铁律
 1. **写入主权绝对隔离（谁建的目录，谁负责写）**：`data/code-kb/` 对自研引擎完全只读（`save()` 为 No-Op），确保外部 `okl-ingest` 随时重跑刷新而不损坏 `lint` 契约；自研系统所有新增知识卡片一律走 `LocalMarkdownStorage` 写入 `data/llm_wiki/debug/`。
 2. **跨库单向引用规范**：仅允许 `llm_wiki` 卡片在 `SourceURI` 或 `overrides_baseline` 元数据中单向引用 `code-kb` 路径；严禁在 `code-kb/` 文件中反向写入 `[[lbl_xxx]]` 或 `[[ont_xxx]]` 链接。
 3. **检索层“源锚点叠加遮蔽（Overlay Shadowing）”**：当 `llm_wiki` 中 `gold`（`1.0`）或 `release`（`0.8`）级卡片声明了 `overrides_baseline` 或命中相同源码路径锚点时，联邦检索器在召回阶段**自动屏蔽或降权** `code-kb` 中对应的旧基线条目；若自研卡片仍处于 `debug`（`0.4`），则两者并存并显式标注可信度来源。
-4. **依赖方向红线**：`infra/` 层严禁反向导入 `components/internal_knowledge/`，所有工具提供者与门禁逻辑均内聚在 `components/internal_knowledge/` 内部。
-
----
+4. **六边形依赖方向红线（对齐 `QA-01` Q5 & Q12）**：
+   - `infra/` 层严禁反向导入 `components/internal_knowledge/`；
+   - 因此，运行时记忆工具提供者（`IsomorphicMemoryToolProvider`）必须内聚在 **`components/internal_knowledge/tools.py`** 中，通过 `@ToolProviderCatalog.register_provider` 向上注册（`components` 依赖 `infra`，方向 100% 合规）。
 
 ## 3. 横向扩展设计（Horizontal Extension）：零侵入插件挂载
 
@@ -100,13 +126,14 @@ data/
 ### 3.1 横向扩展点一：在线记忆与检索工具插件（`IsomorphicMemoryToolProvider`）
 * **落点文件**：`components/internal_knowledge/tools.py`
 * **注册方式**：通过 `@ToolProviderCatalog.register_provider(provider_id="isomorphic_memory_tools", priority=15)` 注册。`AggregatedToolRegistry.build_from_catalog()` 启动时自动扫描加载，`LocalSandboxAgent` 与 `McpToolAgent` 无需修改一行代码即可自动获得记忆工具。
-* **子智能体权限共享**：在 `infra/deepagent/spec.py` 的 `SUBAGENT_INHERITED_READONLY_TOOLS` 白名单中追加以下 3 个工具，使 `_explorer_subagent` 调研完大模块后可直接落盘工作记忆并仅向主智能体返回一行引用：
+* **子智能体权限共享**：在 `infra/deepagent/spec.py` 的 `SUBAGENT_INHERITED_READONLY_TOOLS` 白名单中追加以下 4 个工具，使 `_explorer_subagent` 调研完大模块后可直接落盘工作记忆并仅向主智能体返回一行引用：
 
 | 工具名称 | 入参契约 | 核心动作（同构复用 `LocalMarkdownStorage`） | 返回给上下文的轻量凭证 |
 | :--- | :--- | :--- | :--- |
-| `memory__store_note` | `topic`, `summary`, `content` | 构造 `Information` 并调用会话级 `runtime_storage.save_informations()`（纯磁盘 I/O，**跳过 LLM 图谱提取**，耗时 `<5ms`） | `[MemoryRef: info_<hash>] 主题: xxx \| 摘要: xxx` |
-| `memory__search` | `query: str`, `scope: Literal["working", "global", "all"]` | 同构调用 `LocalMarkdownStorage.retrieve`（`working` 查本会话工作记忆，`global` 查联邦长期知识库，`all` 联合检索），自动执行权重排序与遮蔽 | 排序后的线索 ID（`info_`/`ont_`/`kb_`）与单行摘要 |
+| `memory__store_note` | `topic: str`<br>`summary: str`<br>`content: str` | 构造 `Information`（`SourceScheme.CHAT`）并调用会话级 `runtime_storage.save_informations()`（纯磁盘 I/O，**跳过 LLM 图谱提取**，耗时 `<5ms`） | `[MemoryRef: info_<hash>] 主题: xxx \| 摘要: xxx` |
+| `memory__search` | `query: str`<br>`scope: Literal["working", "global", "all"]` | 同构调用 `LocalMarkdownStorage.retrieve`（`working` 查本会话工作记忆，`global` 查联邦长期知识库，`all` 联合检索），自动执行权重排序与遮蔽 | 排序后的线索 ID（`info_`/`ont_`/`kb_`）与单行摘要 |
 | `memory__read_refs` | `artifact_ids: List[str]` | 自动路由至会话级 `runtime_storage` 或全局 `FederatedKnowledgeStorage.load_contents(ids)`，按 ID 批量水合加载 100% 原始文本 | 完整无损的 Markdown 卡片正文 |
+| `memory__promote_to_wiki_candidate` | `info_ids: List[str]`<br>`problem_context: str` | 闭环沉淀入口：将本轮验证有长期价值的运行时记忆切片打包进 `PipelineEnvelope(raw_infos=...)`，后台异步触发全局引擎 `organization.organize()` + `storage.save()` 落盘到全局 `debug/` 候选区 | 后台候选沉淀任务提交回执 |
 
 ### 3.2 横向扩展点二：离线/异步轨迹采集处理器（`ExecutionTrajectoryAcquirer`）
 * **落点文件**：`components/internal_knowledge/acquisition/handlers/execution_trajectory_handler.py`
@@ -125,12 +152,15 @@ data/
   * **写入路由（`save`）**：100% 路由至 `LocalMarkdownStorage`（`data/llm_wiki/debug/`），对 `SkillBaselineStorageAdapter` 执行只读隔离（No-Op）。
   * **检索路由（`retrieve`）**：并发检索 `LocalMarkdownStorage` 与 `SkillBaselineStorageAdapter`，按成熟度权重（`gold=1.0 > release=0.8 > skill_high=0.65 > skill_low=0.45 > debug=0.40`）排序并执行 **Overlay 源锚点遮蔽**。
   * **水合路由（`load_contents`）**：按 ID 前缀分发（`info_/lbl_/rel_/ont_` 走主库，`kb_` 前缀走 Skill 基线库）。
+
+---
+
 ## 4. 纵向深度集成设计（Vertical Integration）：系统端到端怎么用？
 
 纵向集成打通了 **“装配容器（`app/container.py`） ➔ 主控状态机（`graphs/`） ➔ 原子执行器（`components/agents/`） ➔ 同构记忆引擎（`components/internal_knowledge/`）”** 的全生命周期闭环，实现**在线记忆检索实时响应（`<5ms`）**与**离线知识库构建异步无感沉淀（`0ms` 阻塞）**。
 
 ### 4.1 阶段一：应用启动装配（`app/container.py` 组合根接线）
-在唯一组合根 `app/container.py` 中完成三区存储实例化与共享依赖池注入（利用 `inspect.signature` 自动匹配构造函数参数，无需修改工厂签名）：
+在唯一组合根 `app/container.py` 中完成双轨存储实例化与共享依赖池注入（利用 `inspect.signature` 自动匹配构造函数参数，无需修改工厂签名）：
 
 ```python
 # app/container.py 装配示意（伪代码规约）
@@ -172,7 +202,7 @@ shared_deps.update({
 2. **并发调研与引用化落盘（`_explorer_subagent`）**：
    * `LocalSandboxAgent` 并发派发 2 个 `_explorer_subagent` 核实源码细节。
    * 子智能体读取完 800 行源码后，调用 `memory__store_note(topic="l2ss_dispatch_impl", summary="确认 dispatch_packet 在 L112 未重置超时计时器", content="<800行关键源码与调用链>")`。
-   * 数据以标准 `Information` 卡片落盘至 `data/runtime_memory/{session_id}/debug/information/info_8f9e2d1a.md`，子智能体向主智能体仅返回一行引用：`[MemoryRef: info_8f9e2d1a] 主题: l2ss_dispatch_impl | 摘要: ...`。主智能体上下文体积压缩 **85%**。
+   * 数据以标准 `Information` 卡片落盘至 `data/runtime_memory/{session_id}/debug/information/info_8f9e2d1a.md`，子智能体向主智能体仅返回一行引用：`[MemoryRef: info_8f9e2d1a] 主题: l2ss_dispatch_impl | 摘要: ...`。主智能体上下文体积压缩 **90%+**。
 3. **运行期记忆检索与按引用无损水合（`general-purpose` / `LocalSandboxAgent`）**：
    * 在后续多轮排查中，若子智能体需要回顾先前探索过的细节，可直接调用 `memory__search(query="超时计时器", scope="working")` 毫秒级定位 `info_8f9e2d1a`；
    * 准备修改代码时，执行者调用 `memory__read_refs(["info_8f9e2d1a"])` 获取 **100% 无损源码原文**（无二手摘要失真），调用 `edit_file` 修改代码，并调用 `execute("pytest tests/test_dispatch.py")` 运行真实单测验证通过（`exit_code == 0`）。
@@ -209,8 +239,9 @@ shared_deps.update({
 
 | 阶段 | 扩展方向 | 涉及模块与目标文件 | 核心验收标准 |
 | :--- | :--- | :--- | :--- |
-| **Phase 1** | 横向：在线记忆与检索工具 | 新增 `components/internal_knowledge/tools.py`<br>微调 `infra/deepagent/spec.py` | 主/子智能体可调用 `memory__store_note`、`memory__search` 与 `memory__read_refs`；零 `infra -> components` 反向依赖；长调研上下文体积下降 **70%+** |
+| **Phase 1** | 横向：在线记忆与检索工具 | 新增 `components/internal_knowledge/tools.py`<br>微调 `infra/deepagent/spec.py` | 主/子智能体可调用 `memory__store_note`、`memory__search`、`memory__read_refs` 与 `memory__promote_to_wiki_candidate`；零 `infra -> components` 反向依赖 |
 | **Phase 2** | 横向：联邦存储与基线适配器 | 新增 `components/internal_knowledge/storage/skill_baseline_adapter.py`<br>新增 `components/internal_knowledge/storage/federated_storage.py`<br>接线 `components/internal_knowledge/factory.py` | 联合检索 `llm_wiki` 与 `code-kb` 并按动态权重排序；命中 `gold/release` 纠偏卡片时自动遮蔽旧基线；`code-kb/` 保持 100% 只读零修改 |
 | **Phase 3** | 横向：离线轨迹采集与评估 | 新增 `acquisition/handlers/execution_trajectory_handler.py`<br>新增 `organization/heuristics/execution_rules.py` | `@AcquisitionPluginRegistry.register` 自动扫描发现，零改工厂代码；验真轨迹 0.90 高分直通跳过冗余打分 |
 | **Phase 4** | 纵向：验真门禁与异步建库 | 新增 `components/internal_knowledge/verification_gate.py`<br>接入 `graphs/memory_graph.py` & `app/container.py` | 失败/降级任务 0 条写入全局库；成功任务在后台异步生成带 `verified_by_execution: true` 的 `llm_wiki/debug/` 候选图谱，主链路 0ms 额外延迟 |
 | **Phase 5** | 纵向：生命周期治理 | 增强 `components/internal_knowledge/storage/local_markdown_storage.py` | 超过 24 小时的会话级 `runtime_memory/` 自动清理；候选卡片复现命中并验真成功时自动触发 `DEBUG -> GOLD` 晋升 |
+
