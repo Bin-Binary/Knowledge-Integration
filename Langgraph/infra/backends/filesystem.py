@@ -67,20 +67,28 @@ class GuardedFilesystemBackend(FilesystemBackend):
     def read(self, file_path: str, offset: int = 0, limit: int = 2000) -> ReadResult:
         try:
             self._guard.resolve_and_validate(file_path, operation="read")
-            target = self._resolve_path(file_path)
-            if not target.is_file():
-                return ReadResult(error=f"File not found: {file_path}")
+            return super().read(file_path, offset=offset, limit=limit)
+        except UnicodeDecodeError:
+            try:
+                target = self._resolve_path(file_path)
+                raw_text = target.read_text(encoding="utf-8", errors="replace")
+                all_lines = raw_text.splitlines()
+                sliced = all_lines[offset : offset + limit]
+                numbered = "\n".join(f"{idx + offset + 1:6d}\t{line}" for idx, line in enumerate(sliced))
+                header = f"@@ lines {offset + 1}-{offset + len(sliced)} of {len(all_lines)} @@"
+                formatted = f"{header}\n{numbered}"
 
-            # 强制 UTF-8 + errors="replace" 容错解码，彻底杜绝 Windows 默认 GBK 读取崩溃
-            raw_text = target.read_text(encoding="utf-8", errors="replace")
-            all_lines = raw_text.splitlines()
-            total = len(all_lines)
-            sliced = all_lines[offset : offset + limit]
-            numbered = [f"{idx + offset + 1:6d}\t{line}" for idx, line in enumerate(sliced)]
-            header = f"@@ lines {offset + 1}-{offset + len(sliced)} of {total} @@"
-            if offset + len(sliced) < total:
-                header += f" | next offset {offset + len(sliced)}"
-            return ReadResult(content="\n".join([header, *numbered]))
+                # 零硬编码：自动适配 ReadResult 的位置参数或字段名
+                try:
+                    return ReadResult(formatted)  # type: ignore[arg-type]
+                except TypeError:
+                    fields = getattr(ReadResult, "__dataclass_fields__", None) or getattr(ReadResult, "model_fields", {})
+                    for key in ("content", "output", "text"):
+                        if key in fields:
+                            return ReadResult(**{key: formatted})  # type: ignore[arg-type]
+                    return ReadResult(error=f"[UTF-8 Fallback Read]\n{formatted}")
+            except Exception as fallback_exc:
+                return ReadResult(error=f"Failed to read file: {fallback_exc}")
         except (PermissionError, ValueError, OSError) as exc:
             return ReadResult(error=str(exc))
 
