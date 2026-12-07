@@ -13,7 +13,7 @@ class UserHintFallbackRecovery:
     - 直接提取异常或配置自带的 user_friendly_hint 回复用户，优雅终止本轮执行。
     """
 
-    HANDLED_PREFIXES = ("intent.", "knowledge.", "model.")
+    HANDLED_PREFIXES = ("intent.", "knowledge.", "model.", "integration.")
 
     async def handle_failure(self, context: FailureContext) -> Optional[RecoveryOutcome]:
         if not context.category.startswith(self.HANDLED_PREFIXES):
