@@ -42,6 +42,7 @@ def build_worker_middlewares(
     effective_ws: Optional[str],
     sanitizer: Optional[InputSanitizationPipeline] = None,
     exception_mapper: Optional[RegistryExceptionMapper] = None,
+    max_rounds: Optional[int] = None,
 ) -> List[Any]:
     """统一构建主智能体或子智能体的洋葱中间件链"""
     mws: List[Any] = [
@@ -60,6 +61,7 @@ def build_worker_middlewares(
             DeepAgentContextWindowMiddleware(
                 worker_name=scoped_name,
                 keep_recent=spec.in_task_keep_recent,
+                max_rounds=max_rounds,
             )
         )
     if effective_ws:
@@ -117,6 +119,7 @@ def prepare_subagents(
                 effective_ws=effective_ws,
                 sanitizer=sanitizer,
                 exception_mapper=exception_mapper,
+                max_rounds=8,
             )
 
         if contract_suffix and sa_copy.get("system_prompt"):
@@ -144,3 +147,4 @@ def prepare_subagents(
         prepared.append(sa_copy)
 
     return prepared
+    
