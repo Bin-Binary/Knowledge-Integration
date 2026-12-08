@@ -135,4 +135,6 @@ class DeepAgentGuardMiddleware(AgentMiddleware):
             worker_name=self._worker_name,
             extra_metadata=extra_metadata,
         )
+        if mapped is exc:
+            raise exc
         raise mapped from exc
