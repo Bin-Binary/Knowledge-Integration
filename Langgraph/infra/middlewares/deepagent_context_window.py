@@ -13,12 +13,17 @@ logger = logging.getLogger(__name__)
 _PREMATURE_MARKERS: tuple[str, ...] = (
     "先分发",
     "接下来我将",
+    "接下来将",
+    "下一步将",
     "下面开始",
     "准备调用",
     "现在并行启动",
     "分发子 agent",
     "分发一个子 agent",
     "并行启动",
+    "完全未开始",
+    "未完成",
+    "中断点在",
 )
 
 
@@ -174,7 +179,7 @@ class DeepAgentContextWindowMiddleware(AgentMiddleware):
             finish_reason == "length"
             or content_str.endswith((":", "："))
             or any(k in content_str for k in _PREMATURE_MARKERS)
-            or (has_tool_history and len(content_str) < 600)
+            or (has_tool_history and len(content_str) < 1800)
         )
         if not is_premature:
             return resp
