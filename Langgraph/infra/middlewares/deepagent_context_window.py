@@ -98,12 +98,6 @@ class DeepAgentContextWindowMiddleware(AgentMiddleware):
         self._tool_msg_threshold = tool_msg_threshold
         self._enable_nudge = enable_nudge
         self._max_rounds = max_rounds
-        self._round_count = 0
-
-    async def abefore_agent(self, state: AgentState, runtime: Runtime[Any]) -> None:
-        _ = state, runtime
-        self._round_count = 0
-        return None
 
     @staticmethod
     def _extract_last_ai_message(response: ModelResponse) -> Optional[AIMessage]:
@@ -122,31 +116,39 @@ class DeepAgentContextWindowMiddleware(AgentMiddleware):
         request: ModelRequest,
         handler: Callable[[ModelRequest], Awaitable[ModelResponse]],
     ) -> ModelResponse:
-        self._round_count += 1
         raw_msgs = getattr(request, "messages", None) or []
+        # 无状态精确计算当前独立图实例的真实轮次（彻底并发安全，多路 Subagent 互不干扰）
+        current_round = sum(1 for m in raw_msgs if isinstance(m, AIMessage)) + 1
+
         compacted_msgs = compact_tool_messages(
             raw_msgs,
             keep_recent=self._keep_recent,
             tool_msg_threshold=self._tool_msg_threshold,
         )
 
-        # 1. 代码级轮次预算硬熔断：达到上限时剥离全部工具，强制模型当轮汇总交卷
-        if self._max_rounds is not None and self._round_count >= self._max_rounds:
+        # 1. 代码级轮次预算硬熔断：达到上限时强制要求交卷，并物理清空返回中的任何残留 tool_calls
+        if self._max_rounds is not None and current_round >= self._max_rounds:
             logger.warning(
-                "[DeepAgentContextWindow:%s] 触发轮次硬熔断 (round=%d/%d)，剥离工具并强制交卷...",
+                "[DeepAgentContextWindow:%s] 触发轮次硬熔断 (round=%d/%d)，强制交卷...",
                 self._worker_name,
-                self._round_count,
+                current_round,
                 self._max_rounds,
             )
             hard_stop = HumanMessage(
                 content=(
-                    f"[SYSTEM HARD STOP] 你已达到最大执行轮次上限（第 {self._round_count} 轮）。"
-                    "禁止再发起任何工具调用！请立即基于目前已掌握的全部信息，直接输出完整、结构化的最终报告。"
+                    f"[SYSTEM HARD STOP] 你已达到最大执行轮次上限（第 {current_round} 轮）。"
+                    "禁止再调用任何工具！请立即基于目前已读取的全部信息，直接输出完整、结构化的最终汇总报告。"
                 )
             )
-            return await handler(
+            stop_resp = await handler(
                 request.override(messages=[*compacted_msgs, hard_stop], tools=[])
             )
+            last_ai = self._extract_last_ai_message(stop_resp)
+            if last_ai is not None and getattr(last_ai, "tool_calls", None):
+                last_ai.tool_calls = []
+                if not str(getattr(last_ai, "content", "") or "").strip():
+                    last_ai.content = "已达到探索轮次上限，以上为目前已收集的核心分析结果。"
+            return stop_resp
 
         effective_request = (
             request.override(messages=compacted_msgs)
