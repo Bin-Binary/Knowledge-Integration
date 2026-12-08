@@ -11,7 +11,7 @@ from langgraph.graph.state import CompiledStateGraph
 
 from infra.deepagent.factory import DeepAgentRuntimeFactory
 from infra.deepagent.spec import DeepWorkerSpec, extract_chat_models
-from infra.middlewares.deepagent_bridge import (
+from infra.deepagent.middlewares import (
     DeepAgentExecutionError,
     map_deepagent_exception,
 )
