@@ -1,7 +1,7 @@
 # 架构设计规范（Spec）：同构记忆引擎（Isomorphic Memory Engine）——运行时工作记忆体与知识候选闭环沉淀架构
 
 - **文档版本**: `v3.0.0`
-- **建议落点**: `components/internal_knowledge/DESIGN_ISOMORPHIC_MEMORY.md`
+- **建议落点**: `/spec/Isomorphic_Memory_Engine.md`
 - **核心架构定位**: **同构记忆引擎（Isomorphic Memory Engine）** —— 100% 复用现有 `internal_knowledge` 组件的四大底座能力（四层抽象粒度 `Information -> Labeling -> Relating -> Ontology` + 三层生命周期隔离 `debug -> release -> gold` + `PipelineEnvelope` 黑板模式 + 单层独立落盘 `save_informations`），通过**双轨实例化**，同时驱动**【在线运行时工作记忆体（Working Memory）】**与**【离线/异步知识候选闭环沉淀（Candidate Promotion Pipeline）】**。
 
 ---
@@ -245,6 +245,8 @@ shared_deps.update({
 | **Phase 4** | 纵向：验真门禁与异步建库 | 新增 `components/internal_knowledge/verification_gate.py`<br>接入 `graphs/memory_graph.py` & `app/container.py` | 失败/降级任务 0 条写入全局库；成功任务在后台异步生成带 `verified_by_execution: true` 的 `llm_wiki/debug/` 候选图谱，主链路 0ms 额外延迟 |
 | **Phase 5** | 纵向：生命周期治理 | 增强 `components/internal_knowledge/storage/local_markdown_storage.py` | 超过 24 小时的会话级 `runtime_memory/` 自动清理；候选卡片复现命中并验真成功时自动触发 `DEBUG -> GOLD` 晋升 |
 
+---
+
 ## 6. 可行性评估报告（基于代码逐项验证）
 
 > **评估时间**：基于 `Knowledge-Integration-main/Langgraph/` 全量代码审查
@@ -336,3 +338,61 @@ Spec 的核心论点——"现有 `internal_knowledge` 组件是天生完美的�
 | P3 轨迹采集 + 启发式 | **高** | 完全遵循已有 handler 模式，`pkgutil` 自扫描已验证 |
 | P4 验真门禁 + 异步建库 | **中** | 异步后台任务的生命周期管理（进程退出、超时兜底）；适配中间件架构 |
 | P5 生命周期治理 | **高** | `promote_artifact` 已存在；TTL 清理是简单文件系统操作 |
+
+### 6.8 四项落地建议的现有架构消解分析
+
+> **目的**：逐一验证评估报告末尾提出的 4 项建议，确认哪些已被现有架构直接消解（无需额外工作）、哪些部分消解（已有模式可复用）、哪些仍需新建。
+
+#### 建议 1：修正 Spec 中的 3 处架构偏差 → **已被现有架构完全消解（0 额外工作）**
+
+| 偏差 | 现有架构的消解方式 | 代码证据 |
+|:---|:---|:---|
+| `graphs/memory_graph.py` 不存在 | 洋葱中间件 `MemoryCommitMiddleware` 已提供出口切面 + 幂等守卫（`has_unresolved_error` / `is_aborted_without_response` / `not final_response` 三重门控），验真门禁可直接内嵌为 `commit_turn` 的前置子步骤 | `graphs/middlewares/memory_commit.py:13-44` |
+| `retrieval_graph` 不存在 | `KnowledgeRagMiddleware` 已在执行前切面完成联邦检索，结果写入 `state["rag_context"]`，只需在 `container.py:244` 注入 `FederatedKnowledgeStorage` 即可 | `graphs/middlewares/knowledge_rag.py:17-100` |
+| `fast_save_note()` 不存在 | `LocalMarkdownStorage.save_informations()`（`asyncio.to_thread` 磁盘 I/O）已是等价物，`memory__store_note` 工具直接调用即可 | `local_markdown_storage.py:161-163` |
+
+**结论**：3 处偏差均为 Spec 文档描述与实际实现的术语错位，**现有中间件架构已完全覆盖所需能力**，只需在 Spec 中修正术语（`memory_commit_node` → `MemoryCommitMiddleware`、`retrieval_graph` → `KnowledgeRagMiddleware`、`fast_save_note` → `save_informations`），**零代码工作量**。
+
+#### 建议 2：Overlay Shadowing 技术验证 → **未被消解，但已有 2 个可复用模式（High 风险降至 Medium）**
+
+| 子问题 | 现有架构提供的基础 | 仍缺什么 |
+|:---|:---|:---|
+| 路径锚点匹配 | `Information.source: Optional[SourceURI]` 含 `location` + `anchor` 字段，`SourceURI` 支持 `file://` / `repo:` 等协议，序列化为紧凑 URI 字符串存入 Frontmatter | `code-kb` 的 Obsidian 文档树路径与 `llm_wiki` 卡片的 `source.location` 之间的**映射函数**（需自定义规则） |
+| 权重排序 | `BaseKnowledgeStorage.DEFAULT_STAGE_WEIGHTS`（`gold=1.0 > release=0.8 > debug=0.4`）+ `_sync_search_vault` 已实现跨 stage 加权排序 | 将单库跨 stage 排序**泛化为双库跨 stage 排序**（`gold_wiki=1.0 > release_wiki=0.8 > skill_high=0.65 > skill_low=0.45 > debug_wiki=0.4`） |
+| 遮蔽逻辑 | `AggregatedToolRegistry` 已实现按 priority 的工具遮蔽（`registry.py:162`: `"shadowed by higher-priority provider"`） | 将工具级遮蔽**推广至知识卡片级**——需要在 `_sync_search_vault` 的结果合并阶段按 `source.location` 路径锚点去重 |
+| `overrides_baseline` 元数据 | `BaseMarkdownArtifactWriter` 的 `.patch_queue.jsonl` 机制已在 Frontmatter 层面支持高水位只读区的补丁队列 | `Information` schema 需**新增可选 `overrides_baseline: Optional[str]` 字段**（Frontmatter 序列化），并在 `InformationArtifactWriter._render_new_markdown` 中注入 |
+
+**结论**：Overlay Shadowing 是 4 项建议中**唯一未被现有架构消解的**。但现有代码提供了 2 个可复用模式（权重排序 + 遮蔽语义），且 `SourceURI` 已具备路径锚点表达能力。剩余工作集中在 `FederatedKnowledgeStorage.retrieve()` 的合并排序逻辑 + `Information` schema 新增 1 个字段，**风险从 High 降至 Medium**。
+
+#### 建议 3：异步后台任务生命周期管理 → **核心模式已被现有架构部分消解（Medium → Low）**
+
+| 子问题 | 现有架构的消解方式 | 代码证据 | 仍缺什么 |
+|:---|:---|:---|:---|
+| 超时控制 | `asyncio.wait_for` 已在知识引擎全链路使用：`KnowledgeOrganizer._run_with_stage_timeout()`（`organizer.py:94`）、`InternalKnowledgeEngine.execute()`（`engine.py:106`）、各 Organization 插件均独立配置超时 | 后台任务只需**复用 `organize_timeout_seconds` 参数**即可 | 无 |
+| 异常兜底 | `InternalKnowledgeEngine` 已实现 **P1-2 部分持久化保护**：`organize()` 超时或异常后仍执行 `storage.save(current_env)` 落盘已采集产物（`engine.py:112-120`）；`KnowledgeOrganizer` 的 3.3/3.4 阶段异常降级保留已提取概念（`organizer.py:314-325`） | 后台知识沉淀任务可直接复用此模式——即使图谱构建中途异常，已提取的 `raw_infos` 和 `labels` 仍会落盘 | 无 |
+| 任务取消与清理 | `app/application.py` 的 `astream_turn` 已展示标准范式：`asyncio.create_task` + `finally` 块中 `task.cancel()` + `asyncio.gather(..., return_exceptions=True)`（`application.py:182-183, 294-296`） | 后台任务可参考此范式，但**方向不同**——后台任务需要"fire-and-forget"而非"请求结束后 cancel" | 需要一个**轻量任务注册表**（`Set[asyncio.Task]`）+ `atexit` 或应用关闭钩子确保 pending 任务完成 |
+| 中间件异常边界 | `compose_middlewares` 已为每个中间件包裹独立异常边界，异常自动转为 `FailureContext` 交由 `recovery_node`（`base.py:54-83`） | 验真门禁逻辑若内嵌于 `MemoryCommitMiddleware`，天然获得异常边界保护 | 无 |
+
+**结论**：超时控制 + 异常兜底 + 部分持久化 **3 个核心模式已被现有架构完全消解**。唯一缺失的是"fire-and-forget 后台任务的生命周期注册表"，这是一个约 20 行的轻量工具类（`Set[asyncio.Task]` + `__del__` / `atexit` 回收），**工时从 Medium 降至 Low（约 0.2 人天）**。
+
+#### 建议 4：Session ID 生命周期 → **已被现有架构完全消解（0 额外工作）**
+
+| 子问题 | 现有架构的消解方式 | 代码证据 |
+|:---|:---|:---|
+| `session_id` 如何注入 | 调用方（`AgentApplication.invoke_turn` / `ainvoke_turn` / `astream_turn`）将 `session_id` 作为必填参数传入，`_prepare_turn()` 将其写入 `initial_state["session_id"]`（`application.py:89, 99`） | `session_id` 是 `MasterAgentState` 的一等公民字段（`state.py:20`） |
+| 跨轮次持久化 | LangGraph `MemorySaver` checkpointer 以 `thread_id = session_id` 持久化图状态（`application.py:54, 97`），同一 `session_id` 的多次 `invoke_turn` 自动恢复历史状态 | `config = {"configurable": {"thread_id": session_id}}`（`application.py:97`） |
+| 中间件可读 | `KnowledgeRagMiddleware._build_read_envelope()` 已从 `state.get("session_id")` 读取（`knowledge_rag.py:41`），证明 `session_id` 在中间件层可可靠访问 | `session_id = state.get("session_id") or "default_agent"` |
+| `runtime_memory/{session_id}/` 可用 | `_prepare_turn` 确保 `session_id` 在图执行前已注入 state，`runtime_storage_factory(session_id)` 可从任何中间件或工具中通过 `shared_deps` 获取 | Spec 第 4.1 节的 `runtime_storage_factory` 可直接使用 `state["session_id"]` |
+
+**结论**：`session_id` 生命周期**完全由现有架构保障**——从调用方注入 → LangGraph checkpointer 持久化 → 中间件/工具可读，全链路无缺口。**零额外工作量**。
+
+### 6.9 消解汇总
+
+| 建议 | 消解状态 | 残余工作量 | 说明 |
+|:---|:---:|:---:|:---|
+| 1. 修正 3 处架构偏差 | **完全消解** | 0 | 现有中间件架构已覆盖，仅需修正 Spec 术语 |
+| 2. Overlay Shadowing POC | **未消解**（有 2 个可复用模式） | ~1.0 人天 | 唯一真正新增逻辑：双库合并排序 + 路径锚点去重 + `Information` 新增 1 字段 |
+| 3. 异步任务生命周期 | **大部分消解**（3/4 子问题已解决） | ~0.2 人天 | 超时 + 异常兜底 + 部分持久化已有；仅缺轻量任务注册表 |
+| 4. Session ID 生命周期 | **完全消解** | 0 | `_prepare_turn` + `MemorySaver` + 中间件读取全链路已验证 |
+| **合计残余** | **2/4 完全消解，1/4 大部分消解，1/4 未消解** | **~1.2 人天** | 原 4 项建议总估算约 3.0 人天，消解后降至 1.2 人天 |
+
