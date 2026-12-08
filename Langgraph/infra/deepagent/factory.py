@@ -97,6 +97,7 @@ class DeepAgentRuntimeFactory:
             effective_ws=effective_ws,
             sanitizer=sanitizer,
             exception_mapper=exception_mapper,
+            max_rounds=35,
         )
         prepared_subagents = prepare_subagents(
             spec,
