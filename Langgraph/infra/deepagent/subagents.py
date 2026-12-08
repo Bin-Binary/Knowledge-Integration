@@ -8,11 +8,16 @@ from typing import Any, Dict, List, Optional, Sequence
 
 from langchain_core.tools import BaseTool
 
-from infra.deepagent.spec import SUBAGENT_INHERITED_READONLY_TOOLS, DeepWorkerSpec
-from infra.middlewares.deepagent_bridge import DeepAgentGuardMiddleware
-from infra.middlewares.deepagent_context_window import DeepAgentContextWindowMiddleware
-from infra.middlewares.deepagent_telemetry import DeepAgentTelemetryMiddleware
-from infra.middlewares.deepagent_tool_sanitizer import DeepAgentToolSanitizerMiddleware
+from infra.deepagent.spec import (
+    SUBAGENT_INHERITED_READONLY_TOOLS,
+    DeepWorkerSpec,
+    extract_chat_models,
+)
+from infra.deepagent.middlewares import (
+    DEFAULT_DEEPAGENT_MIDDLEWARE_ORDER,
+    DeepAgentMiddlewareRegistry,
+    MiddlewareBuildContext,
+)
 from infra.registry_exception_mapper import RegistryExceptionMapper
 from infra.sanitization_pipeline import InputSanitizationPipeline
 
@@ -43,30 +48,18 @@ def build_worker_middlewares(
     sanitizer: Optional[InputSanitizationPipeline] = None,
     exception_mapper: Optional[RegistryExceptionMapper] = None,
     max_rounds: Optional[int] = None,
+    order: Sequence[str] = DEFAULT_DEEPAGENT_MIDDLEWARE_ORDER,
 ) -> List[Any]:
-    """统一构建主智能体或子智能体的洋葱中间件链"""
-    mws: List[Any] = [
-        DeepAgentGuardMiddleware(
-            worker_name=scoped_name,
-            sanitizer=sanitizer,
-            exception_mapper=exception_mapper,
-        ),
-        DeepAgentTelemetryMiddleware(
-            worker_name=scoped_name,
-            emit_telemetry=spec.enable_telemetry,
-        ),
-    ]
-    if spec.enable_in_task_compaction:
-        mws.append(
-            DeepAgentContextWindowMiddleware(
-                worker_name=scoped_name,
-                keep_recent=spec.in_task_keep_recent,
-                max_rounds=max_rounds,
-            )
-        )
-    if effective_ws:
-        mws.append(DeepAgentToolSanitizerMiddleware(workspace_root=effective_ws))
-    return mws
+    """统一通过声明式注册中心构建主智能体或子智能体的洋葱中间件链"""
+    ctx = MiddlewareBuildContext(
+        scoped_name=scoped_name,
+        spec=spec,
+        effective_ws=effective_ws,
+        sanitizer=sanitizer,
+        exception_mapper=exception_mapper,
+        max_rounds=max_rounds,
+    )
+    return DeepAgentMiddlewareRegistry.build_pipeline(ctx, order=order)
 
 
 def prepare_subagents(
@@ -78,7 +71,7 @@ def prepare_subagents(
     sanitizer: Optional[InputSanitizationPipeline] = None,
     exception_mapper: Optional[RegistryExceptionMapper] = None,
 ) -> Optional[List[Dict[str, Any]]]:
-    """为内部子智能体注入公共环境契约、增强工具白名单与独立遥测/窗口/路径中间件链"""
+    """为内部子智能体注入公共环境契约、增强工具白名单与独立可拔插中间件链"""
     tool_by_name: Dict[str, BaseTool] = {t.name: t for t in safe_tools}
     inherited_readonly_tools: List[BaseTool] = [
         t for t in safe_tools if t.name in SUBAGENT_INHERITED_READONLY_TOOLS
@@ -112,7 +105,13 @@ def prepare_subagents(
         sa_name = str(sa_copy.get("name", "unnamed_subagent"))
         explicit_tools = sa_copy.get("tools")
 
+        # 若子智能体显式指定了独立模型，确保同样经过 ResilientChatModel 归一化
+        if sa_copy.get("model") is not None:
+            sa_model, _ = extract_chat_models(sa_copy["model"])
+            sa_copy["model"] = sa_model
+
         if "middleware" not in sa_copy:
+            custom_order = sa_copy.pop("middleware_order", DEFAULT_DEEPAGENT_MIDDLEWARE_ORDER)
             sa_copy["middleware"] = build_worker_middlewares(
                 scoped_name=f"{spec.worker_name}/{sa_name}",
                 spec=spec,
@@ -120,6 +119,7 @@ def prepare_subagents(
                 sanitizer=sanitizer,
                 exception_mapper=exception_mapper,
                 max_rounds=8,
+                order=custom_order,
             )
 
         if contract_suffix and sa_copy.get("system_prompt"):
@@ -147,4 +147,3 @@ def prepare_subagents(
         prepared.append(sa_copy)
 
     return prepared
-    
