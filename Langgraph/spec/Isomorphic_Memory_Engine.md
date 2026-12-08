@@ -245,3 +245,94 @@ shared_deps.update({
 | **Phase 4** | 纵向：验真门禁与异步建库 | 新增 `components/internal_knowledge/verification_gate.py`<br>接入 `graphs/memory_graph.py` & `app/container.py` | 失败/降级任务 0 条写入全局库；成功任务在后台异步生成带 `verified_by_execution: true` 的 `llm_wiki/debug/` 候选图谱，主链路 0ms 额外延迟 |
 | **Phase 5** | 纵向：生命周期治理 | 增强 `components/internal_knowledge/storage/local_markdown_storage.py` | 超过 24 小时的会话级 `runtime_memory/` 自动清理；候选卡片复现命中并验真成功时自动触发 `DEBUG -> GOLD` 晋升 |
 
+## 6. 可行性评估报告（基于代码逐项验证）
+
+> **评估时间**：基于 `Knowledge-Integration-main/Langgraph/` 全量代码审查
+> **评估方法**：对 Spec 中引用的 18 项基础设施 + 8 项集成锚点逐一代码验证
+
+### 6.1 总体结论：高度可行，约 80% 基础设施已就绪
+
+Spec 的核心论点——"现有 `internal_knowledge` 组件是天生完美的同构记忆底座"——经验证成立。14/18 项基础设施已存在且完全匹配，8/8 项集成锚点已就绪。剩余工作确属横向扩展，遵循已有插件模式。但存在 **3 处架构偏差** 需修正，且工时估算需从 2 人天修正为约 5.5 人天。
+
+### 6.2 已存在且完全匹配的基础设施（14/18 项）
+
+| Spec 假设 | 代码位置 | 备注 |
+|:---|:---|:---|
+| 四层抽象 `Information→Labeling→Relating→Ontology` | `schemas/{information,labeling,relating_concepts,ontology}.py` | Pydantic `ImmutableSchema` 子类 |
+| 三层生命周期 `debug→release→gold` + 权重 `1.0/0.8/0.4` | `schemas/wiki_governance.py:4` (`WikiMaturityStage`) + `base_storage.py:28` | `DEFAULT_STAGE_WEIGHTS` |
+| `PipelineEnvelope` 黑板模式 | `schemas/pipeline_envelope.py:21` | `protocols.py:7` 显式标注"黑板模式" |
+| `save_informations()` 单层独立落盘 | `local_markdown_storage.py:161` | `asyncio.to_thread` 毫秒级磁盘 I/O |
+| `create_default_knowledge_engine(vault_root=...)` 工厂 | `factory.py:29` | 签名完全匹配，含 `storage` 可选注入 |
+| `LocalMarkdownStorage` + `mtime_ns` 内存索引 | `local_markdown_storage.py:33-73` | `_DocIndexEntry.mtime_ns` + 增量失效 |
+| `retrieve()` / `load_contents()` | `base_storage.py:130, 177` | 继承自 `BaseKnowledgeStorage` |
+| 四大自发现注册表 | `infra/tools/registry.py:40`, `acquisition/registry.py:28`, `organization/registry.py:32`, `agents/registry.py:23` | 全部含 `discover()` + `pkgutil` |
+| `KnowledgeStorageProtocol` | `protocols.py:98` | `@runtime_checkable` |
+| `SourceScheme.CHAT` | `schemas/source_uri.py:14` | 7 种枚举值之一 |
+| `AggregatedToolRegistry.build_from_catalog()` | `infra/tools/registry.py:114` | `inspect.signature` 自动注入 |
+| `KnowledgeOrganizer.organize()` 四阶图谱 | `organization/organizer.py:114` | 含超时与幂等 merge |
+| `DEFAULT_INFO_HEURISTIC_RULES` (含 `CHAT` 键) | `organization/heuristics/__init__.py:9` | 已映射 `SourceScheme.CHAT` |
+| `promote_artifact()` 生命周期晋升 | `local_markdown_storage.py:310` | `shutil.move` + 缓存失效 |
+
+### 6.3 已存在的集成锚点（8/8 项）
+
+| Spec 假设 | 代码位置 | 备注 |
+|:---|:---|:---|
+| `LocalSandboxAgent` + `_explorer_subagent` | `components/agents/tool_agents.py:90, 115` | `_EXPLORER_SUBAGENT` dict 注入 `DeepWorkerSpec` |
+| `PlanAndSolveAgent` / `McpToolAgent` | `plan_solve_agent.py:39`, `tool_agents.py:172` | 均经 `@AgentPluginCatalog.register_plugin` |
+| `AgentResponse` (含 `status`/`steps`/`final_answer`) | `schemas/execution.py:22` | `AgentStatus` 枚举: `COMPLETED/NEEDS_INPUT/MAX_STEPS_REACHED/FAILED` |
+| `RouteContext.rag_context` | `schemas/context.py:26` | `Optional[str]`，由 `KnowledgeRagMiddleware` 填充 |
+| `fast_retrieve()` 快路径检索 | `internal_knowledge_engine.py:38` | 协议在 `protocols.py:123` |
+| `SUBAGENT_INHERITED_READONLY_TOOLS` 白名单 | `infra/deepagent/spec.py:20` | 当前 5 个工具，需追加记忆工具名 |
+| `app/container.py` 组合根 | `app/container.py:89` | `build_from_catalog` + `inspect.signature` DI |
+| `MemoryCommitMiddleware` 出口切面 | `graphs/middlewares/memory_commit.py:13` | 洋葱中间件，幂等守卫 |
+
+### 6.4 Spec 与实际代码的 3 处架构偏差
+
+**偏差 1：`graphs/memory_graph.py` 不存在——实际是洋葱中间件架构**
+- Spec 第 4.3 节描述"主图流经横切治理节点 `memory_commit_node`"，暗示 `StateGraph.add_node()` 节点。
+- **实际**：系统使用洋葱中间件 `MemoryCommitMiddleware`（`graphs/middlewares/memory_commit.py:13`）。执行期洋葱顺序：`MemoryCommit(出口) → RouteApproval(审批) → KnowledgeRag(前置检索) → Execution(核心)`。
+- **修正**：Phase 4 的验真门禁应**内嵌于 `MemoryCommitMiddleware` 内**或作为其内部前置子步骤，而非新建 `graphs/memory_graph.py`。
+
+**偏差 2：`retrieval_graph` 不存在——检索是 `KnowledgeRagMiddleware`**
+- Spec 第 4.2 节描述"系统自动调用 `global_knowledge_engine.fast_retrieve()`"作为前置检索图节点。
+- **实际**：由 `KnowledgeRagMiddleware`（`graphs/middlewares/knowledge_rag.py:17`）在执行前切面完成，结果写入 `state["rag_context"]`。
+- **修正**：联邦检索的接入点已就绪——只需在 `container.py:244` 把 `create_default_knowledge_engine` 的 `storage` 参数替换为 `FederatedKnowledgeStorage` 即可，`KnowledgeRagMiddleware` 无需修改。
+
+**偏差 3：`fast_save_note()` 不存在**
+- Spec 第 1.1 节多次引用"快路径 `fast_save_note`"。
+- **实际**：此方法从未实现。等价物是 `LocalMarkdownStorage.save_informations()`（`local_markdown_storage.py:161`），通过 `asyncio.to_thread` 实现毫秒级磁盘 I/O，符合 Spec 描述的 `<5ms` 跳过 LLM 特性。
+- **修正**：`memory__store_note` 工具应直接调用 `runtime_storage.save_informations([Information(...)])`，无需新建方法。
+
+### 6.5 需新建的文件（7 个，均确认当前不存在）
+
+| 文件 | 复杂度 | 依赖的已有基础设施 |
+|:---|:---:|:---|
+| `components/internal_knowledge/tools.py` | 中 | `ToolProviderCatalog.register_provider` + `save_informations` |
+| `storage/skill_baseline_adapter.py` | 中 | `KnowledgeStorageProtocol` + `BaseKnowledgeStorage` |
+| `storage/federated_storage.py` | **高** | 组合两个 storage + Overlay Shadowing 逻辑 |
+| `acquisition/handlers/execution_trajectory_handler.py` | 低 | `AcquisitionPluginRegistry.register` + `pkgutil` 自扫描 |
+| `organization/heuristics/execution_rules.py` | 低 | `DEFAULT_INFO_HEURISTIC_RULES` 追加键值 |
+| `verification_gate.py` | 中 | `AgentResponse` 字段校验 + 防抖指纹 |
+| (集成接线) `container.py` + `MemoryCommitMiddleware` 增强 | 中 | 已有组合根 + 中间件洋葱模型 |
+
+### 6.6 工时估算修正
+
+| 工作项 | Spec 估算 | 修正估算 | 理由 |
+|:---|:---:|:---:|:---|
+| P1: 工具插件 + 白名单 | — | 0.5 人天 | 4 个工具，遵循已有 `ToolProvider` 模式 |
+| P2: 联邦存储 + 基线适配器 + Overlay | — | **1.5 人天** | Overlay Shadowing 是全新逻辑，需处理两种目录结构的路径映射 |
+| P3: 轨迹 handler + 启发式规则 | — | 0.5 人天 | 完全遵循已有 3 个 handler 的模式 |
+| P4: 验真门禁 + 异步管线 + 中间件集成 | — | **1.5 人天** | 需适配中间件架构（非 graph node）+ 异步任务生命周期 |
+| P5: TTL 清理 + 自动晋升 | — | 0.5 人天 | `promote_artifact` 已存在 |
+| 联调测试 | — | 1.0 人天 | 双轨联调 + Overlay 验证 |
+| **合计** | **2 人天** | **5.5 人天** | |
+
+### 6.7 各 Phase 可行性评级
+
+| Phase | 可行性 | 核心风险 |
+|:---|:---:|:---|
+| P1 在线记忆工具 | **高** | 工具需兼容 DeepAgents `BaseTool` 协议；4 个工具名需追加到 `SUBAGENT_INHERITED_READONLY_TOOLS` |
+| P2 联邦存储 + Overlay | **中高** | Overlay Shadowing 需处理 `code-kb` Obsidian 树状结构与 `llm_wiki` 扁平结构间的路径锚点匹配 |
+| P3 轨迹采集 + 启发式 | **高** | 完全遵循已有 handler 模式，`pkgutil` 自扫描已验证 |
+| P4 验真门禁 + 异步建库 | **中** | 异步后台任务的生命周期管理（进程退出、超时兜底）；适配中间件架构 |
+| P5 生命周期治理 | **高** | `promote_artifact` 已存在；TTL 清理是简单文件系统操作 |
