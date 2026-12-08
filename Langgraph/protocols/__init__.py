@@ -48,11 +48,14 @@ from .sanitization import (
 )
 
 # 7.持久化协议
-from .persistence import(
+from .persistence import (
     ContextWindowGuardProtocol,
-    ToolPrunerProtocol,
     MemoryCommitterProtocol,
+    MemorySearchScope,
+    RuntimeMemoryProtocol,
+    ToolPrunerProtocol,
 )
+
 
 # 8.人机协同协议
 from .governance import(
@@ -83,6 +86,8 @@ __all__ = [
     "ContextWindowGuardProtocol",
     "ToolPrunerProtocol",
     "MemoryCommitterProtocol",
+    "MemorySearchScope",
+    "RuntimeMemoryProtocol",
     # governance
     "HumanApprovalGateProtocol",
 

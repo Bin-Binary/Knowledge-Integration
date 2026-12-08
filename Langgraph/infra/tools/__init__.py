@@ -1,5 +1,6 @@
 # /infra/tools/__init__.py
 from infra.tools.git_tools import GitToolProvider
+from infra.tools.memory_tools import IsomorphicMemoryToolProvider
 from infra.tools.registry import (
     AggregatedToolRegistry,
     ToolProviderCatalog,
@@ -15,4 +16,6 @@ __all__ = [
     "AggregatedToolRegistry",
     "GitToolProvider",
     "ThinkToolProvider",
+    "IsomorphicMemoryToolProvider",
 ]
+

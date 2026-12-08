@@ -40,6 +40,17 @@ from graphs.middlewares import (
     RouteApprovalMiddleware,
     MemoryCommitMiddleware,
 )
+from components.internal_knowledge.memory import (
+    IsomorphicMemoryRouter,
+    MemoryOpContext,
+    SessionVaultPool,
+)
+from protocols import (
+    ContextWindowGuardProtocol,
+    MemoryCommitterProtocol,
+    HumanApprovalGateProtocol,
+    RuntimeMemoryProtocol,
+)
 from app.llm_factory import build_adapter_pool
 from app.resilience_pipeline import ACTIVE_EXCEPTION_SPECS, RECOVERY_PIPELINE_ORDER
 
@@ -70,6 +81,7 @@ def _load_integration_manifest(config_path: str) -> Optional[IntegrationManifest
 
 def _build_integration_components(
     sys_cfg: AgentSystemConfig,
+    runtime_memory: Optional[RuntimeMemoryProtocol] = None,
 ) -> Tuple[Optional[SkillCatalogProtocol], ToolRegistryProtocol, Optional[McpClientManager]]:
     """装配外部扩展（SkillCatalog / McpClientManager）与全局自发现工具注册器"""
     skill_catalog: Optional[SkillCatalogProtocol] = None
@@ -95,6 +107,7 @@ def _build_integration_components(
         # knowledge_vault_root 仅透传给 SkillScriptToolProvider 供受控脚本使用
         knowledge_vault_root=kn_cfg.vault_root if kn_cfg.enabled else None,
         mcp_manager=mcp_manager,
+        runtime_memory=runtime_memory,
     )
 
     return skill_catalog, tool_registry, mcp_manager
@@ -252,8 +265,23 @@ def _build_core_dependencies(
         if knowledge_cfg.enabled
         else None
     )
+    # [新增] 实例化同构记忆引擎运行时路由（会话工作记忆落在 <vault_root>/../runtime_memory）
+    runtime_memory = (
+        IsomorphicMemoryRouter(
+            MemoryOpContext(
+                pool=SessionVaultPool(runtime_root=knowledge_cfg.runtime_memory_root),
+                global_storage=getattr(knowledge_engine, "storage", None),
+                global_engine=knowledge_engine,
+            )
+        )
+        if knowledge_cfg.enabled and knowledge_engine is not None
+        else None
+    )
 
-    skill_catalog, tool_registry, mcp_manager = _build_integration_components(sys_cfg)
+    skill_catalog, tool_registry, mcp_manager = _build_integration_components(
+        sys_cfg,
+        runtime_memory=runtime_memory,
+    )
 
     agent_registry = build_agent_registry(
         biz_cfg,

@@ -1,0 +1,2 @@
+2026-12-09 01:17:02 | ERROR   | [tr_none] | [sess_none] | infra.skills.catalog_loader | [SkillCatalog] 解析失败: C:\lbyier\code_repo\knowledge-integration\workspace\skills\okl-update\SKILL.md — 未找到有效的 YAML Frontmatter（须以 --- 包裹）
+2026-12-09 01:17:02 | ERROR   | [tr_none] | [sess_none] | infra.mcp.client_manager | [McpClientManager] MCP 服务 'cloud-pipeline-mcp' 工具拉取失败（已降级跳过，不影响主服务启动）: unhandled errors in a TaskGroup (1 sub-exception)

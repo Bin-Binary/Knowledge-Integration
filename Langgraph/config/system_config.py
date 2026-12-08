@@ -91,7 +91,9 @@ class KnowledgeEnvOverrides(BaseSettings):
 
     enabled: Optional[bool] = None
     vault_root: Optional[str] = None
+    runtime_memory_root: Optional[str] = None
     workspace_root: Optional[str] = None
+
 
 class EnvSecrets(BaseSettings):
     """专门从环境变量 / .env 读取敏感密钥与网关覆盖地址"""
@@ -102,18 +104,22 @@ class EnvSecrets(BaseSettings):
 
 class InternalKnowledgeConfig(BaseModel):
     """领域知识库引擎基础设施与开关配置（不可变，所有路径在加载期归一化为绝对路径）"""
-    model_config = ConfigDict(frozen=True, extra="forbid")
+    model_config = ConfigDict(frozen=True, extra="forbid", validate_default=True)
 
     enabled: bool = Field(default=True, description="是否启用领域知识库子图")
     vault_root: str = Field(default="./data/llm_wiki", min_length=1, description="知识库 Markdown 仓库根目录（绝对路径）")
+    runtime_memory_root: str = Field(
+        default="../workspace/knowledge_vault/10_inbox/runtime_memory",
+        min_length=1,
+        description="同构记忆引擎运行时会话工作记忆根目录（绝对路径）",
+    )
     workspace_root: str = Field(default=".", min_length=1, description="工作区根目录（绝对路径）")
     quality_threshold: float = Field(default=0.5, ge=0.0, le=1.0, description="知识检索/沉淀质量准入阈值")
     max_concurrency: int = Field(default=5, ge=1, le=32, description="知识引擎并发任务上限")
     max_iterations: int = Field(default=3, ge=1, le=10, description="知识闭环最大探索迭代轮次")
     organize_timeout_seconds: Optional[float] = Field(default=480.0, gt=0)
 
-
-    @field_validator("vault_root", "workspace_root", mode="before")
+    @field_validator("vault_root", "runtime_memory_root", "workspace_root", mode="before")
     @classmethod
     def resolve_to_absolute_path(cls, v: Any, info: ValidationInfo) -> str:
         if not isinstance(v, (str, Path)) or not str(v).strip():
@@ -123,9 +129,9 @@ class InternalKnowledgeConfig(BaseModel):
         if p.is_absolute():
             return str(p.resolve())
 
-        # 从校验上下文获取基准目录，若直接实例化未传 context 则自动探测项目根目录
         base_dir: Path = (info.context or {}).get("base_dir") or detect_project_root()
         return str((base_dir / p).resolve())
+
 
 class IntegrationConfig(BaseModel):
     """外部扩展集成配置（仅路径指针，不硬编码内部细节）"""
@@ -257,7 +263,7 @@ class AgentSystemConfig(BaseModel):
         kn_env = KnowledgeEnvOverrides()
         for field_name, val in kn_env.model_dump(exclude_none=True).items():
             # 若环境变量传入的是相对路径，基于当前进程 CWD 解析，符合运维直觉
-            if field_name in ("vault_root", "workspace_root") and not Path(val).expanduser().is_absolute():
+            if field_name in ("vault_root", "workspace_root", "runtime_memory_root") and not Path(val).expanduser().is_absolute():
                 val = str((Path.cwd() / Path(val).expanduser()).resolve())
             kn_section[field_name] = val
 

@@ -1,5 +1,5 @@
 # /protocols/persistence.py
-from typing import Protocol, List, Dict, Any, runtime_checkable
+from typing import Protocol, List, Dict, Any, Literal, runtime_checkable
 
 
 @runtime_checkable
@@ -33,3 +33,53 @@ class MemoryCommitterProtocol(Protocol):
         返回值：需合并更新到 MasterAgentState 的字段字典（无状态变更时返回 {}）。
         """
         ...
+
+
+MemorySearchScope = Literal["working", "global", "all"]
+
+
+@runtime_checkable
+class RuntimeMemoryProtocol(Protocol):
+    """[子职责 D] 同构记忆引擎运行时引用工作记忆协议（连接 infra 工具层与 components 知识库内核）"""
+
+    async def store_note(
+        self,
+        *,
+        session_id: str,
+        topic: str,
+        summary: str,
+        content: str,
+    ) -> str:
+        """毫秒级直写会话级工作记忆（L1），返回轻量引用句柄（如 '[MemoryRef: info_xxx] ...'）"""
+        ...
+
+    async def search(
+        self,
+        *,
+        session_id: str,
+        query: str,
+        scope: MemorySearchScope = "all",
+        top_k: int = 6,
+    ) -> str:
+        """同构检索工作记忆与/或全局知识库，返回命中 ID 与高密单行摘要列表"""
+        ...
+
+    async def read_refs(
+        self,
+        *,
+        session_id: str,
+        artifact_ids: List[str],
+    ) -> str:
+        """按逻辑 ID 列表（info_xxx / lbl_xxx / ont_xxx / kb_xxx）100% 无损水合加载完整原文"""
+        ...
+
+    async def promote_to_wiki_candidate(
+        self,
+        *,
+        session_id: str,
+        info_ids: List[str],
+        problem_context: str,
+    ) -> str:
+        """将已验证有长期价值的运行期记忆切片提交至全局知识库候选沉淀队列（异步后台处理）"""
+        ...
+

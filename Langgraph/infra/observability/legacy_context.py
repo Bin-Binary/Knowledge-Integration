@@ -1,4 +1,4 @@
-# infra/observability.py（纯通用日志、实时遥测与观测基础设施，零业务耦合）
+# infra/observability/legacy_context.py（纯通用日志、实时遥测与观测基础设施，零业务耦合）
 import asyncio
 import contextvars
 import functools
@@ -7,6 +7,9 @@ import logging
 import re
 import time
 import uuid
+from collections import OrderedDict
+from logging.handlers import TimedRotatingFileHandler
+from pathlib import Path
 from typing import Any, Callable, Dict, Optional
 
 # ==========================================
@@ -20,6 +23,56 @@ _verbose_var: contextvars.ContextVar[Optional[bool]] = contextvars.ContextVar("i
 _stream_queue_var: contextvars.ContextVar[Optional[asyncio.Queue[Dict[str, Any]]]] = contextvars.ContextVar(
     "agent_stream_queue", default=None
 )
+
+# 锚定至 Langgraph/ 的同级 workspace/data/logs，不受启动目录 CWD 影响
+_DEFAULT_LOG_DIR = str(
+    (Path(__file__).resolve().parent.parent.parent.parent / "workspace" / "data" / "logs").resolve()
+)
+
+
+class SessionRoutingFileHandler(logging.Handler):
+    """按当前 ContextVar 的 session_id 自动将单次会话轨迹落盘到独立文件（带 LRU 句柄防泄漏）"""
+
+    def __init__(self, session_log_dir: Path, max_open_files: int = 64) -> None:
+        super().__init__()
+        self._dir = session_log_dir
+        self._dir.mkdir(parents=True, exist_ok=True)
+        self._max_open = max_open_files
+        self._handles: OrderedDict[str, Any] = OrderedDict()
+
+    def emit(self, record: logging.LogRecord) -> None:
+        sid = getattr(record, "session_id", None) or _session_id_var.get()
+        if not sid or sid in ("sess_none", "sess_unknown", "sess_gateway"):
+            return
+
+        safe_sid = re.sub(r"[^a-zA-Z0-9_-]", "_", sid)
+        try:
+            msg = self.format(record)
+            with self.lock:
+                fp = self._handles.get(safe_sid)
+                if fp is None:
+                    if len(self._handles) >= self._max_open:
+                        _, old_fp = self._handles.popitem(last=False)
+                        old_fp.close()
+                    fp = open(self._dir / f"{safe_sid}.log", mode="a", encoding="utf-8")
+                    self._handles[safe_sid] = fp
+                else:
+                    self._handles.move_to_end(safe_sid)
+
+                fp.write(msg + "\n")
+                fp.flush()
+        except Exception:
+            self.handleError(record)
+
+    def close(self) -> None:
+        with self.lock:
+            for fp in self._handles.values():
+                try:
+                    fp.close()
+                except Exception:
+                    pass
+            self._handles.clear()
+        super().close()
 
 
 def is_verbose_enabled() -> bool:
@@ -67,11 +120,7 @@ def emit_component_status(
     *,
     phase: str = "running",
 ) -> None:
-    """
-    实时遥测状态发射器（供 components/ 自主声明暴露执行进度）：
-    - 在 ainvoke_turn 非流式模式下（stream_queue=None）：自动静默跳过（No-op）
-    - 在 astream_turn 流式模式下：即时投递至当前协程的遥测队列
-    """
+    """实时遥测状态发射器"""
     queue = _stream_queue_var.get()
     if queue is not None and message:
         queue.put_nowait(
@@ -81,6 +130,7 @@ def emit_component_status(
                 "message": message,
             }
         )
+
 
 # ==========================================
 # 2. 全局日志注入与脱敏过滤器
@@ -113,8 +163,13 @@ class ContextAndSanitizeFilter(logging.Filter):
         return True
 
 
-def setup_global_observability_logging(log_level: str = "info", enable_verbose: bool = False) -> None:
-    """对接 ServerConfig 初始化全局日志格式与脱敏过滤器"""
+def setup_global_observability_logging(
+    log_level: str = "info",
+    enable_verbose: bool = False,
+    log_dir: str = _DEFAULT_LOG_DIR,
+    backup_days: int = 14,
+) -> None:
+    """对接 ServerConfig 初始化全局日志格式、脱敏过滤器与双层文件落盘"""
     global _GLOBAL_VERBOSE_DEFAULT
     _GLOBAL_VERBOSE_DEFAULT = enable_verbose
 
@@ -122,12 +177,46 @@ def setup_global_observability_logging(log_level: str = "info", enable_verbose: 
     root_logger.setLevel(getattr(logging, log_level.upper(), logging.INFO))
 
     formatter = logging.Formatter(
-        fmt="%(asctime)s | %(levelname)-7s | [%(trace_id)s] | %(name)s | %(message)s",
+        fmt="%(asctime)s | %(levelname)-7s | [%(trace_id)s] | [%(session_id)s] | %(name)s | %(message)s",
         datefmt="%Y-%m-%d %H:%M:%S",
     )
 
-    if not root_logger.handlers:
+    if not any(
+        isinstance(h, logging.StreamHandler) and not isinstance(h, logging.FileHandler)
+        for h in root_logger.handlers
+    ):
         root_logger.addHandler(logging.StreamHandler())
+
+    if not any(getattr(h, "_is_agent_file_handler", False) for h in root_logger.handlers):
+        log_path = Path(log_dir)
+        log_path.mkdir(parents=True, exist_ok=True)
+
+        all_file_handler = TimedRotatingFileHandler(
+            filename=str(log_path / "agent.log"),
+            when="midnight",
+            interval=1,
+            backupCount=backup_days,
+            encoding="utf-8",
+        )
+        all_file_handler.suffix = "%Y-%m-%d"
+        all_file_handler._is_agent_file_handler = True
+        root_logger.addHandler(all_file_handler)
+
+        err_file_handler = TimedRotatingFileHandler(
+            filename=str(log_path / "agent.error.log"),
+            when="midnight",
+            interval=1,
+            backupCount=backup_days,
+            encoding="utf-8",
+        )
+        err_file_handler.setLevel(logging.ERROR)
+        err_file_handler.suffix = "%Y-%m-%d"
+        err_file_handler._is_agent_file_handler = True
+        root_logger.addHandler(err_file_handler)
+
+        session_handler = SessionRoutingFileHandler(session_log_dir=log_path / "sessions")
+        session_handler._is_agent_file_handler = True
+        root_logger.addHandler(session_handler)
 
     for handler in root_logger.handlers:
         handler.setFormatter(formatter)
