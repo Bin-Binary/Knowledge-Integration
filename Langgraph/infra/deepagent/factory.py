@@ -132,4 +132,3 @@ class DeepAgentRuntimeFactory:
             bool(agents_contract),
         )
         return worker_graph
-
