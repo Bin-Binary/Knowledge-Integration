@@ -1,4 +1,4 @@
-# /infra/deepagent/middlewares/tool_sanitizer.py
+# infra/deepagent/middlewares/tool_sanitizer.py
 from __future__ import annotations
 
 from pathlib import Path
@@ -11,6 +11,7 @@ _VIRTUAL_FS_TOOLS: frozenset[str] = frozenset(
     {
         "ls",
         "glob",
+        "grep",
         "read_file",
         "write_file",
         "edit_file",
