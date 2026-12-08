@@ -5,6 +5,7 @@ from pathlib import Path
 from typing import Optional
 
 from deepagents.backends import FilesystemBackend
+from deepagents.backends import filesystem as _da_fs_module
 from deepagents.backends.protocol import (
     EditResult,
     FileDownloadResponse,
@@ -17,6 +18,21 @@ from deepagents.backends.protocol import (
 
 from infra.backends.encoding_fallback import fallback_grep_utf8, fallback_read_utf8
 from infra.backends.permissions import WorkspacePathGuard
+
+# 幂等、线程安全地为 deepagents.backends.filesystem 的 subprocess.run 注入 UTF-8 容错解码，
+# 保留原生 rg 子进程高速检索能力的同时，彻底消除 Windows 下默认 gbk 解码崩溃。
+_orig_da_subprocess_run = _da_fs_module.subprocess.run
+
+
+def _utf8_safe_subprocess_run(*args, **kwargs):
+    if kwargs.get("text") or kwargs.get("universal_newlines"):
+        kwargs.setdefault("encoding", "utf-8")
+        kwargs.setdefault("errors", "replace")
+    return _orig_da_subprocess_run(*args, **kwargs)
+
+
+if getattr(_da_fs_module.subprocess.run, "__name__", "") != "_utf8_safe_subprocess_run":
+    _da_fs_module.subprocess.run = _utf8_safe_subprocess_run
 
 
 class GuardedFilesystemBackend(FilesystemBackend):
@@ -71,7 +87,7 @@ class GuardedFilesystemBackend(FilesystemBackend):
         try:
             self._guard.resolve_and_validate(file_path, operation="read")
             return super().read(file_path, offset=offset, limit=limit)
-        except UnicodeDecodeError:
+        except UnicodeError:
             return fallback_read_utf8(self._resolve_path(file_path), file_path, offset=offset, limit=limit)
         except (PermissionError, ValueError, OSError) as exc:
             return ReadResult(error=str(exc))
@@ -99,7 +115,7 @@ class GuardedFilesystemBackend(FilesystemBackend):
         try:
             self._guard.resolve_and_validate(file_path, operation="edit")
             return super().edit(file_path, old_string=old_string, new_string=new_string, replace_all=replace_all)
-        except UnicodeDecodeError:
+        except UnicodeError:
             try:
                 target = self._resolve_path(file_path)
                 target.write_text(target.read_text(encoding="utf-8", errors="replace"), encoding="utf-8")
@@ -127,9 +143,13 @@ class GuardedFilesystemBackend(FilesystemBackend):
         try:
             self._guard.resolve_and_validate(path or ".", operation="search")
             return super().grep_raw(pattern, path=path, glob=glob)
-        except UnicodeDecodeError:
+        except UnicodeError:
+            try:
+                target = self._resolve_path(path or "/")
+            except Exception as path_exc:
+                return str(path_exc)
             return fallback_grep_utf8(
-                self._resolve_path(path or "/"),
+                target,
                 self._strip_win_prefix(self.cwd),
                 pattern,
                 glob=glob,
