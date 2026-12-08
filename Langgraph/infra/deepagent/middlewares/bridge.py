@@ -1,10 +1,10 @@
-# /infra/deepagent/middlewares/bridge.py
+# infra/deepagent/middlewares/bridge.py
 from __future__ import annotations
 
 from typing import Any, Awaitable, Callable, Dict, Optional
 
 from langchain.agents.middleware import AgentMiddleware, AgentState, ModelRequest, ModelResponse
-from langchain_core.messages import HumanMessage
+from langchain_core.messages import HumanMessage, ToolMessage
 from langgraph.prebuilt.tool_node import ToolCallRequest
 from langgraph.runtime import Runtime
 
@@ -118,6 +118,16 @@ class DeepAgentGuardMiddleware(AgentMiddleware):
             if type(exc).__name__ in ("GraphInterrupt", "Interrupt"):
                 raise
             tool_name = str((request.tool_call or {}).get("name", "unknown_tool"))
+            if isinstance(exc, UnicodeError):
+                tc_id = str((request.tool_call or {}).get("id", ""))
+                return ToolMessage(
+                    content=(
+                        f"[TOOL_ERROR] 工具 `{tool_name}` 遇到文件编码解码异常 ({exc})，"
+                        "请缩小检索范围（指定具体子目录 `path` 或 `glob` 参数）后重试。"
+                    ),
+                    tool_call_id=tc_id,
+                    name=tool_name,
+                )
             self._raise_mapped_if_configured(exc, extra_metadata={"tool_name": tool_name})
             raise
 
