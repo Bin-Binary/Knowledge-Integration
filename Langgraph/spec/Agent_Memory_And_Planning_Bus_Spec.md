@@ -146,6 +146,52 @@
 | **`MemoryCommittedEvent`** | `WorkingMemoryEngine` | 审计日志 / 实时监控面板 | `session_id`, `info_id`, `topic`, `byte_size` | 记录运行时记忆增量，触发上下文水位线统计 |
 | **`EnvironmentAlertEvent`** | 外部监听器 / 工具异常拦截器 | 主规划器 (`Main Planner`) | `session_id`, `alert_type`, `error_ref: str` | 中断当前待执行队列，注入高优异常句柄，强制主 Agent 触发动态重规划 |
 | **`TaskVerifiedSuccessEvent`** | 真实执行验真门禁 (`Verifier`) | `CandidatePromotionPipeline` | `session_id`, `task_summary`, `golden_info_ids: list[str]` | 启动**轨道二**后台异步任务，将高价值原文切片提炼入 `20_wiki/debug/` |
+## 4. 控制论控制环（Cybernetic Control Loop）与系统防崩溃护栏
+
+本架构的底层运行律严格遵循 **控制论环流图式（`Monitor ➔ Intercept ➔ Solidify ➔ Evolve`）**，通过主规划器的主动降维与基线重注，维持多智能体系统在长链路运行中的低熵稳态。
+
+### 4.1 控制论同构映射与端到端呼吸循环（Breathing Cycle）
+
+```text
+  [Target Process: 子代理并行探索 / 外部工具流 (高熵、开放视界)]
+         │
+         │ 1. Dimension Stripping (降维剪切：<15ms 直写 L1 落盘)
+         ▼
+  [Reduced Event: MemoryCommittedEvent + 轻量 MemoryRef 句柄]
+         │
+         │ 2. Precipitation (印记沉淀：写入轨道一 / 验真后晋升轨道二)
+         ▼
+  [Imprint Legacy: 结构化 Markdown 卡片 (info_id) + 历史规划快照]
+         │
+         │ 3. Baseline Re-injection (基线重注：作为下一轮 cited_memory_ids 输入)
+         ▼
+  [Governor Activity: 主规划器调用 think 工作台 -> 发起新动作 / 塑性校准]
+```
+
+#### 标准端到端执行时序
+1. **对抗性监控与截断（Monitor & Intercept）**：主规划器（Governor）通过 `think` 拆解任务并经由 `AsyncEventBus` 派发子代理（Target Process）。子代理在达到上下文阈值或完成阶段探索时，立即将万字原始日志/代码切片写入轨道一（`10_inbox/runtime_memory/<session_id>`），完成**维度剥离（Dimension Stripping）**。
+2. **快照固化（Solidify）**：轨道一生成不可变的 L1 卡片（`info_<id>.md`），并通过总线投射有界事件 `MemoryCommittedEvent`（仅含 50 字节 `MemoryRef` 句柄）。
+3. **基线重注与演化（Evolve）**：主规划器接收句柄，在下一轮 `think` 的 `cited_memory_ids` 中将其重注为新的认知基线；任务通过真实执行验真后，经由 `TaskVerifiedSuccessEvent` 异步提炼进轨道二（`20_wiki`），成为跨会话的全局冷启动基线（Global Imprint Legacy）。
+
+---
+
+### 4.2 两大控制论病理失效（Pathological Failures）与工程熔断护栏
+
+为防止系统退化为单向死锁（`Imprint Freeze`）或高熵崩溃，Phase 1 必须在中间件层强制落地以下两项硬性护栏：
+
+| 病理模式（Pathology） | 架构表现与触发诱因 | 强制工程护栏（Macro Invariants） |
+| :--- | :--- | :--- |
+| **1. 印记反噬**<br>*(Imprint Reflection Counter-bite)* | 主规划器将过时的历史 `MemoryRef`（如已修复的旧报错、废弃计划）误判为当前真实环境，在 `think` 中反复引用旧印记导致控制环死锁，丧失能动性。 | **① 塑性校准（Plastic Calibration）**：所有 `MemoryRef` 绑定单调递增的 `epoch` 版本号；当外部触发 `EnvironmentAlertEvent` 时，自动标记受影响的历史 `info_id` 为 `stale`。<br>**② 循环熔断（Cycle Guard）**：单步连续 `think` 上限 `<= 2` 次，全局重规划上限 `<= 3` 次，超限强制转入人工接管或收敛输出。 |
+| **2. 过程暴政淹没**<br>*(Process Tyranny Inundation)* | 多子代理并发产生海量探索流，信息演化速率远超主规划器（Governor）的采样与消化上限，导致事件队列积压、上下文雪崩。 | **① 背压速率匹配（Rate-Matching）**：`AsyncEventBus` 配置最大并发子代理信号量（默认 `max_concurrency = 4`）与 200ms 事件微批聚合（Micro-batching）。<br>**② 强制外置阈值**：单次工具返回超过 `2,000 chars` 时，拦截器自动将其旁路转存至轨道一，强制降维为 `MemoryRef` 后再放行进入主上下文。 |
+
+---
+
+## 5. Phase 1 落地与验收清单（Deliverables & Acceptance Criteria）
+
+- [ ] **双轨存储初始化**：完成 `SessionVaultPool` 封装，验证轨道一（`10_inbox/runtime_memory/<session_id>`）与轨道二（`20_wiki`）物理目录完全隔离且共享 `LocalMarkdownStorage` 内核。
+- [ ] **毫秒级 L1 直写验证**：在无 LLM 参与下，单次 `save_informations` 落盘 + `MemoryRef` 句柄生成 P99 延迟 `< 15ms`；子代理通过 `load_contents` 水合原文实现 100% 字节级无损还原。
+- [ ] **`think` 规划台与快照外置**：实现 `think` 工具 Schema 校验与 Thought Offloading Hook，确保长篇 `reasoning_trace` 100% 剥离出主对话流，仅留存 `snapshot_ref`。
+- [ ] **异步事件总线与背压控制**：上线 `AsyncEventBus`，验证 `PlanUpdatedEvent`、`SubTaskCompletedEvent`、`TaskVerifiedSuccessEvent` 全链路严格遵循 Pass-by-Reference（Payload `< 512B`），且轨道二异步提炼对前端响应阻塞为 `0ms`。
 
 #### 3.2.2 总线消息体硬性约束（Anti-Bloat Contract）
 - **严禁传值（No Raw Text in Payload）**：任何 `Event` 对象的字段中**禁止出现超过 512 字节的原始文本、代码片段或日志正文**。所有大体积数据必须先落盘至轨道一获取 `info_id`，再以 `MemoryRef` 形式放入事件载荷。
