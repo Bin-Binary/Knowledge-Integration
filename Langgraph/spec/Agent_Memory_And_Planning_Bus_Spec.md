@@ -46,7 +46,7 @@
 1. **战略、调度与战术严格隔离**：`Plan` 只管“做什么（Todos）”，`Dispatcher` 只管“派给谁与并发控制”，`Sub-Agent` 只管“单步原子执行并退场”。
 2. **无状态瞬时执行，有状态外置流转**：一次性子代理完成即销毁，跨步骤上下文 100% 通过轨道一 `WorkingMemoryEngine` 的 `MemoryRef` 句柄无损接力。
 3. **传引用而非传值（Pass-by-Reference）**：主上下文与总线消息体严禁携带大段原始文本，统一使用 `[MemoryRef: info_<id>]` 流转。
-4. **快慢路径物理隔离**：在线期仅走纯本地磁盘 I/O（`<15ms`）；重型 LLM 图谱提炼剥离至任务验真后的异步后台管线。
+4. **快慢路径物理隔离**：在线期仅走纯本地磁盘 I/O；重型 LLM 图谱提炼剥离至任务验真后的异步后台管线。
 
 ---
 
@@ -75,8 +75,8 @@
 - **核心职责**：
   1. 接收单个原子 Todo 指令及输入句柄 `input_memory_refs`。
   2. 调用 `storage.load_contents(input_memory_refs)` **100% 无损水合**前序步骤的原始代码/日志切片。
-  3. 在**受限轮次**（默认 `max_turns <= 5`）内专注完成该单一原子步骤。
-  4. 将产物（代码变更说明、测试输出、检索切片）毫秒级（`<15ms`）直写轨道一 `WorkingMemoryEngine`，向总线发布 `TodoCompletedEvent(output_memory_refs=[...])` 后**立即销毁退场**。
+  3. 在**受限轮次**（默认 `max_turns <= 8`）内专注完成该单一原子步骤(`max_turns -1 轮注入直写轨道一命令，防止最后一轮未落盘被退场`)。
+  4. 将产物（代码变更说明、测试输出、检索切片）毫秒级 直写轨道一 `WorkingMemoryEngine`，向总线发布 `TodoCompletedEvent(output_memory_refs=[...])` 后**立即销毁退场**。
 
 ---
 

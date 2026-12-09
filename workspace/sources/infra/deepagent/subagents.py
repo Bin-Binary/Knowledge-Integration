@@ -118,7 +118,7 @@ def prepare_subagents(
                 effective_ws=effective_ws,
                 sanitizer=sanitizer,
                 exception_mapper=exception_mapper,
-                max_rounds=8,
+                max_rounds=14,
                 order=custom_order,
             )
 

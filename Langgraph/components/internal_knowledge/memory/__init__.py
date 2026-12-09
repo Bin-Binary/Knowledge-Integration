@@ -8,6 +8,7 @@
 """
 
 import components.internal_knowledge.memory.ops  # noqa: F401  # 触发操作插件自动发现注册
+import components.internal_knowledge.memory.bus_subscriber
 
 from components.internal_knowledge.memory.router import (
     IsomorphicMemoryRouter,

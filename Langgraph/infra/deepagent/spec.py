@@ -31,7 +31,6 @@ SUBAGENT_INHERITED_READONLY_TOOLS: frozenset[str] = frozenset(
 )
 
 
-
 def extract_chat_models(llm_client: Any) -> Tuple[BaseChatModel, Optional[BaseChatModel]]:
     """
     提取底层高可用 BaseChatModel：
@@ -55,14 +54,12 @@ def extract_chat_models(llm_client: Any) -> Tuple[BaseChatModel, Optional[BaseCh
             break
 
     primary_model = getattr(curr, "chat_model", curr)
-    # 命中已装配好的 ResilientChatModel，直接透传！
     if isinstance(primary_model, ResilientChatModel):
         return primary_model, primary_model.backup
 
     if not isinstance(primary_model, BaseChatModel):
         raise TypeError(f"无法从 '{type(llm_client).__name__}' 中提取有效的 BaseChatModel 实例。")
 
-    # 以下仅用于兼容旧式外层切面剥离
     backup_model: Optional[BaseChatModel] = None
     if backup_wrapper is not None:
         b_curr = backup_wrapper
@@ -96,7 +93,8 @@ class DeepWorkerSpec(BaseModel):
     internal_subagents: Tuple[Dict[str, Any], ...] = ()
     local_interrupt_on: Dict[str, Any] = Field(default_factory=dict)
     enable_telemetry: bool = True
-    recursion_limit: int = 80
+    max_rounds: int = 10
+    recursion_limit: int = 120
     enable_in_task_compaction: bool = True
     in_task_keep_recent: int = 12
 

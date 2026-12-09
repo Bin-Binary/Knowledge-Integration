@@ -1,0 +1,19 @@
+2026-12-10 01:13:37 | INFO    | [tr_t2kjtg6vmxge0cx8] | [sess_0fkugk18mxge06xm] | agent_app | [StreamRequestIn] trace_id=tr_t2kjtg6vmxge0cx8 session_id=sess_0fkugk18mxge06xm msg_len=25
+2026-12-10 01:13:37 | INFO    | [tr_t2kjtg6vmxge0cx8] | [sess_0fkugk18mxge06xm] | uvicorn.access | 127.0.0.1:59978 - "POST /v1/agent/chat/stream HTTP/1.1" 200
+2026-12-10 01:13:37 | INFO    | [tr_t2kjtg6vmxge0cx8] | [sess_0fkugk18mxge06xm] | graphs.intent_graph | [intent_recognition_node] started.
+2026-12-10 01:13:37 | INFO    | [tr_t2kjtg6vmxge0cx8] | [sess_0fkugk18mxge06xm] | graphs.intent_graph | [IntentNode] Intent=complex_plan | Conf=1.00
+2026-12-10 01:13:37 | INFO    | [tr_t2kjtg6vmxge0cx8] | [sess_0fkugk18mxge06xm] | graphs.intent_graph | [intent_recognition_node] succeeded in 25.3ms.
+2026-12-10 01:13:37 | INFO    | [tr_t2kjtg6vmxge0cx8] | [sess_0fkugk18mxge06xm] | graphs.routing_graph | [routing_node] started.
+2026-12-10 01:13:37 | INFO    | [tr_t2kjtg6vmxge0cx8] | [sess_0fkugk18mxge06xm] | components.routing.router | [CatalogRouter.dispatch] started.
+2026-12-10 01:13:37 | INFO    | [tr_t2kjtg6vmxge0cx8] | [sess_0fkugk18mxge06xm] | components.routing.router | [CatalogRouter.dispatch] succeeded in 0.3ms.
+2026-12-10 01:13:37 | INFO    | [tr_t2kjtg6vmxge0cx8] | [sess_0fkugk18mxge06xm] | graphs.routing_graph | [RoutingNode] Target=plan_solve_agent | Domain=TargetDomain.EXECUTION | Conf=1.00
+2026-12-10 01:13:37 | INFO    | [tr_t2kjtg6vmxge0cx8] | [sess_0fkugk18mxge06xm] | graphs.routing_graph | [routing_node] succeeded in 1.0ms.
+2026-12-10 01:13:37 | INFO    | [tr_t2kjtg6vmxge0cx8] | [sess_0fkugk18mxge06xm] | components.internal_knowledge.storage.base_storage | [local_markdown] 知识检索完成：未命中条目 (trace_id=tr_t2kjtg6vmxge0cx8, 耗时=0.01s)
+2026-12-10 01:13:37 | INFO    | [tr_t2kjtg6vmxge0cx8] | [sess_0fkugk18mxge06xm] | graphs.execution_graph | [agent_streaming_execution_node] started.
+2026-12-10 01:13:37 | INFO    | [tr_t2kjtg6vmxge0cx8] | [sess_0fkugk18mxge06xm] | components.planning.orchestrator | [EventDrivenPlanOrchestrator.execute] started.
+2026-12-10 01:13:39 | INFO    | [tr_t2kjtg6vmxge0cx8] | [sess_0fkugk18mxge06xm] | httpx | HTTP Request: POST https://api.deepseek.com/chat/completions "HTTP/1.1 200 OK"
+2026-12-10 01:13:41 | INFO    | [tr_t2kjtg6vmxge0cx8] | [sess_0fkugk18mxge06xm] | httpx | HTTP Request: POST https://api.deepseek.com/chat/completions "HTTP/1.1 200 OK"
+2026-12-10 01:13:42 | INFO    | [tr_t2kjtg6vmxge0cx8] | [sess_0fkugk18mxge06xm] | httpx | HTTP Request: POST https://api.deepseek.com/chat/completions "HTTP/1.1 200 OK"
+2026-12-10 01:13:44 | INFO    | [tr_t2kjtg6vmxge0cx8] | [sess_0fkugk18mxge06xm] | httpx | HTTP Request: POST https://api.deepseek.com/chat/completions "HTTP/1.1 200 OK"
+2026-12-10 01:14:07 | WARNING | [tr_t2kjtg6vmxge0cx8] | [sess_0fkugk18mxge06xm] | infra.event_bus.bus | [AsyncEventBus] 订阅者 'task_dispatcher.on_plan_updated' 处理事件 'PlanUpdatedEvent' 异常: 'IsomorphicMemoryRouter' object has no attribute 'load_contents'
+2026-12-10 01:20:45 | INFO    | [tr_t2kjtg6vmxge0cx8] | [sess_0fkugk18mxge06xm] | agent_app | [StreamRequestOut] trace_id=tr_t2kjtg6vmxge0cx8 session_id=sess_0fkugk18mxge06xm total_ms=428291.15
