@@ -2,370 +2,175 @@
 from __future__ import annotations
 
 import asyncio
-import json
 import logging
-import re
-from typing import Any, Dict, List, Optional, Set
+from typing import Dict, List, Optional
 
-from pydantic import BaseModel, Field
-
-from components.agents.registry import AgentPluginCatalog
-from components.planning.todo_board import TodoProgressBoard
-from infra.event_bus import AsyncEventBus, EventBusCatalog
-from protocols import AgentResolverProtocol, RuntimeMemoryProtocol
-from schemas import AgentStatus, RouteContext, RouteDecision
-from schemas.plan import ExecutionPlan, PlanStep
-from schemas.planning_events import (
-    EnvironmentAlertEvent,
-    PlanUpdatedEvent,
-    TodoCompletedEvent,
-    TodoFailedEvent,
-)
+from components.planning.step_payload import StepPayloadManager
+from infra import emit_component_status
+from infra.cybernetics import BaseGovernorActivity, CulminationTrigger, OperationalMotive
+from infra.event_bus import AsyncEventBus
+from protocols import AgentResolverProtocol, PlannerProtocol, RuntimeMemoryProtocol
+from schemas import AgentResponse, AgentStatus, AgentStep, RouteContext, RouteDecision
+from schemas.plan import ExecutionPlan, PlanStep, StepExecutionRecord
+from schemas.planning_events import TaskVerifiedSuccessEvent
 
 logger = logging.getLogger(__name__)
 
-_MEMORY_REF_RE = re.compile(r"(info_[a-f0-9]{8,32})")
-_OFFLOAD_THRESHOLD_CHARS = 2_000
 
-_DISPATCHER_SYS_PROMPT_TEMPLATE = """你是任务调度路由中枢（Task Dispatcher），负责根据每个计划步骤的任务描述与能力需求，从已注册的子代理花名册中为其匹配最合适的执行器。
-
-当前可调度的子代理：{available_executors}
-
-规则：
-1. 为输入计划中的每一个 `step_id` 选择最匹配的子代理 ID（必须严格是上述字典的键名之一）；
-2. 仅输出结构化路由映射，不要修改任务内容。
-"""
-
-
-class _StepRouteItem(BaseModel):
-    step_id: int = Field(description="步骤编号")
-    agent_id: str = Field(description="匹配到的子代理 ID")
-
-
-class _BatchDispatchPlan(BaseModel):
-    assignments: List[_StepRouteItem] = Field(default_factory=list)
-
-
-@EventBusCatalog.subscribe(PlanUpdatedEvent, subscriber_id="task_dispatcher.on_plan_updated", priority=20)
-async def _handle_plan_updated_event(
-    event: PlanUpdatedEvent,
-    dispatcher: Optional["TaskDispatcher"] = None,
-) -> None:
-    if dispatcher is not None:
-        await dispatcher.on_plan_updated(event)
-
-
-@EventBusCatalog.subscribe(EnvironmentAlertEvent, subscriber_id="task_dispatcher.on_env_alert", priority=10)
-async def _handle_env_alert_event(
-    event: EnvironmentAlertEvent,
-    dispatcher: Optional["TaskDispatcher"] = None,
-) -> None:
-    if dispatcher is not None:
-        dispatcher.invalidate_older_versions(event.session_id, event.plan_version + 1)
-
-
-class TaskDispatcher:
-    """
-    事件驱动战术调度器（Dispatcher）：
-    1. 订阅 PlanUpdatedEvent 后，从轨道一水合还原 ExecutionPlan；
-    2. 唯一感知已注册可规划子代理花名册，通过调度者专属提示词与结构化 LLM 决策为每个步骤选定子代理；
-    3. 独立维护 DAG 依赖队列并按并发信号量（max_concurrency=4）派生一次性原子执行器；
-    4. 强制降维拦截：单步产物超过 2,000 chars 时自动旁路直写轨道一 WorkingMemoryEngine。
-    """
+class DagTaskDispatcher(BaseGovernorActivity):
+    """控制论宏观调控与 DAG 并发调度中枢（零 LLM 路由、确定性拓扑派发、塑性重规划闭环）"""
 
     def __init__(
         self,
         *,
+        planner: PlannerProtocol,
         resolver: AgentResolverProtocol,
-        event_bus: AsyncEventBus,
-        llm_client: Optional[Any] = None,
         runtime_memory: Optional[RuntimeMemoryProtocol] = None,
+        event_bus: Optional[AsyncEventBus] = None,
         max_concurrency: int = 4,
+        max_replans: int = 3,
     ) -> None:
+        super().__init__(motive=OperationalMotive.REALIZE_AN_INTENTION)
+        self._planner = planner
         self._resolver = resolver
+        self._payload = StepPayloadManager(runtime_memory)
         self._bus = event_bus
-        self._llm = llm_client
-        self._memory = runtime_memory
         self._semaphore = asyncio.Semaphore(max(1, max_concurrency))
-        self._active_versions: Dict[str, int] = {}
-        self._session_contexts: Dict[str, tuple[RouteContext, RouteDecision, Optional[TodoProgressBoard]]] = {}
+        self._max_replans = max(0, max_replans)
 
-    def register_session_runtime(
+    def _resolve_worker_id(self, requested_id: str, active_ids: List[str]) -> str:
+        if requested_id in active_ids:
+            return requested_id
+        for fallback in ("local_sandbox_agent", "general_chat_agent"):
+            if fallback in active_ids:
+                return fallback
+        return active_ids[0]
+
+    async def _run_dag_batch(
         self,
-        session_id: str,
-        *,
-        context: RouteContext,
-        decision: RouteDecision,
-        board: Optional[TodoProgressBoard] = None,
-    ) -> None:
-        """注册当前会话的运行时上下文与看板句柄（供总线事件回调水合）"""
-        self._session_contexts[session_id] = (context, decision, board)
-
-    def clear_session_runtime(self, session_id: str) -> None:
-        self._session_contexts.pop(session_id, None)
-
-    def invalidate_older_versions(self, session_id: str, latest_version: int) -> None:
-        self._active_versions[session_id] = max(
-            self._active_versions.get(session_id, 0), latest_version
-        )
-
-    def _is_stale(self, session_id: str, plan_version: int) -> bool:
-        return plan_version < self._active_versions.get(session_id, 0)
-
-    def get_available_executors(self) -> Dict[str, str]:
-        """动态从插件目录与运行时解析器汇聚所有已激活且可规划的子代理花名册"""
-        AgentPluginCatalog.discover()
-        all_specs = AgentPluginCatalog.all_specs()
-        active_ids = list(getattr(self._resolver, "list_active_ids", lambda: ())())
-
-        executors: Dict[str, str] = {}
-        for aid in active_ids:
-            spec = all_specs.get(aid)
-            if spec is None:
-                executors[aid] = aid
-            elif spec.plannable:
-                executors[aid] = spec.description
-        return executors
-    async def _hydrate_plan(self, event: PlanUpdatedEvent) -> ExecutionPlan:
-        """从轨道一 WorkingMemoryEngine 通过 plan_ref 水合还原完整 ExecutionPlan"""
-        if self._memory is None:
-            raise RuntimeError("TaskDispatcher 缺少 runtime_memory，无法通过 plan_ref 水合 ExecutionPlan。")
-
-        raw_text = await self._memory.read_refs(
-            session_id=event.session_id,
-            artifact_ids=[event.plan_ref],
-        )
-        if not raw_text:
-            raise KeyError(f"无法从轨道一水合 ExecutionPlan: plan_ref='{event.plan_ref}'")
-
-        json_start = raw_text.find("{")
-        json_end = raw_text.rfind("}")
-        if json_start == -1 or json_end == -1:
-            raise ValueError(f"plan_ref='{event.plan_ref}' 内容格式非法，未找到 JSON 载荷")
-        return ExecutionPlan.model_validate_json(raw_text[json_start : json_end + 1])
-
-
-    async def _route_plan_steps(self, plan: ExecutionPlan) -> Dict[int, str]:
-        """调度者根据自身提示词注入的子代理花名册，一次性为整张计划的所有步骤选定执行器"""
-        available = self.get_available_executors()
-        if not available:
-            raise KeyError("当前运行时没有任何可调度的已注册子代理。")
-
-        default_id = next(iter(available.keys()))
-        if len(available) == 1 or self._llm is None:
-            return {
-                s.step_id: (s.assigned_node if s.assigned_node in available else default_id)
-                for s in plan.steps
-            }
-
-        sys_prompt = _DISPATCHER_SYS_PROMPT_TEMPLATE.format(
-            available_executors=json.dumps(available, ensure_ascii=False)
-        )
-        steps_payload = [
-            {
-                "step_id": s.step_id,
-                "capability_hint": s.assigned_node,
-                "description": s.description,
-                "tool_hints": s.tool_hints,
-            }
-            for s in plan.steps
-        ]
-        user_prompt = (
-            f"【全局目标】{plan.goal}\n"
-            f"【待分配步骤清单】\n{json.dumps(steps_payload, ensure_ascii=False, indent=2)}"
-        )
-
-        try:
-            if hasattr(self._llm, "generate_structured"):
-                res: _BatchDispatchPlan = await self._llm.generate_structured(
-                    [
-                        {"role": "system", "content": sys_prompt},
-                        {"role": "user", "content": user_prompt},
-                    ],
-                    _BatchDispatchPlan,
-                )
-                mapping = {
-                    item.step_id: (item.agent_id if item.agent_id in available else default_id)
-                    for item in res.assignments
-                }
-            else:
-                raw_model = getattr(self._llm, "chat_model", self._llm)
-                structured_llm = raw_model.with_structured_output(_BatchDispatchPlan)
-                res = await structured_llm.ainvoke(
-                    [
-                        {"role": "system", "content": sys_prompt},
-                        {"role": "user", "content": user_prompt},
-                    ]
-                )
-                mapping = {
-                    item.step_id: (item.agent_id if item.agent_id in available else default_id)
-                    for item in res.assignments
-                }
-        except Exception as exc:
-            logger.warning("[TaskDispatcher] LLM 路由分配异常，降级使用注册表匹配: %s", exc)
-            mapping = {}
-
-        for s in plan.steps:
-            if s.step_id not in mapping:
-                mapping[s.step_id] = s.assigned_node if s.assigned_node in available else default_id
-        return mapping
-
-    async def _offload_if_oversized(
-        self,
-        *,
-        session_id: str,
-        step: PlanStep,
-        resolved_agent_id: str,
-        raw_output: str,
-    ) -> tuple[List[str], str]:
-        """强制降维拦截器：提取已有 MemoryRef；若原文超过 2,000 字符且未外置，强制旁路直写轨道一"""
-        existing_refs = list(dict.fromkeys(_MEMORY_REF_RE.findall(raw_output)))
-        clean_text = raw_output.strip()
-
-        if len(clean_text) <= _OFFLOAD_THRESHOLD_CHARS or self._memory is None:
-            summary = clean_text[:180].replace("\n", " ")
-            return existing_refs, summary
-
-        first_line = next((ln.strip() for ln in clean_text.splitlines() if ln.strip()), "")
-        brief = first_line[:60] or f"Step[{step.step_id}] 执行结果"
-        ref_handle = await self._memory.store_note(
-            session_id=session_id,
-            topic=f"step_{step.step_id}_{resolved_agent_id}",
-            summary=brief,
-            content=clean_text,
-        )
-        new_refs = _MEMORY_REF_RE.findall(ref_handle)
-        merged_refs = list(dict.fromkeys([*existing_refs, *new_refs]))
-        logger.info(
-            "[TaskDispatcher] 触发强制旁路降维: step_id=%s, 原长=%d chars -> refs=%s",
-            step.step_id,
-            len(clean_text),
-            merged_refs,
-        )
-        return merged_refs, f"{brief}（已自动外置降维: {', '.join(merged_refs)}）"
-
-    async def on_plan_updated(self, event: PlanUpdatedEvent) -> None:
-        """响应总线 PlanUpdatedEvent：水合计划 -> 选子代理 -> 自主驱动 DAG 并发派发"""
-        self.invalidate_older_versions(event.session_id, event.plan_version)
-        runtime_pack = self._session_contexts.get(event.session_id)
-        if runtime_pack is None:
-            logger.warning("[TaskDispatcher] 收到 PlanUpdatedEvent 但会话 '%s' 未注册运行时上下文", event.session_id)
-            return
-
-        base_context, base_decision, board = runtime_pack
-        try:
-            plan = await self._hydrate_plan(event)
-            assignments = await self._route_plan_steps(plan)
-        except Exception as exc:
-            logger.exception("[TaskDispatcher] 计划水合或路由分配失败: %s", exc)
-            await self._bus.publish(
-                TodoFailedEvent(
-                    session_id=event.session_id,
-                    plan_version=event.plan_version,
-                    step_id=1,
-                    assigned_node="task_dispatcher",
-                    error_ref=f"调度水合失败: {exc}"[:300],
-                )
-            )
-            return
-
-        done_ids: Set[int] = set()
-        step_outputs: Dict[int, List[str]] = {}
+        plan: ExecutionPlan,
+        base_context: RouteContext,
+        base_decision: RouteDecision,
+        active_ids: List[str],
+    ) -> tuple[Dict[int, StepExecutionRecord], Optional[str], List[str]]:
+        completed: Dict[int, StepExecutionRecord] = {}
+        golden_refs: List[str] = []
         pending: Dict[int, PlanStep] = {s.step_id: s for s in plan.steps}
-        aborted = False
+        error_reason: Optional[str] = None
 
-        async def _run_single(step: PlanStep) -> None:
-            nonlocal aborted
-            if self._is_stale(event.session_id, event.plan_version) or aborted:
+        async def _execute_step(step: PlanStep) -> None:
+            nonlocal error_reason
+            if error_reason is not None:
                 return
 
-            resolved_agent_id = assignments[step.step_id]
-            worker = self._resolver.get(resolved_agent_id)
-            inherited_refs = [
-                ref for dep in step.depends_on for ref in step_outputs.get(dep, [])
-            ]
-
-            prompt_lines = [
-                f"【全局目标 (PlanRef: {event.plan_ref})】\n{plan.goal}",
-                f"【单步原子指令 (Step #{step.step_id} | 职责: {step.assigned_node})】\n{step.description}",
-            ]
-            if step.expected_output:
-                prompt_lines.append(f"【期望产出摘要】\n{step.expected_output}")
-            if step.tool_hints:
-                prompt_lines.append(f"【建议优先工具】\n{', '.join(step.tool_hints)}")
-
-            prompt_lines.append(
-                "【通用执行降级与路径规范】\n"
-                "1. 所有文件读写操作必须使用相对虚拟路径（以 `/` 开头），禁止使用系统绝对盘符路径；\n"
-                "2. 若参考规程中引用的辅助脚手架脚本在当前环境中不存在，严禁报错停机或请求人工介入，请直接依据规程定义的格式与结构契约使用原生文件工具完成创建与落盘。"
-            )
-
-            if inherited_refs:
-                refs_json = json.dumps(list(dict.fromkeys(inherited_refs)), ensure_ascii=False)
-                prompt_lines.append(
-                    f"【前置依赖记忆引用句柄】\n请首轮立即调用 `memory__read_refs({refs_json})` 加载前序步骤完整原文。"
-                )
-
-            step_ctx = base_context.model_copy(update={"current_input": "\n\n".join(prompt_lines)})
-            step_dec = base_decision.model_copy(update={"target_node": resolved_agent_id})
+            worker_id = self._resolve_worker_id(step.assigned_node, active_ids)
+            worker = self._resolver.get(worker_id)
+            step_ctx = self._payload.build_step_context(base_context, plan, step, completed)
+            step_dec = base_decision.model_copy(update={"target_node": worker_id})
 
             async with self._semaphore:
-                if self._is_stale(event.session_id, event.plan_version) or aborted:
+                if error_reason is not None:
                     return
-                if board is not None:
-                    board.mark_running(step.step_id)
+                emit_component_status(f"🔄 **[Step #{step.step_id}]** 派发至 `{worker_id}` 执行中...\n")
                 try:
                     resp = await worker.run(step_ctx, step_dec)
                     if resp.status == AgentStatus.FAILED:
-                        raise RuntimeError(resp.error_message or f"Step #{step.step_id} returned FAILED")
+                        raise RuntimeError(resp.error_message or f"Step #{step.step_id} 执行失败")
 
-                    out_refs, summary = await self._offload_if_oversized(
-                        session_id=event.session_id,
-                        step=step,
-                        resolved_agent_id=resolved_agent_id,
-                        raw_output=resp.final_answer or "",
+                    sealed = await self._payload.offload_and_seal(
+                        base_context.session_id, step, worker_id, resp.final_answer or ""
                     )
-                    done_ids.add(step.step_id)
-                    step_outputs[step.step_id] = list(out_refs)
+                    completed[step.step_id] = sealed
+                    golden_refs.extend(sealed.output_memory_refs)
                     pending.pop(step.step_id, None)
-
-                    await self._bus.publish(
-                        TodoCompletedEvent(
-                            session_id=event.session_id,
-                            plan_version=event.plan_version,
-                            step_id=step.step_id,
-                            assigned_node=resolved_agent_id,
-                            output_memory_refs=out_refs,
-                            brief_summary=summary[:220],
-                        )
-                    )
+                    emit_component_status(f"✅ **[Step #{step.step_id}]** 完成: {sealed.brief_summary}\n")
                 except Exception as exc:
                     if type(exc).__name__ == "GraphInterrupt":
                         raise
-                    aborted = True
-                    await self._bus.publish(
-                        TodoFailedEvent(
-                            session_id=event.session_id,
-                            plan_version=event.plan_version,
-                            step_id=step.step_id,
-                            assigned_node=resolved_agent_id,
-                            error_ref=str(exc)[:300],
-                        )
-                    )
+                    error_reason = f"Step #{step.step_id} ({worker_id}) 失败: {exc}"
+                    emit_component_status(f"❌ **[Step #{step.step_id}]** 异常: {str(exc)[:120]}\n")
 
-        while pending and not aborted and not self._is_stale(event.session_id, event.plan_version):
-            ready = [s for s in pending.values() if all(d in done_ids for d in s.depends_on)]
+        while pending and error_reason is None:
+            ready = [s for s in pending.values() if all(d in completed for d in s.depends_on)]
             if not ready:
-                aborted = True
-                await self._bus.publish(
-                    TodoFailedEvent(
-                        session_id=event.session_id,
-                        plan_version=event.plan_version,
-                        step_id=next(iter(pending.keys())),
-                        assigned_node="task_dispatcher",
-                        error_ref="ExecutionPlan DAG 存在循环依赖或未满足的前置步骤",
+                error_reason = "DAG 存在未满足依赖或死锁"
+                break
+            await asyncio.gather(*(_execute_step(s) for s in ready))
+
+        return completed, error_reason, golden_refs
+
+    @staticmethod
+    def _synthesize_answer(goal: str, steps: List[AgentStep]) -> str:
+        if len(steps) == 1:
+            return steps[0].observation
+        body = "\n".join(f"- **{s.thought}** (`{s.action}`): {s.observation}" for s in steps)
+        return f"已完成目标「{goal}」的全部子任务：\n\n{body}"
+
+    async def execute(self, context: RouteContext, decision: RouteDecision) -> AgentResponse:
+        active_ids = [aid for aid in self._resolver.list_active_ids() if aid != "plan_solve_agent"]
+        if not active_ids:
+            return AgentResponse(status=AgentStatus.FAILED, final_answer="", error_message="运行时无可用执行器")
+
+        emit_component_status("🧠 **[Planner]** 正在构建全局并发执行蓝图...\n")
+        plan: ExecutionPlan = await self._planner.create_plan(context)
+        all_steps: List[AgentStep] = []
+        golden_refs: List[str] = []
+        replan_count = 0
+
+        while True:
+            if not plan.steps:
+                return AgentResponse(
+                    status=AgentStatus.COMPLETED,
+                    final_answer=self._synthesize_answer(context.current_input, all_steps),
+                    steps=all_steps,
+                )
+
+            emit_component_status(f"📋 **[Plan v{plan.plan_version}]** 共 {len(plan.steps)} 个并发子步骤已就绪\n")
+            completed, err_reason, batch_refs = await self._run_dag_batch(plan, context, decision, active_ids)
+            golden_refs.extend(batch_refs)
+
+            for sid in sorted(completed.keys()):
+                rec = completed[sid]
+                all_steps.append(
+                    AgentStep(
+                        step_index=len(all_steps) + 1,
+                        thought=f"Step #{sid}",
+                        action=rec.assigned_node,
+                        observation=rec.inline_output or rec.brief_summary,
                     )
                 )
-                break
-            await asyncio.gather(*(_run_single(s) for s in ready))
-            
+
+            if err_reason is None:
+                self.strip_dimension(
+                    plan,
+                    trigger=CulminationTrigger.TARGET_ACHIEVED,
+                    spatial_span=["dag_dispatcher"],
+                    imprint_legacy={"completed_count": len(all_steps)},
+                )
+                if golden_refs and self._bus is not None:
+                    await self._bus.publish(
+                        TaskVerifiedSuccessEvent(
+                            session_id=context.session_id,
+                            plan_version=plan.plan_version,
+                            task_summary=context.current_input[:160],
+                            golden_info_ids=list(dict.fromkeys(golden_refs)),
+                        )
+                    )
+                return AgentResponse(
+                    status=AgentStatus.COMPLETED,
+                    final_answer=self._synthesize_answer(context.current_input, all_steps),
+                    steps=all_steps,
+                    metadata={"plan_version": plan.plan_version, "golden_refs": golden_refs},
+                )
+
+            if replan_count >= self._max_replans:
+                return AgentResponse(
+                    status=AgentStatus.FAILED,
+                    final_answer="",
+                    error_message=f"超出最大重规划上限 ({self._max_replans} 次): {err_reason}",
+                    steps=all_steps,
+                )
+
+            replan_count += 1
+            emit_component_status(f"🔄 **[Evolve v{plan.plan_version + 1}]** 捕获异常，正在塑性校准重规划...\n")
+            plan = await self._planner.replan(context, plan, all_steps, err_reason)
