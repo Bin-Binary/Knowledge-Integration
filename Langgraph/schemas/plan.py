@@ -2,7 +2,15 @@
 from typing import List, Optional, Set
 from pydantic import Field, model_validator
 from schemas.base import ImmutableSchema
+from enum import Enum, auto
+import time
 
+class PlanRiskProfile(Enum):
+    """与 infra.cybernetics.PlanRiskProfile 同构的纯 Schema 层枚举，避免 schemas -> infra 循环依赖"""
+
+    IMMUNE_OR_STATIC = auto()
+    PARAMETRIC_DYNAMIC = auto()
+    HIGHLY_COMPRESSED = auto()
 
 class PlanStep(ImmutableSchema):
     """规划拆解出的单个原子子任务"""
@@ -26,7 +34,24 @@ class ExecutionPlan(ImmutableSchema):
     steps: List[PlanStep] = Field(..., min_length=1, description="有序原子执行步骤列表")
     is_replan: bool = Field(default=False, description="是否为遇到异常后的重规划方案")
     replan_count: int = Field(default=0, ge=0, description="当前累计重规划次数")
+    plan_version: int = Field(default=1, ge=1, description="单调递增计划版本号（防印记反噬）")
 
+    # 控制论过程演化元数据（自动满足 TargetProcess 结构化协议）
+    created_at: float = Field(default_factory=time.time, description="计划生成时的时间锁存戳")
+    risk_profile: PlanRiskProfile = Field(
+        default=PlanRiskProfile.PARAMETRIC_DYNAMIC,
+        description="默认按参数化动态过程管控（30分钟时效免疫墙）",
+    )
+
+    @property
+    def chronological_gradient_latch_time(self) -> float:
+        """满足 TargetProcess.chronological_gradient_latch_time 契约"""
+        return self.created_at
+
+    @property
+    def control_risk_profile(self) -> PlanRiskProfile:
+        """满足 TargetProcess.control_risk_profile 契约"""
+        return self.risk_profile
     @model_validator(mode="after")
     def validate_dag_dependencies(self) -> "ExecutionPlan":
         step_ids = [s.step_id for s in self.steps]
@@ -61,3 +86,25 @@ class ExecutionPlan(ImmutableSchema):
             raise ValueError("ExecutionPlan 校验失败：步骤依赖关系中存在循环依赖（Cycle）。")
 
         return self
+
+class StepExecutionRecord(ImmutableSchema):
+    """
+    单步执行过程记录（同步实现 TargetProcess 协议，供 Dispatcher 实施维度剪切冻结）：
+    - 承载双态输出：小于 10K 字符直接保留 inline_output 内存传递；超长则旁路外置为 memory_refs。
+    """
+
+    step_id: int
+    assigned_node: str
+    brief_summary: str
+    inline_output: Optional[str] = None
+    output_memory_refs: List[str] = Field(default_factory=list)
+    latched_at: float = Field(default_factory=time.time)
+    risk_profile: PlanRiskProfile = PlanRiskProfile.PARAMETRIC_DYNAMIC
+
+    @property
+    def chronological_gradient_latch_time(self) -> float:
+        return self.latched_at
+
+    @property
+    def control_risk_profile(self) -> PlanRiskProfile:
+        return self.risk_profile        
