@@ -1,20 +1,19 @@
-# app/assembly/stages/03_tools_agents.py
+# app/assembly/stages/03_tools.py
 from __future__ import annotations
 
-import inspect
 import json
 import logging
 from pathlib import Path
-from typing import Any, Dict, Optional
+from typing import Optional
 
 from app.assembly.registry import AssemblyContext, ContainerAssemblyRegistry
-from components.agents import AgentPluginCatalog, AgentRegistry
 from infra.mcp.client_manager import McpClientManager
 from infra.skills.catalog_loader import SkillCatalog
 from infra.tools import AggregatedToolRegistry
 from schemas.integration import IntegrationManifest
 
 logger = logging.getLogger(__name__)
+
 
 def _load_manifest(config_path: str) -> Optional[IntegrationManifest]:
     path = Path(config_path)
@@ -23,11 +22,12 @@ def _load_manifest(config_path: str) -> Optional[IntegrationManifest]:
     try:
         return IntegrationManifest.model_validate(json.loads(path.read_text(encoding="utf-8")))
     except Exception as exc:
-        logger.error("[Assembly:ToolsAgents] 集成清单加载失败: %s", exc)
+        logger.error("[Assembly:Tools] 集成清单加载失败: %s", exc)
         return None
 
-@ContainerAssemblyRegistry.register_stage("tools_and_agents", priority=30)
-def assemble_tools_and_agents(ctx: AssemblyContext) -> None:
+
+@ContainerAssemblyRegistry.register_stage("tools_and_integrations", priority=30)
+def assemble_tools_and_integrations(ctx: AssemblyContext) -> None:
     sys_cfg = ctx.sys_cfg
     skill_catalog: Optional[SkillCatalog] = None
     mcp_manager: Optional[McpClientManager] = None
@@ -51,38 +51,10 @@ def assemble_tools_and_agents(ctx: AssemblyContext) -> None:
         runtime_memory=ctx.services.get("runtime_memory"),
     )
 
-    # 扫描原子执行器包（通用对话、知识学习、纯单步原子工具代理）
-    AgentPluginCatalog.discover("components.agents")
-    agent_registry = AgentRegistry()
-    adapters = ctx.services["adapters"]
-    shared_deps: Dict[str, Any] = {
-        "knowledge_engine": ctx.services.get("knowledge_engine"),
-        "max_iterations": kn_cfg.max_iterations,
-        "skill_catalog": skill_catalog,
-        "tool_registry": tool_registry,
-        "exception_mapper": ctx.services.get("exception_mapper"),
-        "workspace_root": sys_cfg.agent_workspace.workspace_root,
-    }
-
-    for agent_id, spec in AgentPluginCatalog.all_specs().items():
-        if agent_id == "plan_solve_agent":
-            continue
-        if agent_id == "knowledge_agent" and shared_deps["knowledge_engine"] is None:
-            continue
-
-        llm = adapters.get(spec.default_llm_role, adapters["executor"])
-        sig = inspect.signature(spec.agent_cls.__init__)
-        init_kwargs: Dict[str, Any] = {"llm_client": llm}
-        for param_name in sig.parameters:
-            if param_name not in ("self", "llm_client") and param_name in shared_deps:
-                init_kwargs[param_name] = shared_deps[param_name]
-        agent_registry.register_instance(spec.agent_cls(**init_kwargs))
-
     ctx.services.update(
         {
             "skill_catalog": skill_catalog,
             "mcp_manager": mcp_manager,
             "tool_registry": tool_registry,
-            "agent_registry": agent_registry,
         }
     )
