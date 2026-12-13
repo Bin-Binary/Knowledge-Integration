@@ -22,7 +22,6 @@ SUBAGENT_INHERITED_READONLY_TOOLS: frozenset[str] = frozenset(
         "git__log",
         "git__show_batch",
         "git__status_diff",
-        "skill__read_doc",
         "think__reflect_and_plan",
         "memory__store_note",
         "memory__search",

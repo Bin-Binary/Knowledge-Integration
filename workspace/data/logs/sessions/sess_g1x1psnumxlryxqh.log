@@ -1,0 +1,957 @@
+2026-12-13 19:43:21 | INFO    | [tr_1jz1641qmxlrz11m] | [sess_g1x1psnumxlryxqh] | agent_app | [StreamRequestIn] trace_id=tr_1jz1641qmxlrz11m session_id=sess_g1x1psnumxlryxqh msg_len=26
+2026-12-13 19:43:21 | INFO    | [tr_1jz1641qmxlrz11m] | [sess_g1x1psnumxlryxqh] | uvicorn.access | 127.0.0.1:56187 - "POST /v1/agent/chat/stream HTTP/1.1" 200
+2026-12-13 19:43:21 | INFO    | [tr_1jz1641qmxlrz11m] | [sess_g1x1psnumxlryxqh] | graphs.intent_graph | [intent_recognition_node] started.
+2026-12-13 19:43:21 | INFO    | [tr_1jz1641qmxlrz11m] | [sess_g1x1psnumxlryxqh] | graphs.intent_graph | [IntentNode] Intent=complex_plan | Conf=1.00
+2026-12-13 19:43:21 | INFO    | [tr_1jz1641qmxlrz11m] | [sess_g1x1psnumxlryxqh] | graphs.intent_graph | [intent_recognition_node] succeeded in 1.6ms.
+2026-12-13 19:43:21 | INFO    | [tr_1jz1641qmxlrz11m] | [sess_g1x1psnumxlryxqh] | graphs.routing_graph | [routing_node] started.
+2026-12-13 19:43:21 | INFO    | [tr_1jz1641qmxlrz11m] | [sess_g1x1psnumxlryxqh] | components.routing.router | [CatalogRouter.dispatch] started.
+2026-12-13 19:43:21 | INFO    | [tr_1jz1641qmxlrz11m] | [sess_g1x1psnumxlryxqh] | components.routing.router | [CatalogRouter.dispatch] succeeded in 0.3ms.
+2026-12-13 19:43:21 | INFO    | [tr_1jz1641qmxlrz11m] | [sess_g1x1psnumxlryxqh] | graphs.routing_graph | [RoutingNode] Target=plan_solve_agent | Domain=TargetDomain.EXECUTION | Conf=1.00
+2026-12-13 19:43:21 | INFO    | [tr_1jz1641qmxlrz11m] | [sess_g1x1psnumxlryxqh] | graphs.routing_graph | [routing_node] succeeded in 0.7ms.
+2026-12-13 19:43:21 | INFO    | [tr_1jz1641qmxlrz11m] | [sess_g1x1psnumxlryxqh] | components.internal_knowledge.storage.base_storage | [local_markdown] 知识检索完成：未命中条目 (trace_id=tr_1jz1641qmxlrz11m, 耗时=0.00s)
+2026-12-13 19:43:21 | INFO    | [tr_1jz1641qmxlrz11m] | [sess_g1x1psnumxlryxqh] | graphs.execution_graph | [agent_streaming_execution_node] started.
+2026-12-13 19:43:22 | INFO    | [tr_1jz1641qmxlrz11m] | [sess_g1x1psnumxlryxqh] | httpx | HTTP Request: POST https://api.deepseek.com/chat/completions "HTTP/1.1 200 OK"
+2026-12-13 19:43:23 | INFO    | [tr_1jz1641qmxlrz11m] | [sess_g1x1psnumxlryxqh] | components.planning.strategies.dag_planner | [CyberneticDagPlanner] Turn #1 调用工具: ['skill__read_doc']
+2026-12-13 19:43:24 | INFO    | [tr_1jz1641qmxlrz11m] | [sess_g1x1psnumxlryxqh] | httpx | HTTP Request: POST https://api.deepseek.com/chat/completions "HTTP/1.1 200 OK"
+2026-12-13 19:43:24 | INFO    | [tr_1jz1641qmxlrz11m] | [sess_g1x1psnumxlryxqh] | components.planning.strategies.dag_planner | [CyberneticDagPlanner] Turn #2 调用工具: ['skill__read_doc', 'skill__read_doc']
+2026-12-13 19:43:25 | INFO    | [tr_1jz1641qmxlrz11m] | [sess_g1x1psnumxlryxqh] | httpx | HTTP Request: POST https://api.deepseek.com/chat/completions "HTTP/1.1 200 OK"
+2026-12-13 19:43:27 | INFO    | [tr_1jz1641qmxlrz11m] | [sess_g1x1psnumxlryxqh] | components.planning.strategies.dag_planner | [CyberneticDagPlanner] Turn #3 调用工具: ['skill__read_doc', 'skill__read_doc', 'skill__read_doc', 'skill__read_doc']
+2026-12-13 19:43:28 | INFO    | [tr_1jz1641qmxlrz11m] | [sess_g1x1psnumxlryxqh] | httpx | HTTP Request: POST https://api.deepseek.com/chat/completions "HTTP/1.1 200 OK"
+2026-12-13 19:43:32 | INFO    | [tr_1jz1641qmxlrz11m] | [sess_g1x1psnumxlryxqh] | components.planning.strategies.dag_planner | [CyberneticDagPlanner] Turn #4 调用工具: ['skill__read_doc', 'skill__read_doc']
+2026-12-13 19:43:33 | INFO    | [tr_1jz1641qmxlrz11m] | [sess_g1x1psnumxlryxqh] | httpx | HTTP Request: POST https://api.deepseek.com/chat/completions "HTTP/1.1 200 OK"
+2026-12-13 19:43:49 | INFO    | [tr_1jz1641qmxlrz11m] | [sess_g1x1psnumxlryxqh] | components.planning.strategies.dag_planner | [CyberneticDagPlanner] Turn #5 调用工具: ['ExecutionPlan']
+2026-12-13 19:43:49 | INFO    | [tr_1jz1641qmxlrz11m] | [sess_g1x1psnumxlryxqh] | components.planning.telemetry | [PlanTelemetry] 📋 生成完整执行计划 (v1, replan=False):
+{
+  "goal": "按 okl-ingest + okl-authoring 标准规程，将 sources/infra 仓库（{repo}=infra）完整抽取为 Obsidian 代码知识库：地形扫描→子模块六件套→流程清单→仓内用例→9 类补充页→全局关联与回链→覆盖记录→按 candidate 清单逐条 deep-dive 六件套→global-synthesis 综合重写 index.md 与 system-architecture.md，最终 pipeline status 全部 done。",
+  "plan_version": 1,
+  "is_replan": false,
+  "replan_count": 0,
+  "steps": [
+    {
+      "step_id": 1,
+      "description": "只读定位与地形扫描：运行 helper `node {using-okl-skill-root}/scripts/okl.mjs resolve` 解析 {kb-root}（found:false+source:default 时直接取默认 {cwd}/code-kb 绝对路径）并执行 `pipeline status --repo infra` 记录初始进度；随后对 sources/infra 做信号驱动快速扫描——顶层目录、manifest/构建文件（CMakeLists.txt、Makefile、conanfile.*、vcpkg.json、README、package.json、go.mod、pyproject.toml、pom.xml、build.gradle、Dockerfile 等）、入口文件（main.c/main.cpp/src/main.*/cmd/*/框架引导模块）、装配初始化代码（服务注册、路由装配、工厂/单例、wire/container），跳过 vendor/node_modules/build/dist/third_party/.git；产出仓库形状、技术栈、分层、入口区域认知与 overview/architecture 的写作素材（本仓定位、职责边界、上下文与依赖边界、可画的 mermaid 分层依赖关系）。严禁修改任何文件。",
+      "assigned_node": "repo_explorer",
+      "depends_on": [],
+      "status": "pending"
+    },
+    {
+      "step_id": 2,
+      "description": "只读子模块边界调研：扫描 sources/infra 核心模块目录，读 index/barrel/export 与公共接口，分析模块间 import/include/注册依赖，判定真实职责边界；外部依赖、第三方库、其它仓 module 不建 submodule（归 api-depend）。为每个真实职责单元给出「中文 topic 名」（如「配置加载模块」「资源调度器」，禁止照抄英文目录名/类名，专有名词/协议名可保留原文）+ 源码线索 + 相互 depends-on 边；同时给出该 stage 的子 agent 分发建议（一 topic 对应一个子 agent 的六件套）。",
+      "assigned_node": "repo_explorer",
+      "depends_on": [],
+      "status": "pending"
+    },
+    {
+      "step_id": 3,
+      "description": "只读流程与补充页证据调研：先按语言判定读子规程——C/C++ 子系统读 okl-ingest/references/c-cpp-flow-discovery.md，非 C/C++ 读 okl-ingest/references/general-flow-discovery.md（只读相关一份）；枚举入口（CLI/守护/消息/定时/接口 handler）、确认三段证据链、判断可达性、过滤常量族噪声、合并同质分支，产出排好「分析顺序」的全量流程候选（流程名尽量中文命名）。同一轮核验补充页素材：对外接口面（路由/proto/OpenAPI/controller/消息契约）、外部依赖接口与超时重试（含 C/C++/通信仓 generated/ 中的协议标识、service 接口、message/enum 定义与 dispatch 元数据）、可配置项与特性开关、6 类设计约束（业务场景→功能特性→业务规则→规格约束→硬件约束→安全约束）、人机接口（CLI/MIB/SNMP/YANG 等）、业务术语表（中英全称+使用场景+出处）。",
+      "assigned_node": "repo_explorer",
+      "depends_on": [],
+      "status": "pending"
+    },
+    {
+      "step_id": 4,
+      "description": "只读数据结构与资源开销调研：梳理本仓核心数据结构（管理对象、ORM 模型、schema/proto/types、状态结构、状态机迁移）与数据模型页素材；梳理资源维度——外部输入（网络/存储/配置/消息队列）、核心关注资源（数据库/缓存/硬件/第三方）、各场景峰值开销与瓶颈，量级必须量化（QPS/条数/MB），并标注对应场景与源码出处，供 resource-analysis 页使用。",
+      "assigned_node": "repo_explorer",
+      "depends_on": [],
+      "status": "pending"
+    },
+    {
+      "step_id": 5,
+      "description": "落盘 terrain 阶段：在 {kb-root} 下依次 `node {using-okl-skill-root}/scripts/okl.mjs scaffold overview --repo infra`、`scaffold architecture --repo infra` 获取骨架文本，按模板结构用步骤 1 素材填写并 Write 到脚本打印的绝对路径：repos/infra/overview.md（本仓定位、模块定义、职责边界、上下文与依赖边界）与 repos/infra/architecture.md（逻辑视图 + 仓库路由链向 overview/submodules/flows/contracts/data-models + 一张 mermaid graph/flowchart TD 架构图）。frontmatter 按 okl-authoring/references/frontmatter-schema.md 填全 Tier1 字段，updated 为当天，sources 用 path:func() 无行号。写完 append {kb-root}/log.md。",
+      "assigned_node": "workspace_builder",
+      "depends_on": [
+        1
+      ],
+      "status": "pending"
+    },
+    {
+      "step_id": 6,
+      "description": "落盘 submodules 阶段：按步骤 2 的边界候选，为每个中文 topic 建 repos/infra/submodules/{topic}/ 六件套（overview、api-both、feature-coupling、state-transition、constrains、data-models）。子 agent 编排铁律：一个子 agent 只处理一个 topic 的完整六件套，跨 topic 可并行但同一 topic 内必须单线程逐件（scaffold 该 member → 读模板结构 → 按源码证据填正文 → Write 到打印绝对路径 → 核对结构 → 下一件）；主 agent 必须把 {kb-root} 绝对路径写入每个子 agent prompt，且不得预先摘录 scaffold 输出或模板正文，子 agent 自己跑 `scaffold submodule --repo infra --topic {topic} --member {member}` 并自读 references；无状态机则整份删除 state-transition.md 不留空占位；topic 依赖用 frontmatter depends-on + 正文双链；主 agent 核对落点均在 {kb-root}/repos/infra/submodules/ 下并汇总各 topic 知识大纲。",
+      "assigned_node": "workspace_builder",
+      "depends_on": [
+        2,
+        5
+      ],
+      "status": "pending"
+    },
+    {
+      "step_id": 7,
+      "description": "落盘 candidate-flows 阶段：`scaffold candidate-flow --repo infra` 获取骨架，把步骤 3 枚举的全部流程写入 repos/infra/candidate-flow.md 同一张追踪表（流程名中文、入口证据、分析顺序、状态初始 `待深挖`），不生成单文件浅流程页；完整列出召回结果后再收敛。",
+      "assigned_node": "workspace_builder",
+      "depends_on": [
+        6
+      ],
+      "status": "pending"
+    },
+    {
+      "step_id": 8,
+      "description": "落盘 repo-usecases 阶段：按 okl-authoring/pipelines/ingest/repo-usecases.md 指令，按业务场景拆分生成 repos/infra/usecases/{title}.md（每场景一页一 H1），严格按 元信息→流程概览→架构→前置约束→详细流程→输入输出→异常处理→资源交互→关联场景 结构填写；每步骤打标签（[自由新增]/[照搬或调用]/[模糊待澄清]/[需进一步拆解]），照搬必写 path:func()；mermaid 图与正文步骤一致，异常表覆盖所有分支含隐式边界。完成后按 instructionSelfReport 自查并记录到 log.md。",
+      "assigned_node": "workspace_builder",
+      "depends_on": [
+        7
+      ],
+      "status": "pending"
+    },
+    {
+      "step_id": 9,
+      "description": "落盘 supplements 阶段（9 页全必生成）：逐页串行完成 glossary.md、api-surface.md、api-depend.md、data-models.md、specifications.md、constraints.md、resource-analysis.md、human-interfaces.md 及 repo 用例补充（不适用类型也生成并标 confidence: low + 正文一句说明），单页闭环为 `scaffold {type} --repo infra` → 读模板 → 按结构填正文 → Write → 核对模板结构 → 下一页，严禁并行 scaffold/Write。数据来源用步骤 3、4 证据：api-surface 覆盖路由/proto/OpenAPI/controller/消息契约；api-depend 覆盖外部接口/协议/超时重试/失败影响；constraints 提取 6 类约束+变更检查单+取值变更影响并每条填来源与违反后果；resource-analysis 按 §1 外部输入 4 类分表→§2 核心关注资源 4 类分表+瓶颈汇总→§3 单场景峰值表+全局风险清单，量级量化禁模糊词；glossary 表格四列齐全、缩写无确证不臆测。",
+      "assigned_node": "workspace_builder",
+      "depends_on": [
+        8
+      ],
+      "status": "pending"
+    },
+    {
+      "step_id": 10,
+      "description": "落盘 global-relate + backlinks + coverage 三阶段：按 pipelines/ingest/global-relate.md 打通仓间/视图间关系（补 producer/consumer/depends-on 图边与全局 domains/contracts 引用，缺对端标 partial 不编造）；按 backlinks.md 校验并补齐双链双向闭环（新页至少一条入链或为有意入口页）；再 `scaffold coverage --repo infra` 生成 global/architecture/coverage.md 记录覆盖深度、待接合边与盲区（只追加）。自查项写回 log.md。",
+      "assigned_node": "workspace_builder",
+      "depends_on": [
+        9
+      ],
+      "status": "pending"
+    },
+    {
+      "step_id": 11,
+      "description": "落盘 deep-dive 阶段：按 repos/infra/candidate-flow.md 的分析顺序串行深挖每条流程，每条流程一个专职子 agent 且子 agent 必须自己调用 okl-deep-analysis skill（`pipeline next --repo infra --pipeline deep-analysis --topic {流程名} --kb-root {kb-root}` 逐步获取 stage 指令、自读 okl-authoring/references/，不接受主 agent 预先摘录的指令/模板），产出 {kb-root}/repos/infra/flows/{流程名}/ 完整六件套（调用树、主干流程、分支主题、跨边界数据流、数据结构、自查报告）；六件齐备后该行状态翻 `已深挖`，缺文件夹即判 not-done 不可手敲状态。主 agent 核对落点均在 repos/infra/flows/ 下并汇总每条流程摘要与低置信缺口。",
+      "assigned_node": "workspace_builder",
+      "depends_on": [
+        10
+      ],
+      "status": "pending"
+    },
+    {
+      "step_id": 12,
+      "description": "落盘 global-synthesis 收尾阶段：重读当前知识库骨架（repos/infra/overview.md、architecture.md、candidate-flow.md、已深挖 flows/、global/domains、global/contracts、global/use-cases、global/architecture/coverage.md），随后综合重写两份顶层视图——index.md（知识全貌预览：叙事讲清覆盖的业务与系统、核心业务域、核心流程与跨边界契约，链接作为导航；首次运行先 `scaffold index --title {知识库标题}`）与 global/architecture/system-architecture.md（系统架构叙事+架构图，回答架构如何咬合；首次 `scaffold system-architecture`）。不得只建空文件过闸门、不得漏掉本次新增 infra 仓与既有内容的关系。最后运行 `pipeline status --repo infra` 确认全 stage done，并在 {kb-root}/log.md 追加收尾记录。",
+      "assigned_node": "workspace_builder",
+      "depends_on": [
+        11
+      ],
+      "status": "pending"
+    }
+  ]
+}
+2026-12-13 19:43:49 | INFO    | [tr_1jz1641qmxlrz11m] | [sess_g1x1psnumxlryxqh] | infra.deepagent.runner | [DeepAgentWorkerRunner.run] started.
+2026-12-13 19:43:49 | INFO    | [tr_1jz1641qmxlrz11m] | [sess_g1x1psnumxlryxqh] | infra.deepagent.factory | [DeepAgentRuntime.build_worker] started.
+2026-12-13 19:43:49 | ERROR   | [tr_1jz1641qmxlrz11m] | [sess_g1x1psnumxlryxqh] | infra.deepagent.factory | [DeepAgentRuntime.build_worker] failed after 29.2ms | error=functools.partial(<bound method SkillDocToolProvider._read_skill_doc of <infra.tools.skill_doc_tools.SkillDocToolProvider object at 0x0000013BDDB9BD10>>, 'repo_explorer') is not a module, class, method, or function.
+Traceback (most recent call last):
+  File "C:\lbyier\code_repo\knowledge-integration\Langgraph\infra\observability\legacy_context.py", line 246, in async_wrapper
+    result = await func(*args, **kwargs)
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\lbyier\code_repo\knowledge-integration\Langgraph\infra\deepagent\factory.py", line 111, in build_worker
+    worker_graph = create_deep_agent(
+                   ^^^^^^^^^^^^^^^^^^
+  File "C:\lbyier\code_repo\knowledge-integration\Langgraph\.venv\Lib\site-packages\deepagents\graph.py", line 933, in create_deep_agent
+    sub_agent_middleware = SubAgentMiddleware(
+                           ^^^^^^^^^^^^^^^^^^^
+  File "C:\lbyier\code_repo\knowledge-integration\Langgraph\.venv\Lib\site-packages\deepagents\middleware\subagents.py", line 1123, in __init__
+    task_tool = _build_task_tool(
+                ^^^^^^^^^^^^^^^^^
+  File "C:\lbyier\code_repo\knowledge-integration\Langgraph\.venv\Lib\site-packages\deepagents\middleware\subagents.py", line 1020, in _build_task_tool
+    compiled_subagents = [_compile_spec(spec) for spec in subagents]
+                          ^^^^^^^^^^^^^^^^^^^
+  File "C:\lbyier\code_repo\knowledge-integration\Langgraph\.venv\Lib\site-packages\deepagents\middleware\subagents.py", line 830, in _compile_spec
+    "runnable": create_sub_agent(
+                ^^^^^^^^^^^^^^^^^
+  File "C:\lbyier\code_repo\knowledge-integration\Langgraph\.venv\Lib\site-packages\deepagents\middleware\subagents.py", line 678, in create_sub_agent
+    return create_agent(model, **create_agent_kwargs)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\lbyier\code_repo\knowledge-integration\Langgraph\.venv\Lib\site-packages\langchain\agents\factory.py", line 1144, in create_agent
+    ToolNode(
+  File "C:\lbyier\code_repo\knowledge-integration\Langgraph\.venv\Lib\site-packages\langgraph\prebuilt\tool_node.py", line 808, in __init__
+    self._injected_args[tool_.name] = _get_all_injected_args(tool_)
+                                      ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\lbyier\code_repo\knowledge-integration\Langgraph\.venv\Lib\site-packages\langgraph\prebuilt\tool_node.py", line 2036, in _get_all_injected_args
+    func_annotations = get_type_hints(func, include_extras=True) if func else {}
+                       ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\lbyier\Python\Lib\typing.py", line 2295, in get_type_hints
+    raise TypeError('{!r} is not a module, class, method, '
+TypeError: functools.partial(<bound method SkillDocToolProvider._read_skill_doc of <infra.tools.skill_doc_tools.SkillDocToolProvider object at 0x0000013BDDB9BD10>>, 'repo_explorer') is not a module, class, method, or function.
+2026-12-13 19:43:49 | ERROR   | [tr_1jz1641qmxlrz11m] | [sess_g1x1psnumxlryxqh] | infra.deepagent.runner | [DeepAgentWorkerRunner.run] failed after 50.3ms | error=functools.partial(<bound method SkillDocToolProvider._read_skill_doc of <infra.tools.skill_doc_tools.SkillDocToolProvider object at 0x0000013BDDB9BD10>>, 'repo_explorer') is not a module, class, method, or function.
+Traceback (most recent call last):
+  File "C:\lbyier\code_repo\knowledge-integration\Langgraph\infra\observability\legacy_context.py", line 246, in async_wrapper
+    result = await func(*args, **kwargs)
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\lbyier\code_repo\knowledge-integration\Langgraph\infra\deepagent\runner.py", line 145, in run
+    graph = await self.ensure_compiled()
+            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\lbyier\code_repo\knowledge-integration\Langgraph\infra\deepagent\runner.py", line 67, in ensure_compiled
+    self._compiled_graph = await DeepAgentRuntimeFactory.build_worker(
+                           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\lbyier\code_repo\knowledge-integration\Langgraph\infra\observability\legacy_context.py", line 246, in async_wrapper
+    result = await func(*args, **kwargs)
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\lbyier\code_repo\knowledge-integration\Langgraph\infra\deepagent\factory.py", line 111, in build_worker
+    worker_graph = create_deep_agent(
+                   ^^^^^^^^^^^^^^^^^^
+  File "C:\lbyier\code_repo\knowledge-integration\Langgraph\.venv\Lib\site-packages\deepagents\graph.py", line 933, in create_deep_agent
+    sub_agent_middleware = SubAgentMiddleware(
+                           ^^^^^^^^^^^^^^^^^^^
+  File "C:\lbyier\code_repo\knowledge-integration\Langgraph\.venv\Lib\site-packages\deepagents\middleware\subagents.py", line 1123, in __init__
+    task_tool = _build_task_tool(
+                ^^^^^^^^^^^^^^^^^
+  File "C:\lbyier\code_repo\knowledge-integration\Langgraph\.venv\Lib\site-packages\deepagents\middleware\subagents.py", line 1020, in _build_task_tool
+    compiled_subagents = [_compile_spec(spec) for spec in subagents]
+                          ^^^^^^^^^^^^^^^^^^^
+  File "C:\lbyier\code_repo\knowledge-integration\Langgraph\.venv\Lib\site-packages\deepagents\middleware\subagents.py", line 830, in _compile_spec
+    "runnable": create_sub_agent(
+                ^^^^^^^^^^^^^^^^^
+  File "C:\lbyier\code_repo\knowledge-integration\Langgraph\.venv\Lib\site-packages\deepagents\middleware\subagents.py", line 678, in create_sub_agent
+    return create_agent(model, **create_agent_kwargs)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\lbyier\code_repo\knowledge-integration\Langgraph\.venv\Lib\site-packages\langchain\agents\factory.py", line 1144, in create_agent
+    ToolNode(
+  File "C:\lbyier\code_repo\knowledge-integration\Langgraph\.venv\Lib\site-packages\langgraph\prebuilt\tool_node.py", line 808, in __init__
+    self._injected_args[tool_.name] = _get_all_injected_args(tool_)
+                                      ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\lbyier\code_repo\knowledge-integration\Langgraph\.venv\Lib\site-packages\langgraph\prebuilt\tool_node.py", line 2036, in _get_all_injected_args
+    func_annotations = get_type_hints(func, include_extras=True) if func else {}
+                       ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\lbyier\Python\Lib\typing.py", line 2295, in get_type_hints
+    raise TypeError('{!r} is not a module, class, method, '
+TypeError: functools.partial(<bound method SkillDocToolProvider._read_skill_doc of <infra.tools.skill_doc_tools.SkillDocToolProvider object at 0x0000013BDDB9BD10>>, 'repo_explorer') is not a module, class, method, or function.
+2026-12-13 19:43:50 | INFO    | [tr_1jz1641qmxlrz11m] | [sess_g1x1psnumxlryxqh] | httpx | HTTP Request: POST https://api.deepseek.com/chat/completions "HTTP/1.1 200 OK"
+2026-12-13 19:44:07 | INFO    | [tr_1jz1641qmxlrz11m] | [sess_g1x1psnumxlryxqh] | components.planning.strategies.dag_planner | [CyberneticDagPlanner] Turn #1 调用工具: ['ExecutionPlan']
+2026-12-13 19:44:07 | INFO    | [tr_1jz1641qmxlrz11m] | [sess_g1x1psnumxlryxqh] | components.planning.telemetry | [PlanTelemetry] 📋 生成完整执行计划 (v2, replan=True):
+{
+  "goal": "按 okl-ingest + okl-authoring 规程，将 sources/infra 仓库完整抽取为 Obsidian 代码知识库（地形扫描→子模块六件套→流程清单→仓内用例→9 类补充页→全局关联回链→覆盖记录→按 candidate 清单逐条 deep-dive 六件套→global-synthesis 重写 index.md 与 system-architecture.md），并落地全部 wiki 页面使 pipeline status 全为 done。",
+  "plan_version": 2,
+  "is_replan": true,
+  "replan_count": 1,
+  "steps": [
+    {
+      "step_id": 1,
+      "description": "【地形扫描】对 sources/infra 仓库做一次性只读全量地形勘察：输出顶层目录树、语言分布、构建/依赖清单文件（pom.xml|package.json|go.mod|CMakeLists|requirements 等）、CI/流水线配置（.codehub、cloudbuild 等）、入口点与启动脚本、docs 目录、测试与示例目录、显式模块/子目录边界清单。产出可直接用于切分子模块的“模块边界表”，严禁在此步之后重复全量扫描。",
+      "assigned_node": "repo_explorer",
+      "depends_on": [],
+      "status": "pending"
+    },
+    {
+      "step_id": 2,
+      "description": "【子模块六件套-A组】依据 Step1 模块边界表，取 A 组模块（按路径排序前 1/4 的独立子目录）逐模块产出六件套素材：模块概览(overview)、架构与内部结构(architecture)、对外契约与接口(contract)、依赖与上下游(dependencies)、关键流程/执行路径(flows)、风险与注意事项(risks)。证据须给出仓库相对路径与符号名，只读不改文件。",
+      "assigned_node": "repo_explorer",
+      "depends_on": [
+        1
+      ],
+      "status": "pending"
+    },
+    {
+      "step_id": 3,
+      "description": "【子模块六件套-B组】同 A 组口径，覆盖 B 组模块（路径排序 1/4~2/4 区间的独立子目录），逐模块产出 overview/architecture/contract/dependencies/flows/risks 六件套素材，标注文件路径与关键符号行号锚点。",
+      "assigned_node": "repo_explorer",
+      "depends_on": [
+        1
+      ],
+      "status": "pending"
+    },
+    {
+      "step_id": 4,
+      "description": "【子模块六件套-C组】同 A 组口径，覆盖 C 组模块（路径排序 2/4~3/4 区间的独立子目录），逐模块产出 overview/architecture/contract/dependencies/flows/risks 六件套素材，标注文件路径与关键符号行号锚点。",
+      "assigned_node": "repo_explorer",
+      "depends_on": [
+        1
+      ],
+      "status": "pending"
+    },
+    {
+      "step_id": 5,
+      "description": "【子模块六件套-D组】同 A 组口径，覆盖 D 组模块（路径排序末 1/4 区间及根目录级公共代码/配置基建），逐模块产出 overview/architecture/contract/dependencies/flows/risks 六件套素材，标注文件路径与关键符号行号锚点。",
+      "assigned_node": "repo_explorer",
+      "depends_on": [
+        1
+      ],
+      "status": "pending"
+    },
+    {
+      "step_id": 6,
+      "description": "【流程清单抽取】基于地形报告定位所有业务流程/执行路径/调用链/流水线阶段（CI 门禁、构建、部署、发布、巡检等），输出结构化流程清单：流程名→触发点→入口函数/脚本→关键阶段序列→涉及模块→关键文件路径，供后续 flow 页与 deep-dive 复用。",
+      "assigned_node": "repo_explorer",
+      "depends_on": [
+        1
+      ],
+      "status": "pending"
+    },
+    {
+      "step_id": 7,
+      "description": "【仓内用例采集】遍历仓库内 tests/、examples/、scripts/、demo/ 等目录与文档示例，采集“仓内用例”：用例名→被测/示例对象→运行方式命令→断言/预期行为→关联模块与流程，形成用例清单与证据路径。",
+      "assigned_node": "repo_explorer",
+      "depends_on": [
+        1
+      ],
+      "status": "pending"
+    },
+    {
+      "step_id": 8,
+      "description": "【9 类补充页素材】汇总 Step2-7 结论，为 okl-authoring 规定的 9 类补充页逐类采集证据素材：①依赖清单 ②接口/契约 ③配置项 ④部署与发布 ⑤运维与排障 ⑥数据/模型 ⑦错误码与异常处理 ⑧风险与债务 ⑨FAQ/常见问题。每类需给出可核验的仓库路径证据与置信度，缺失项显式标记 gap。",
+      "assigned_node": "repo_explorer",
+      "depends_on": [
+        2,
+        3,
+        4,
+        5,
+        6,
+        7
+      ],
+      "status": "pending"
+    },
+    {
+      "step_id": 9,
+      "description": "【candidate 清单 + 全局关联基线】基于前述素材生成 deep-dive candidate 清单（每条：candidate_id、目标函数/流程/业务点、所属模块、优先级、证据锚点），并同步产出全局关联基线：模块间依赖边、模块→流程映射、术语表与跨页 wikilink 候选清单，用于后续回链与 global-synthesis。",
+      "assigned_node": "repo_explorer",
+      "depends_on": [
+        8
+      ],
+      "status": "pending"
+    },
+    {
+      "step_id": 10,
+      "description": "【deep-dive 组1】按 candidate 清单优先级顺序取第 1 组 candidate（约前 1/3），逐条执行阶段化源码追踪：入口→分支→调用树→关键数据结构→副作用与异常路径→结论，产出 deep-dive 六件套（overview/sequence/participants&data/edge-cases&errors/contracts&impacts/evidence）素材，每条均需行号级 source evidence。",
+      "assigned_node": "repo_explorer",
+      "depends_on": [
+        9
+      ],
+      "status": "pending"
+    },
+    {
+      "step_id": 11,
+      "description": "【deep-dive 组2】按 candidate 清单优先级顺序取第 2 组 candidate（约中 1/3），同组1口径逐条执行阶段化源码追踪并产出 deep-dive 六件套素材，标注参与者/数据流、边界与错误分支、契约影响面、行号级证据。",
+      "assigned_node": "repo_explorer",
+      "depends_on": [
+        9
+      ],
+      "status": "pending"
+    },
+    {
+      "step_id": 12,
+      "description": "【deep-dive 组3】按 candidate 清单优先级顺序取第 3 组 candidate（约后 1/3 及剩余低优先级项），同组1口径逐条执行阶段化源码追踪并产出 deep-dive 六件套素材；对证据不足的 candidate 标记 status: draft 并写明 gap 与待补证据。",
+      "assigned_node": "repo_explorer",
+      "depends_on": [
+        9
+      ],
+      "status": "pending"
+    },
+    {
+      "step_id": 13,
+      "description": "【基础知识库落盘】按 okl-authoring 契约（五视图模型、目录布局、frontmatter schema、页形态、source evidence、confidence/status、双向链接）物理写入：overview/architecture 地形页、全部子模块六件套页、flow 页、仓内用例页、9 类补充页、全局关联与双向回链、coverage 覆盖记录与逐页 pipeline status（未 deep-dive 页先标 pending）。Obsidian 语法遵循 obsidian-markdown（wikilink/callout/frontmatter）。",
+      "assigned_node": "workspace_builder",
+      "depends_on": [
+        2,
+        3,
+        4,
+        5,
+        6,
+        7,
+        8,
+        9
+      ],
+      "status": "pending"
+    },
+    {
+      "step_id": 14,
+      "description": "【deep-dive 六件套落盘 + 回链补全】将 Step10-12 的 candidate deep-dive 素材按同一 okl-authoring 契约写成 deep-dive 六件套页面，并与所属模块页、flow 页、9 类补充页建立双向 wikilink 回链，同步把对应页 pipeline status 由 pending 更新为 done，更新 coverage 记录中 deep-dive 覆盖条目。",
+      "assigned_node": "workspace_builder",
+      "depends_on": [
+        10,
+        11,
+        12,
+        13
+      ],
+      "status": "pending"
+    },
+    {
+      "step_id": 15,
+      "description": "【健康度校验】对已落盘知识库执行只读 lint/覆盖核验：缺失必需页、孤儿页、断链/缺失 wikilink、stale source、frontmatter 不合规、claims 与源码不一致、覆盖缺口、仍为 pending 的 pipeline 条目。输出问题清单（文件→问题→修复建议），不做任何修改。",
+      "assigned_node": "repo_explorer",
+      "depends_on": [
+        14
+      ],
+      "status": "pending"
+    },
+    {
+      "step_id": 16,
+      "description": "【global-synthesis 汇聚收尾】作为最终汇聚节点：依据 Step15 问题清单修复断链/补页/校正 frontmatter 与证据；随后做全局综合重写 index.md 与 system-architecture.md（仓库全景、模块地图、流程总览、依赖拓扑、关键风险与阅读路径，全量 wikilink 索引）；最后将 coverage 记录与所有页面 pipeline status 统一置为 done，输出完成度统计与遗留 gap 说明。",
+      "assigned_node": "workspace_builder",
+      "depends_on": [
+        13,
+        14,
+        15
+      ],
+      "status": "pending"
+    }
+  ]
+}
+2026-12-13 19:44:07 | INFO    | [tr_1jz1641qmxlrz11m] | [sess_g1x1psnumxlryxqh] | infra.deepagent.runner | [DeepAgentWorkerRunner.run] started.
+2026-12-13 19:44:07 | INFO    | [tr_1jz1641qmxlrz11m] | [sess_g1x1psnumxlryxqh] | infra.deepagent.factory | [DeepAgentRuntime.build_worker] started.
+2026-12-13 19:44:07 | ERROR   | [tr_1jz1641qmxlrz11m] | [sess_g1x1psnumxlryxqh] | infra.deepagent.factory | [DeepAgentRuntime.build_worker] failed after 5.2ms | error=functools.partial(<bound method SkillDocToolProvider._read_skill_doc of <infra.tools.skill_doc_tools.SkillDocToolProvider object at 0x0000013BDDB9BD10>>, 'repo_explorer') is not a module, class, method, or function.
+Traceback (most recent call last):
+  File "C:\lbyier\code_repo\knowledge-integration\Langgraph\infra\observability\legacy_context.py", line 246, in async_wrapper
+    result = await func(*args, **kwargs)
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\lbyier\code_repo\knowledge-integration\Langgraph\infra\deepagent\factory.py", line 111, in build_worker
+    worker_graph = create_deep_agent(
+                   ^^^^^^^^^^^^^^^^^^
+  File "C:\lbyier\code_repo\knowledge-integration\Langgraph\.venv\Lib\site-packages\deepagents\graph.py", line 933, in create_deep_agent
+    sub_agent_middleware = SubAgentMiddleware(
+                           ^^^^^^^^^^^^^^^^^^^
+  File "C:\lbyier\code_repo\knowledge-integration\Langgraph\.venv\Lib\site-packages\deepagents\middleware\subagents.py", line 1123, in __init__
+    task_tool = _build_task_tool(
+                ^^^^^^^^^^^^^^^^^
+  File "C:\lbyier\code_repo\knowledge-integration\Langgraph\.venv\Lib\site-packages\deepagents\middleware\subagents.py", line 1020, in _build_task_tool
+    compiled_subagents = [_compile_spec(spec) for spec in subagents]
+                          ^^^^^^^^^^^^^^^^^^^
+  File "C:\lbyier\code_repo\knowledge-integration\Langgraph\.venv\Lib\site-packages\deepagents\middleware\subagents.py", line 830, in _compile_spec
+    "runnable": create_sub_agent(
+                ^^^^^^^^^^^^^^^^^
+  File "C:\lbyier\code_repo\knowledge-integration\Langgraph\.venv\Lib\site-packages\deepagents\middleware\subagents.py", line 678, in create_sub_agent
+    return create_agent(model, **create_agent_kwargs)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\lbyier\code_repo\knowledge-integration\Langgraph\.venv\Lib\site-packages\langchain\agents\factory.py", line 1144, in create_agent
+    ToolNode(
+  File "C:\lbyier\code_repo\knowledge-integration\Langgraph\.venv\Lib\site-packages\langgraph\prebuilt\tool_node.py", line 808, in __init__
+    self._injected_args[tool_.name] = _get_all_injected_args(tool_)
+                                      ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\lbyier\code_repo\knowledge-integration\Langgraph\.venv\Lib\site-packages\langgraph\prebuilt\tool_node.py", line 2036, in _get_all_injected_args
+    func_annotations = get_type_hints(func, include_extras=True) if func else {}
+                       ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\lbyier\Python\Lib\typing.py", line 2295, in get_type_hints
+    raise TypeError('{!r} is not a module, class, method, '
+TypeError: functools.partial(<bound method SkillDocToolProvider._read_skill_doc of <infra.tools.skill_doc_tools.SkillDocToolProvider object at 0x0000013BDDB9BD10>>, 'repo_explorer') is not a module, class, method, or function.
+2026-12-13 19:44:07 | ERROR   | [tr_1jz1641qmxlrz11m] | [sess_g1x1psnumxlryxqh] | infra.deepagent.runner | [DeepAgentWorkerRunner.run] failed after 6.6ms | error=functools.partial(<bound method SkillDocToolProvider._read_skill_doc of <infra.tools.skill_doc_tools.SkillDocToolProvider object at 0x0000013BDDB9BD10>>, 'repo_explorer') is not a module, class, method, or function.
+Traceback (most recent call last):
+  File "C:\lbyier\code_repo\knowledge-integration\Langgraph\infra\observability\legacy_context.py", line 246, in async_wrapper
+    result = await func(*args, **kwargs)
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\lbyier\code_repo\knowledge-integration\Langgraph\infra\deepagent\runner.py", line 145, in run
+    graph = await self.ensure_compiled()
+            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\lbyier\code_repo\knowledge-integration\Langgraph\infra\deepagent\runner.py", line 67, in ensure_compiled
+    self._compiled_graph = await DeepAgentRuntimeFactory.build_worker(
+                           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\lbyier\code_repo\knowledge-integration\Langgraph\infra\observability\legacy_context.py", line 246, in async_wrapper
+    result = await func(*args, **kwargs)
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\lbyier\code_repo\knowledge-integration\Langgraph\infra\deepagent\factory.py", line 111, in build_worker
+    worker_graph = create_deep_agent(
+                   ^^^^^^^^^^^^^^^^^^
+  File "C:\lbyier\code_repo\knowledge-integration\Langgraph\.venv\Lib\site-packages\deepagents\graph.py", line 933, in create_deep_agent
+    sub_agent_middleware = SubAgentMiddleware(
+                           ^^^^^^^^^^^^^^^^^^^
+  File "C:\lbyier\code_repo\knowledge-integration\Langgraph\.venv\Lib\site-packages\deepagents\middleware\subagents.py", line 1123, in __init__
+    task_tool = _build_task_tool(
+                ^^^^^^^^^^^^^^^^^
+  File "C:\lbyier\code_repo\knowledge-integration\Langgraph\.venv\Lib\site-packages\deepagents\middleware\subagents.py", line 1020, in _build_task_tool
+    compiled_subagents = [_compile_spec(spec) for spec in subagents]
+                          ^^^^^^^^^^^^^^^^^^^
+  File "C:\lbyier\code_repo\knowledge-integration\Langgraph\.venv\Lib\site-packages\deepagents\middleware\subagents.py", line 830, in _compile_spec
+    "runnable": create_sub_agent(
+                ^^^^^^^^^^^^^^^^^
+  File "C:\lbyier\code_repo\knowledge-integration\Langgraph\.venv\Lib\site-packages\deepagents\middleware\subagents.py", line 678, in create_sub_agent
+    return create_agent(model, **create_agent_kwargs)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\lbyier\code_repo\knowledge-integration\Langgraph\.venv\Lib\site-packages\langchain\agents\factory.py", line 1144, in create_agent
+    ToolNode(
+  File "C:\lbyier\code_repo\knowledge-integration\Langgraph\.venv\Lib\site-packages\langgraph\prebuilt\tool_node.py", line 808, in __init__
+    self._injected_args[tool_.name] = _get_all_injected_args(tool_)
+                                      ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\lbyier\code_repo\knowledge-integration\Langgraph\.venv\Lib\site-packages\langgraph\prebuilt\tool_node.py", line 2036, in _get_all_injected_args
+    func_annotations = get_type_hints(func, include_extras=True) if func else {}
+                       ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\lbyier\Python\Lib\typing.py", line 2295, in get_type_hints
+    raise TypeError('{!r} is not a module, class, method, '
+TypeError: functools.partial(<bound method SkillDocToolProvider._read_skill_doc of <infra.tools.skill_doc_tools.SkillDocToolProvider object at 0x0000013BDDB9BD10>>, 'repo_explorer') is not a module, class, method, or function.
+2026-12-13 19:44:07 | INFO    | [tr_1jz1641qmxlrz11m] | [sess_g1x1psnumxlryxqh] | httpx | HTTP Request: POST https://api.deepseek.com/chat/completions "HTTP/1.1 200 OK"
+2026-12-13 19:44:28 | INFO    | [tr_1jz1641qmxlrz11m] | [sess_g1x1psnumxlryxqh] | components.planning.strategies.dag_planner | [CyberneticDagPlanner] Turn #1 调用工具: ['ExecutionPlan']
+2026-12-13 19:44:28 | INFO    | [tr_1jz1641qmxlrz11m] | [sess_g1x1psnumxlryxqh] | components.planning.telemetry | [PlanTelemetry] 📋 生成完整执行计划 (v3, replan=True):
+{
+  "goal": "按 okl-ingest + okl-authoring 规程，将 sources/infra 仓库完整抽取为 Obsidian 代码知识库：地形扫描→子模块六件套→流程清单→仓内用例→9 类补充页→全局关联回链→覆盖记录→按 candidate 清单逐条 deep-dive 六件套→global-synthesis 重写 index.md 与 system-architecture.md，并落地全部 wiki 页面使 pipeline status 全为 done。",
+  "plan_version": 3,
+  "is_replan": true,
+  "replan_count": 2,
+  "steps": [
+    {
+      "step_id": 1,
+      "description": "固化 okl-ingest + okl-authoring 写作契约（纯推理节点，禁止外部工具）：输出落地清单，明确五视图模型（overview/architecture/submodules/flows/contracts）、目录布局、frontmatter 必填字段（id/title/type/repo/sources/confidence/status/pipeline_status/tags）、六件套页面形态（职责/接口/数据与配置/依赖/风险/源码证据）、9 类补充页清单（glossary、contracts、data-model、config、dependencies、risks、testing、operations、faq 或等价分类）、源码证据引用格式（path#Lstart-Lend）与双向 wikilink 回链契约。",
+      "assigned_node": "general_chat_agent",
+      "depends_on": [],
+      "status": "pending"
+    },
+    {
+      "step_id": 2,
+      "description": "地形扫描（第一轮，粗粒度不可重复）：扫描 sources/infra 顶层目录树（深度<=3）、构建/依赖描述文件（go.mod、requirements.txt、pyproject.toml、Makefile、package.json、Dockerfile、CI 配置）、文档与 README；识别语言栈、入口 main/CLI、服务边界、配置目录、脚本目录、测试目录，并据此产出子模块划分候选（4~6 个互不重叠的模块边界），以及后续模块化精读的路径分配表。严禁在此步修改任何文件。",
+      "assigned_node": "repo_explorer",
+      "depends_on": [],
+      "status": "pending"
+    },
+    {
+      "step_id": 3,
+      "description": "子模块 A 精读（按 step2 分配表的第 1 个模块，通常为核心框架/公共层）：定位模块内全部源文件与公开符号，梳理职责、对外接口、关键数据结构、依赖的三方库与内部模块、潜在风险点，逐条记录源码证据（path + 行号区间）。禁止跨模块重复全量扫描，禁止写文件。",
+      "assigned_node": "repo_explorer",
+      "depends_on": [
+        2
+      ],
+      "status": "pending"
+    },
+    {
+      "step_id": 4,
+      "description": "子模块 B 精读（按 step2 分配表的第 2 个模块）：同 step3 的六件套素材采集标准，聚焦本模块职责边界、接口契约、配置与数据、上下游依赖、风险，逐条附源码证据。禁止跨模块重复扫描，禁止写文件。",
+      "assigned_node": "repo_explorer",
+      "depends_on": [
+        2
+      ],
+      "status": "pending"
+    },
+    {
+      "step_id": 5,
+      "description": "子模块 C 精读（按 step2 分配表的第 3 个模块，通常为部署/配置/脚本或调度侧）：同 step3 标准采集六件套素材，重点覆盖环境变量、配置文件层次、部署与运行方式、运维脚本入口及其风险。禁止写文件。",
+      "assigned_node": "repo_explorer",
+      "depends_on": [
+        2
+      ],
+      "status": "pending"
+    },
+    {
+      "step_id": 6,
+      "description": "子模块 D 精读（按 step2 分配表的第 4 个模块，以及分配表中剩余的辅助模块）：同 step3 标准采集六件套素材；若分配表模块数超过 4，则本步一并覆盖第 4 个及其后的全部剩余模块，保证与 step3~5 的边界零重叠。禁止写文件。",
+      "assigned_node": "repo_explorer",
+      "depends_on": [
+        2
+      ],
+      "status": "pending"
+    },
+    {
+      "step_id": 7,
+      "description": "流程清单采集：从入口（main/CLI/handler/任务调度注册处）出发逆向追踪，产出 5~10 条核心业务流程清单，每条给出流程名、触发入口、关键调用链（文件:行号逐跳）、涉及子模块、关键分支与异常路径。流程覆盖面须横跨至少 3 个不同子模块。禁止写文件。",
+      "assigned_node": "repo_explorer",
+      "depends_on": [
+        2
+      ],
+      "status": "pending"
+    },
+    {
+      "step_id": 8,
+      "description": "仓内用例与测试资产采集：检索 tests/、*_test.go、test_*.py、conftest、fixture、mock 及示例脚本与 example 目录，按模块归集测试文件与覆盖的业务点，识别测试运行命令与依赖的外部服务，输出 testing 补充页素材（含未覆盖点与可复用的验证用例清单）。禁止写文件。",
+      "assigned_node": "repo_explorer",
+      "depends_on": [
+        2
+      ],
+      "status": "pending"
+    },
+    {
+      "step_id": 9,
+      "description": "落盘知识库骨架与子模块六件套：依据 step1 契约，在 code-kb 目录创建 index.md 骨架、overview.md、system-architecture.md 初版与每个子模块的六件套页面（职责/接口/数据与配置/依赖/风险/源码证据），frontmatter 按 schema 填全（status: draft，pipeline_status 按实际阶段标记），所有源码引用使用 path#Lstart-Lend 且路径可回溯。",
+      "assigned_node": "workspace_builder",
+      "depends_on": [
+        1,
+        2,
+        3,
+        4,
+        5,
+        6
+      ],
+      "status": "pending"
+    },
+    {
+      "step_id": 10,
+      "description": "落盘流程清单页与用例页：将 step7 的流程清单展开为 flows/ 下每条流程一个页面（触发入口、分阶段调用链、关键分支、异常与降级、涉及子模块 wikilink 回链），并落盘 testing 页（测试资产映射、运行命令、覆盖与空缺）。同步在相关子模块页面补 flows/testing 反链。",
+      "assigned_node": "workspace_builder",
+      "depends_on": [
+        7,
+        8,
+        9
+      ],
+      "status": "pending"
+    },
+    {
+      "step_id": 11,
+      "description": "落盘 9 类补充页：按 step1 固化的分类，逐一生成 glossary、contracts（接口/协议/返回码）、data-model（关键结构体与字段语义）、config（配置项清单与默认值/影响面）、dependencies（内部+外部依赖与版本约束）、risks（风险与规避）、operations（部署/运维/排障）、faq、以及第 9 类（依据仓库实际内容判定，如 performance 或 security）。每页必须含源码证据与双向 wikilink，不得出现空页或 TODO 占位。",
+      "assigned_node": "workspace_builder",
+      "depends_on": [
+        9,
+        10
+      ],
+      "status": "pending"
+    },
+    {
+      "step_id": 12,
+      "description": "候选 deep-dive 清单提取：基于已落盘的子模块页与流程页，产出 candidate 清单（建议 6~12 条），每条含 candidate id、目标对象（函数/接口/关键流程）、选取理由（复杂度/风险/被引频次）、涉及文件路径集合，并按调用链耦合度均衡划分为两个批次（批次1/批次2）以支持后续并行 deep-dive。禁止写文件。",
+      "assigned_node": "repo_explorer",
+      "depends_on": [
+        9,
+        10,
+        11
+      ],
+      "status": "pending"
+    },
+    {
+      "step_id": 13,
+      "description": "deep-dive 批次1 源码级追踪：对 candidate 清单批次1 的每一条，逐阶段追踪源码（入口→中间层→数据/存储→出口），产出分阶段说明、关键不变量、错误处理与边界条件、性能/并发要点，全部结论必须带 path#Lstart-Lend 证据。禁止写文件。",
+      "assigned_node": "repo_explorer",
+      "depends_on": [
+        12
+      ],
+      "status": "pending"
+    },
+    {
+      "step_id": 14,
+      "description": "deep-dive 批次2 源码级追踪：对 candidate 清单批次2 的每一条，同批次1 标准产出分阶段拆解、关键不变量、异常与降级路径、性能/并发要点及 path#Lstart-Lend 证据。与批次1 严格不重叠目标对象。禁止写文件。",
+      "assigned_node": "repo_explorer",
+      "depends_on": [
+        12
+      ],
+      "status": "pending"
+    },
+    {
+      "step_id": 15,
+      "description": "落盘 deep-dive 六件套页面：按 candidate 清单逐条生成 pages（如 deep-dive/<candidate-id>.md），每条含六件套结构——目标与上下文、分阶段流程（阶段/输入输出/代码位置）、关键数据结构与不变量、错误处理与边界、性能与并发注意、源码证据表；并为每条 candidate 在对应子模块页与流程页插入回链，保证无孤立页。",
+      "assigned_node": "workspace_builder",
+      "depends_on": [
+        12,
+        13,
+        14
+      ],
+      "status": "pending"
+    },
+    {
+      "step_id": 16,
+      "description": "全局关联回链与覆盖记录：全库遍历所有 wiki 页面，补齐缺失的 wikilink 与反链（子模块↔流程↔contracts/data-model/config/risks↔deep-dive），消除孤立页与断链；同时生成覆盖记录页 coverage.md，逐条列出仓库目录/文件簇 → 已覆盖页面 → 未覆盖原因（如自动生成代码、第三方 vendor），并核对 frontmatter 中 repo/sources 字段与实际路径一致性。",
+      "assigned_node": "workspace_builder",
+      "depends_on": [
+        15
+      ],
+      "status": "pending"
+    },
+    {
+      "step_id": 17,
+      "description": "global-synthesis 重写总览页：基于全库已落盘内容，重写 index.md（知识库导航：五视图分组、页面目录、阅读路径、页面计数、状态汇总）与 system-architecture.md（分层架构、模块职责矩阵、核心数据流与调用链、关键契约与依赖、风险热点、交叉引用到具体页面），确保两页内容与子页面事实一致、无自相矛盾结论。",
+      "assigned_node": "workspace_builder",
+      "depends_on": [
+        16
+      ],
+      "status": "pending"
+    },
+    {
+      "step_id": 18,
+      "description": "终态校验与收口：只读核验全库页面——检查每个页面能打开、frontmatter schema 完整、wikilink 均可解析、六件套字段无空缺、9 类补充页与 candidate deep-dive 页数量齐全、index.md 与 system-architecture.md 引用的页面真实存在；输出逐页 pipeline_status 清单与不达标页清单（含具体缺陷与修复建议）。禁止写文件。",
+      "assigned_node": "repo_explorer",
+      "depends_on": [
+        17
+      ],
+      "status": "pending"
+    },
+    {
+      "step_id": 19,
+      "description": "落盘汇聚与状态收口（最终节点）：依据 step18 的缺陷清单，逐条修复 wiki 页面（补全字段、消除断链、补齐缺失证据或页面），并将全部页面 pipeline_status 统一置为 done、status 按内容成熟度置为 stable/verified；最后回写 index.md 的状态汇总计数，使知识库在物理落盘层面达到全量完成态。",
+      "assigned_node": "workspace_builder",
+      "depends_on": [
+        18
+      ],
+      "status": "pending"
+    }
+  ]
+}
+2026-12-13 19:44:28 | INFO    | [tr_1jz1641qmxlrz11m] | [sess_g1x1psnumxlryxqh] | components.agents.general_chat_agent | [GeneralChatAgent.run] started.
+2026-12-13 19:44:28 | INFO    | [tr_1jz1641qmxlrz11m] | [sess_g1x1psnumxlryxqh] | infra.llm.adapters | [LLM.generate_structured] started.
+2026-12-13 19:44:28 | INFO    | [tr_1jz1641qmxlrz11m] | [sess_g1x1psnumxlryxqh] | infra.deepagent.runner | [DeepAgentWorkerRunner.run] started.
+2026-12-13 19:44:28 | INFO    | [tr_1jz1641qmxlrz11m] | [sess_g1x1psnumxlryxqh] | infra.deepagent.factory | [DeepAgentRuntime.build_worker] started.
+2026-12-13 19:44:28 | ERROR   | [tr_1jz1641qmxlrz11m] | [sess_g1x1psnumxlryxqh] | infra.deepagent.factory | [DeepAgentRuntime.build_worker] failed after 5.7ms | error=functools.partial(<bound method SkillDocToolProvider._read_skill_doc of <infra.tools.skill_doc_tools.SkillDocToolProvider object at 0x0000013BDDB9BD10>>, 'repo_explorer') is not a module, class, method, or function.
+Traceback (most recent call last):
+  File "C:\lbyier\code_repo\knowledge-integration\Langgraph\infra\observability\legacy_context.py", line 246, in async_wrapper
+    result = await func(*args, **kwargs)
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\lbyier\code_repo\knowledge-integration\Langgraph\infra\deepagent\factory.py", line 111, in build_worker
+    worker_graph = create_deep_agent(
+                   ^^^^^^^^^^^^^^^^^^
+  File "C:\lbyier\code_repo\knowledge-integration\Langgraph\.venv\Lib\site-packages\deepagents\graph.py", line 933, in create_deep_agent
+    sub_agent_middleware = SubAgentMiddleware(
+                           ^^^^^^^^^^^^^^^^^^^
+  File "C:\lbyier\code_repo\knowledge-integration\Langgraph\.venv\Lib\site-packages\deepagents\middleware\subagents.py", line 1123, in __init__
+    task_tool = _build_task_tool(
+                ^^^^^^^^^^^^^^^^^
+  File "C:\lbyier\code_repo\knowledge-integration\Langgraph\.venv\Lib\site-packages\deepagents\middleware\subagents.py", line 1020, in _build_task_tool
+    compiled_subagents = [_compile_spec(spec) for spec in subagents]
+                          ^^^^^^^^^^^^^^^^^^^
+  File "C:\lbyier\code_repo\knowledge-integration\Langgraph\.venv\Lib\site-packages\deepagents\middleware\subagents.py", line 830, in _compile_spec
+    "runnable": create_sub_agent(
+                ^^^^^^^^^^^^^^^^^
+  File "C:\lbyier\code_repo\knowledge-integration\Langgraph\.venv\Lib\site-packages\deepagents\middleware\subagents.py", line 678, in create_sub_agent
+    return create_agent(model, **create_agent_kwargs)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\lbyier\code_repo\knowledge-integration\Langgraph\.venv\Lib\site-packages\langchain\agents\factory.py", line 1144, in create_agent
+    ToolNode(
+  File "C:\lbyier\code_repo\knowledge-integration\Langgraph\.venv\Lib\site-packages\langgraph\prebuilt\tool_node.py", line 808, in __init__
+    self._injected_args[tool_.name] = _get_all_injected_args(tool_)
+                                      ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\lbyier\code_repo\knowledge-integration\Langgraph\.venv\Lib\site-packages\langgraph\prebuilt\tool_node.py", line 2036, in _get_all_injected_args
+    func_annotations = get_type_hints(func, include_extras=True) if func else {}
+                       ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\lbyier\Python\Lib\typing.py", line 2295, in get_type_hints
+    raise TypeError('{!r} is not a module, class, method, '
+TypeError: functools.partial(<bound method SkillDocToolProvider._read_skill_doc of <infra.tools.skill_doc_tools.SkillDocToolProvider object at 0x0000013BDDB9BD10>>, 'repo_explorer') is not a module, class, method, or function.
+2026-12-13 19:44:28 | ERROR   | [tr_1jz1641qmxlrz11m] | [sess_g1x1psnumxlryxqh] | infra.deepagent.runner | [DeepAgentWorkerRunner.run] failed after 7.2ms | error=functools.partial(<bound method SkillDocToolProvider._read_skill_doc of <infra.tools.skill_doc_tools.SkillDocToolProvider object at 0x0000013BDDB9BD10>>, 'repo_explorer') is not a module, class, method, or function.
+Traceback (most recent call last):
+  File "C:\lbyier\code_repo\knowledge-integration\Langgraph\infra\observability\legacy_context.py", line 246, in async_wrapper
+    result = await func(*args, **kwargs)
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\lbyier\code_repo\knowledge-integration\Langgraph\infra\deepagent\runner.py", line 145, in run
+    graph = await self.ensure_compiled()
+            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\lbyier\code_repo\knowledge-integration\Langgraph\infra\deepagent\runner.py", line 67, in ensure_compiled
+    self._compiled_graph = await DeepAgentRuntimeFactory.build_worker(
+                           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\lbyier\code_repo\knowledge-integration\Langgraph\infra\observability\legacy_context.py", line 246, in async_wrapper
+    result = await func(*args, **kwargs)
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\lbyier\code_repo\knowledge-integration\Langgraph\infra\deepagent\factory.py", line 111, in build_worker
+    worker_graph = create_deep_agent(
+                   ^^^^^^^^^^^^^^^^^^
+  File "C:\lbyier\code_repo\knowledge-integration\Langgraph\.venv\Lib\site-packages\deepagents\graph.py", line 933, in create_deep_agent
+    sub_agent_middleware = SubAgentMiddleware(
+                           ^^^^^^^^^^^^^^^^^^^
+  File "C:\lbyier\code_repo\knowledge-integration\Langgraph\.venv\Lib\site-packages\deepagents\middleware\subagents.py", line 1123, in __init__
+    task_tool = _build_task_tool(
+                ^^^^^^^^^^^^^^^^^
+  File "C:\lbyier\code_repo\knowledge-integration\Langgraph\.venv\Lib\site-packages\deepagents\middleware\subagents.py", line 1020, in _build_task_tool
+    compiled_subagents = [_compile_spec(spec) for spec in subagents]
+                          ^^^^^^^^^^^^^^^^^^^
+  File "C:\lbyier\code_repo\knowledge-integration\Langgraph\.venv\Lib\site-packages\deepagents\middleware\subagents.py", line 830, in _compile_spec
+    "runnable": create_sub_agent(
+                ^^^^^^^^^^^^^^^^^
+  File "C:\lbyier\code_repo\knowledge-integration\Langgraph\.venv\Lib\site-packages\deepagents\middleware\subagents.py", line 678, in create_sub_agent
+    return create_agent(model, **create_agent_kwargs)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\lbyier\code_repo\knowledge-integration\Langgraph\.venv\Lib\site-packages\langchain\agents\factory.py", line 1144, in create_agent
+    ToolNode(
+  File "C:\lbyier\code_repo\knowledge-integration\Langgraph\.venv\Lib\site-packages\langgraph\prebuilt\tool_node.py", line 808, in __init__
+    self._injected_args[tool_.name] = _get_all_injected_args(tool_)
+                                      ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\lbyier\code_repo\knowledge-integration\Langgraph\.venv\Lib\site-packages\langgraph\prebuilt\tool_node.py", line 2036, in _get_all_injected_args
+    func_annotations = get_type_hints(func, include_extras=True) if func else {}
+                       ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\lbyier\Python\Lib\typing.py", line 2295, in get_type_hints
+    raise TypeError('{!r} is not a module, class, method, '
+TypeError: functools.partial(<bound method SkillDocToolProvider._read_skill_doc of <infra.tools.skill_doc_tools.SkillDocToolProvider object at 0x0000013BDDB9BD10>>, 'repo_explorer') is not a module, class, method, or function.
+2026-12-13 19:44:29 | INFO    | [tr_1jz1641qmxlrz11m] | [sess_g1x1psnumxlryxqh] | httpx | HTTP Request: POST https://api.deepseek.com/chat/completions "HTTP/1.1 200 OK"
+2026-12-13 19:45:01 | INFO    | [tr_1jz1641qmxlrz11m] | [sess_g1x1psnumxlryxqh] | infra.llm.adapters | [LLM.generate_structured] succeeded in 32778.9ms.
+2026-12-13 19:45:01 | INFO    | [tr_1jz1641qmxlrz11m] | [sess_g1x1psnumxlryxqh] | components.agents.general_chat_agent | [GeneralChatAgent.run] succeeded in 32779.4ms.
+2026-12-13 19:45:02 | INFO    | [tr_1jz1641qmxlrz11m] | [sess_g1x1psnumxlryxqh] | httpx | HTTP Request: POST https://api.deepseek.com/chat/completions "HTTP/1.1 200 OK"
+2026-12-13 19:45:24 | INFO    | [tr_1jz1641qmxlrz11m] | [sess_g1x1psnumxlryxqh] | components.planning.strategies.dag_planner | [CyberneticDagPlanner] Turn #1 调用工具: ['ExecutionPlan']
+2026-12-13 19:45:24 | INFO    | [tr_1jz1641qmxlrz11m] | [sess_g1x1psnumxlryxqh] | components.planning.telemetry | [PlanTelemetry] 📋 生成完整执行计划 (v4, replan=True):
+{
+  "goal": "按 okl-ingest + okl-authoring 冻结契约（v1.0），将 sources/infra 仓库完整抽取为 Obsidian 代码知识库：完成地形扫描→子模块六件套素材→流程清单→仓内测试用例→9 类补充页判定与建页→全局关联回链与证据索引→coverage/candidates 四表→按 candidates 清单逐条 deep-dive 六件套→global-synthesis 重写 index.md 与 system-architecture.md，并由 workspace_builder 物理落盘全部 wiki 页面、双向链接与 _meta 四表，最终使所有页面 pipeline_status 全为 done。",
+  "plan_version": 4,
+  "is_replan": true,
+  "replan_count": 3,
+  "steps": [
+    {
+      "step_id": 1,
+      "description": "【地形扫描】对 sources/infra 仓库做一次性完整地形扫描（不使用任何 skill 文档读取工具，直接文件列举+读取）：1) 输出全仓目录树（深度≥3，标注每个一级/二级目录的文件数与职责猜测）；2) 识别语言构成、构建/依赖清单文件（manifest、lock、requirements、go.mod、package.json、Makefile、Dockerfile、CI 配置）；3) 定位程序入口点（main、server、__main__、CLI 入口）与顶层可执行脚本；4) 列出现存测试目录/测试文件分布；5) 明确输出 9 类补充页的初步触发判定结论（glossary/contracts/data-model/config/dependencies/risks/testing/operations/faq 各项「触发/不触发」+ 一句依据）。产出必须带 path 级证据，供后续步骤直接复用，禁止只给结论不给路径。",
+      "assigned_node": "repo_explorer",
+      "depends_on": [],
+      "status": "pending"
+    },
+    {
+      "step_id": 2,
+      "description": "【子模块六件套素材 · 核心代码区】针对地形扫描识别出的核心运行时代码目录（服务/库/核心逻辑，通常为 src 下主干），逐文件精读并抽取六件套素材：职责边界（负责/不负责）、对外接口（函数签名、HTTP/gRPC/CLI/事件入口，含入参出参异常）、数据与配置（实体/表结构、配置键与默认值）、依赖（内部模块+三方库+版本约束+耦合强度）、风险（TODO/FIXME/HACK、宽泛 except、硬编码常量、无超时外部调用、单点组件）、源码证据（path#Lstart-Lend，每段≤200 行）。按模块边界分组输出，每个候选模块给出建议 slug（kebab-case，全库唯一）与 confidence 判定。",
+      "assigned_node": "repo_explorer",
+      "depends_on": [
+        1
+      ],
+      "status": "pending"
+    },
+    {
+      "step_id": 3,
+      "description": "【子模块六件套素材 · 脚本与工具区】精读仓库中的脚本/工具/运维自动化目录（shell、python 工具脚本、部署与运维脚本、hack/scripts/tools 一类目录），抽取六件套素材：脚本职责与调用方、命令行接口（参数/环境变量/退出码）、读取与写入的配置和落点、依赖的外部命令与三方包、风险（硬编码路径/凭据、无错误处理、破坏性操作）。同样给出建议 slug 与 path#Lstart-Lend 证据，并标注与步骤 2 核心模块的重叠/边界划分，避免同一事实重复成页。",
+      "assigned_node": "repo_explorer",
+      "depends_on": [
+        1
+      ],
+      "status": "pending"
+    },
+    {
+      "step_id": 4,
+      "description": "【配置与数据面全量盘点】并发扫描全仓配置读取点与持久化面：1) 所有 env / 配置文件 / 命令行 flag / 常量表的读取位置，逐键输出「键 | 类型 | 默认值 | 必填 | 作用域 | 影响 | path#Lstart-Lend」；2) 所有 migration / ORM 模型 / schema 文件 / SQL 定义，逐实体输出字段表、关系与基数、索引、生命周期；3) 判定 config 与 data-model 两类补充页是否触发（触发条件见契约 §5），给出建页清单与页面 slug。",
+      "assigned_node": "repo_explorer",
+      "depends_on": [
+        1
+      ],
+      "status": "pending"
+    },
+    {
+      "step_id": 5,
+      "description": "【流程清单与边界契约】沿步骤 1 识别的入口点做调用链追踪：1) 对每条可识别的完整流程输出「触发点 → 步骤序列（每步一条 path#Lstart-Lend 证据）→ 分支与异常路径 → 数据落点」，形成 flows 页面候选与 slug；2) 抽取被 ≥2 个模块消费的边界（HTTP/gRPC API、事件、DB 表、错误码集合），输出入参出参 schema、错误码表、版本与兼容策略、破坏性变更影响面，形成 contracts 页面候选与 slug；3) 明确哪些流程/契约因证据不足只能降级为模块内「接口」段，并写清降级理由。",
+      "assigned_node": "repo_explorer",
+      "depends_on": [
+        2
+      ],
+      "status": "pending"
+    },
+    {
+      "step_id": 6,
+      "description": "【测试与运维面盘点】并发扫描：1) 全部测试目录/用例文件，统计框架、组织方式、运行命令、按目录的覆盖分布与明显未覆盖区域，产出 testing 候选与 slug；2) 全部 Dockerfile / CI 流水线定义 / 部署脚本 / 运维文档，抽取构建、启动、配置注入、监控告警、回滚、排障六段素材，产出 operations 候选与 slug；3) 汇总全仓 TODO/FIXME/HACK 密度、高危安全面、性能热点、单点组件、废弃依赖，产出 risks 候选（含类别与触发条件）与 glossary 候选术语清单（出现次数≥5 或非自解释术语≥5 个）。",
+      "assigned_node": "repo_explorer",
+      "depends_on": [
+        2
+      ],
+      "status": "pending"
+    },
+    {
+      "step_id": 7,
+      "description": "【9 类补充页终裁 + candidates 清单定稿】汇总步骤 1-6 产出，按契约 §5「有一项触发即建、无触发即不建、空页比缺页更严重」做终裁：1) 输出最终建页清单（submodules/*、flows/*、contracts/*、glossary/*、data-model/*、config/*、dependencies/*、risks/*、testing/*、operations/*、faq/*），每页给定 id、type、slug（全库唯一）、必备小节、预估证据数、confidence；2) 生成 _meta/candidates.md 完整排序表（序号 | 候选对象 | 判定依据 | 目标页面 | 优先级 P0/P1/P2 | 前置依赖），作为 deep-dive 输入；3) 给出 faq 派生条数（<5 条则并入 index.md 附录）；4) 标注每页拟用 sources 列表与 role（primary/supporting/contradicting）。",
+      "assigned_node": "general_chat_agent",
+      "depends_on": [
+        1,
+        2,
+        3,
+        4,
+        5,
+        6
+      ],
+      "status": "pending"
+    },
+    {
+      "step_id": 8,
+      "description": "【deep-dive 批次 A（P0 高优先级候选）】按 candidates.md 中 P0 条目逐条深挖并成稿六件套：每条必须 6 个 H2 齐全（1.职责 / 2.接口 / 3.数据与配置 / 4.依赖 / 5.风险 / 6.源码证据），每段 ≥1 条证据、全页 ≥5 条、单区间 ≤200 行、无「待补充」占位；补充页按对应必备小节成稿。同时输出该页的 frontmatter 全 9 项（id 与路径严格对应、repo: infra、confidence 按契约 §9 判定、status 与 pipeline_status 分离）、向上 wikilink 归属行、平级 related 候选，以及本页要登记进 evidence-index 的 path#range → 论断摘要列表。",
+      "assigned_node": "repo_explorer",
+      "depends_on": [
+        7
+      ],
+      "status": "pending"
+    },
+    {
+      "step_id": 9,
+      "description": "【deep-dive 批次 B（P1/P2 候选）】按 candidates.md 中 P1、P2 条目逐条深挖并成稿六件套或补充页必备小节，标准与批次 A 完全一致（6 段/H2 顺序、每段 ≥1 证据、全页 ≥5 证据、行号闭区间、无占位符）。额外负责跨页一致性校验：若发现与批次 A 冲突的事实（如接口签名、配置默认值、错误码），必须在页面中显式记录冲突并给出取舍理由，role 标 contradicting；若发现契约缺口，以「契约变更 v1.x」单条记录而非静默扩展。",
+      "assigned_node": "repo_explorer",
+      "depends_on": [
+        7
+      ],
+      "status": "pending"
+    },
+    {
+      "step_id": 10,
+      "description": "【全局关联与回链拓扑设计】基于全部已定稿页面 id，设计完整链接图：1) 上行链（每页首行 `> 归属：[[index]] › [[<层级>_index]]`，architecture 相关页加 [[system-architecture]]）；2) 下行链（index.md 与各 _index.md 的子页表格逐行覆盖，零遗漏）；3) 平级链（模块↔flow↔contract 双向成对，A→B 则 B 的 related/反向链接段必含 A）；4) 输出 _meta/link-audit.md 预检表（孤儿/断链/非对称/重复四类，逐条给修复动作）与 _meta/evidence-index.md 聚合表（path#range | 引用页 | 论断摘要，含查重与查漏结论）；5) 输出 _meta/coverage.md 全量行（candidate id | 类型 | 目标页面 | 证据数 | confidence | pipeline_status | 备注），pipeline_status 先按准入 6 条逐条判定再标 done/in-progress。",
+      "assigned_node": "general_chat_agent",
+      "depends_on": [
+        7,
+        8,
+        9
+      ],
+      "status": "pending"
+    },
+    {
+      "step_id": 11,
+      "description": "【global-synthesis 重写根视图】在全部子页与 _meta 定稿的基础上重写两个根页面：1) index.md（overview 视图）：定位一句话、技术栈、模块地图（逐行链到每个子页与各 _index）、推荐阅读路径、pipeline 状态总表（覆盖全库页面与状态，与 coverage.md 行内状态严格一致）；2) system-architecture.md（architecture 视图）：分层图、运行时拓扑、关键数据流、横切关注点（日志与鉴权、配置加载、错误处理模型），并链接到 submodules/_index 与 flows/_index。严格遵守单一事实源：只用链接汇总、不复述子页展开内容；不写绝对路径、不写抓取时间戳。",
+      "assigned_node": "general_chat_agent",
+      "depends_on": [
+        10
+      ],
+      "status": "pending"
+    },
+    {
+      "step_id": 12,
+      "description": "【物理落盘：写入全部 wiki 页面与 _meta 四表】按契约 §2 目录布局实际创建并写入文件：index.md、system-architecture.md；submodules/_index.md 及全部 submodules/*.md；flows/_index.md 及 flows/*.md；contracts/_index.md 及 contracts/*.md；glossary/、data-model/、config/、dependencies/、risks/、testing/、operations/、faq/ 下所有判定建页的文件；_meta/coverage.md、candidates.md、evidence-index.md、link-audit.md。要求：每文件 frontmatter 9 项齐全且 id 与相对路径去 .md 严格一致；slug kebab-case 全库唯一；正文首行归属链接；H2 顺序不可变；文件末尾保留换行；正文不含「待补充/TODO/占位符」。",
+      "assigned_node": "workspace_builder",
+      "depends_on": [
+        7,
+        8,
+        9,
+        10,
+        11
+      ],
+      "status": "pending"
+    },
+    {
+      "step_id": 13,
+      "description": "【收尾自检与 done 准入终审】对落盘结果做机械核验并修复：1) 逐页校验 frontmatter 9 项、id 与路径一致性、type 与所在目录一致、slug 全局唯一；2) 校验六件套 6 个 H2 顺序与锚点、每段 ≥1 证据、全页 ≥5 证据、证据区间 1-based 闭区间且 ≤200 行、无 L0/仅文件名；3) 校验双向链接对称、入度 ≥1、无孤儿/断链/重复链，并把结果写回 _meta/link-audit.md；4) 校验 index.md 可达全图、状态总表与 _meta/coverage.md 行内状态一致；5) 对通过全部 6 条准入条件的页面置 pipeline_status: done，未通过者置 in-progress 并在 coverage.md 写明回退原因；6) 最终输出全库页面清单与 done 计数，确认 pipeline status 全为 done（或明确列出例外与原因）。",
+      "assigned_node": "workspace_builder",
+      "depends_on": [
+        12
+      ],
+      "status": "pending"
+    }
+  ]
+}
+2026-12-13 19:45:24 | INFO    | [tr_1jz1641qmxlrz11m] | [sess_g1x1psnumxlryxqh] | infra.deepagent.runner | [DeepAgentWorkerRunner.run] started.
+2026-12-13 19:45:24 | INFO    | [tr_1jz1641qmxlrz11m] | [sess_g1x1psnumxlryxqh] | infra.deepagent.factory | [DeepAgentRuntime.build_worker] started.
+2026-12-13 19:45:24 | ERROR   | [tr_1jz1641qmxlrz11m] | [sess_g1x1psnumxlryxqh] | infra.deepagent.factory | [DeepAgentRuntime.build_worker] failed after 6.0ms | error=functools.partial(<bound method SkillDocToolProvider._read_skill_doc of <infra.tools.skill_doc_tools.SkillDocToolProvider object at 0x0000013BDDB9BD10>>, 'repo_explorer') is not a module, class, method, or function.
+Traceback (most recent call last):
+  File "C:\lbyier\code_repo\knowledge-integration\Langgraph\infra\observability\legacy_context.py", line 246, in async_wrapper
+    result = await func(*args, **kwargs)
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\lbyier\code_repo\knowledge-integration\Langgraph\infra\deepagent\factory.py", line 111, in build_worker
+    worker_graph = create_deep_agent(
+                   ^^^^^^^^^^^^^^^^^^
+  File "C:\lbyier\code_repo\knowledge-integration\Langgraph\.venv\Lib\site-packages\deepagents\graph.py", line 933, in create_deep_agent
+    sub_agent_middleware = SubAgentMiddleware(
+                           ^^^^^^^^^^^^^^^^^^^
+  File "C:\lbyier\code_repo\knowledge-integration\Langgraph\.venv\Lib\site-packages\deepagents\middleware\subagents.py", line 1123, in __init__
+    task_tool = _build_task_tool(
+                ^^^^^^^^^^^^^^^^^
+  File "C:\lbyier\code_repo\knowledge-integration\Langgraph\.venv\Lib\site-packages\deepagents\middleware\subagents.py", line 1020, in _build_task_tool
+    compiled_subagents = [_compile_spec(spec) for spec in subagents]
+                          ^^^^^^^^^^^^^^^^^^^
+  File "C:\lbyier\code_repo\knowledge-integration\Langgraph\.venv\Lib\site-packages\deepagents\middleware\subagents.py", line 830, in _compile_spec
+    "runnable": create_sub_agent(
+                ^^^^^^^^^^^^^^^^^
+  File "C:\lbyier\code_repo\knowledge-integration\Langgraph\.venv\Lib\site-packages\deepagents\middleware\subagents.py", line 678, in create_sub_agent
+    return create_agent(model, **create_agent_kwargs)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\lbyier\code_repo\knowledge-integration\Langgraph\.venv\Lib\site-packages\langchain\agents\factory.py", line 1144, in create_agent
+    ToolNode(
+  File "C:\lbyier\code_repo\knowledge-integration\Langgraph\.venv\Lib\site-packages\langgraph\prebuilt\tool_node.py", line 808, in __init__
+    self._injected_args[tool_.name] = _get_all_injected_args(tool_)
+                                      ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\lbyier\code_repo\knowledge-integration\Langgraph\.venv\Lib\site-packages\langgraph\prebuilt\tool_node.py", line 2036, in _get_all_injected_args
+    func_annotations = get_type_hints(func, include_extras=True) if func else {}
+                       ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\lbyier\Python\Lib\typing.py", line 2295, in get_type_hints
+    raise TypeError('{!r} is not a module, class, method, '
+TypeError: functools.partial(<bound method SkillDocToolProvider._read_skill_doc of <infra.tools.skill_doc_tools.SkillDocToolProvider object at 0x0000013BDDB9BD10>>, 'repo_explorer') is not a module, class, method, or function.
+2026-12-13 19:45:24 | ERROR   | [tr_1jz1641qmxlrz11m] | [sess_g1x1psnumxlryxqh] | infra.deepagent.runner | [DeepAgentWorkerRunner.run] failed after 7.4ms | error=functools.partial(<bound method SkillDocToolProvider._read_skill_doc of <infra.tools.skill_doc_tools.SkillDocToolProvider object at 0x0000013BDDB9BD10>>, 'repo_explorer') is not a module, class, method, or function.
+Traceback (most recent call last):
+  File "C:\lbyier\code_repo\knowledge-integration\Langgraph\infra\observability\legacy_context.py", line 246, in async_wrapper
+    result = await func(*args, **kwargs)
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\lbyier\code_repo\knowledge-integration\Langgraph\infra\deepagent\runner.py", line 145, in run
+    graph = await self.ensure_compiled()
+            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\lbyier\code_repo\knowledge-integration\Langgraph\infra\deepagent\runner.py", line 67, in ensure_compiled
+    self._compiled_graph = await DeepAgentRuntimeFactory.build_worker(
+                           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\lbyier\code_repo\knowledge-integration\Langgraph\infra\observability\legacy_context.py", line 246, in async_wrapper
+    result = await func(*args, **kwargs)
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\lbyier\code_repo\knowledge-integration\Langgraph\infra\deepagent\factory.py", line 111, in build_worker
+    worker_graph = create_deep_agent(
+                   ^^^^^^^^^^^^^^^^^^
+  File "C:\lbyier\code_repo\knowledge-integration\Langgraph\.venv\Lib\site-packages\deepagents\graph.py", line 933, in create_deep_agent
+    sub_agent_middleware = SubAgentMiddleware(
+                           ^^^^^^^^^^^^^^^^^^^
+  File "C:\lbyier\code_repo\knowledge-integration\Langgraph\.venv\Lib\site-packages\deepagents\middleware\subagents.py", line 1123, in __init__
+    task_tool = _build_task_tool(
+                ^^^^^^^^^^^^^^^^^
+  File "C:\lbyier\code_repo\knowledge-integration\Langgraph\.venv\Lib\site-packages\deepagents\middleware\subagents.py", line 1020, in _build_task_tool
+    compiled_subagents = [_compile_spec(spec) for spec in subagents]
+                          ^^^^^^^^^^^^^^^^^^^
+  File "C:\lbyier\code_repo\knowledge-integration\Langgraph\.venv\Lib\site-packages\deepagents\middleware\subagents.py", line 830, in _compile_spec
+    "runnable": create_sub_agent(
+                ^^^^^^^^^^^^^^^^^
+  File "C:\lbyier\code_repo\knowledge-integration\Langgraph\.venv\Lib\site-packages\deepagents\middleware\subagents.py", line 678, in create_sub_agent
+    return create_agent(model, **create_agent_kwargs)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\lbyier\code_repo\knowledge-integration\Langgraph\.venv\Lib\site-packages\langchain\agents\factory.py", line 1144, in create_agent
+    ToolNode(
+  File "C:\lbyier\code_repo\knowledge-integration\Langgraph\.venv\Lib\site-packages\langgraph\prebuilt\tool_node.py", line 808, in __init__
+    self._injected_args[tool_.name] = _get_all_injected_args(tool_)
+                                      ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\lbyier\code_repo\knowledge-integration\Langgraph\.venv\Lib\site-packages\langgraph\prebuilt\tool_node.py", line 2036, in _get_all_injected_args
+    func_annotations = get_type_hints(func, include_extras=True) if func else {}
+                       ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\lbyier\Python\Lib\typing.py", line 2295, in get_type_hints
+    raise TypeError('{!r} is not a module, class, method, '
+TypeError: functools.partial(<bound method SkillDocToolProvider._read_skill_doc of <infra.tools.skill_doc_tools.SkillDocToolProvider object at 0x0000013BDDB9BD10>>, 'repo_explorer') is not a module, class, method, or function.
+2026-12-13 19:45:24 | WARNING | [tr_1jz1641qmxlrz11m] | [sess_g1x1psnumxlryxqh] | graphs.execution_graph | [ExecutionNode] Caught [system.unknown_error] in 'plan_solve_agent': [RuntimeError] 超出最大重规划上限 (3 次): Step #1 (repo_explorer) 失败: functools.partial(<bound method SkillDocToolProvider._read_skill_doc of <infra.tools.skill_doc_tools.SkillDocToolProvider object at 0x0000013BDDB9BD10>>, 'repo_explorer') is not a module, class, method, or function.
+2026-12-13 19:45:24 | INFO    | [tr_1jz1641qmxlrz11m] | [sess_g1x1psnumxlryxqh] | graphs.execution_graph | [agent_streaming_execution_node] succeeded in 122758.7ms.
+2026-12-13 19:45:24 | INFO    | [tr_1jz1641qmxlrz11m] | [sess_g1x1psnumxlryxqh] | graphs.recovery_graph | [recovery_node] started.
+2026-12-13 19:45:24 | WARNING | [tr_1jz1641qmxlrz11m] | [sess_g1x1psnumxlryxqh] | graphs.recovery_graph | [RecoveryNode] Degraded (safe_fallback_system.unknown_error) at stage 'agent_execution:plan_solve_agent' (attempt #0), aborting turn safely.
+2026-12-13 19:45:24 | INFO    | [tr_1jz1641qmxlrz11m] | [sess_g1x1psnumxlryxqh] | graphs.recovery_graph | [recovery_node] succeeded in 0.5ms.
+2026-12-13 19:45:24 | INFO    | [tr_1jz1641qmxlrz11m] | [sess_g1x1psnumxlryxqh] | agent_app | [StreamFirstToken] trace_id=tr_1jz1641qmxlrz11m session_id=sess_g1x1psnumxlryxqh ttft_ms=122923.58
+2026-12-13 19:45:24 | INFO    | [tr_1jz1641qmxlrz11m] | [sess_g1x1psnumxlryxqh] | agent_app | [StreamRequestOut] trace_id=tr_1jz1641qmxlrz11m session_id=sess_g1x1psnumxlryxqh total_ms=122926.07

@@ -6,7 +6,12 @@ import logging
 from typing import Dict, List, Optional
 
 from components.planning.step_payload import StepPayloadManager
-from infra import emit_component_status
+from components.planning.telemetry import (
+    emit_plan_created,
+    emit_planning_started,
+    emit_replanning_started,
+    emit_step_progress,
+)
 from infra.cybernetics import BaseGovernorActivity, CulminationTrigger, OperationalMotive
 from infra.event_bus import AsyncEventBus
 from protocols import AgentResolverProtocol, PlannerProtocol, RuntimeMemoryProtocol
@@ -33,6 +38,7 @@ class DagTaskDispatcher(BaseGovernorActivity):
         super().__init__(motive=OperationalMotive.REALIZE_AN_INTENTION)
         self._planner = planner
         self._resolver = resolver
+        self._memory = runtime_memory
         self._payload = StepPayloadManager(runtime_memory)
         self._bus = event_bus
         self._semaphore = asyncio.Semaphore(max(1, max_concurrency))
@@ -49,6 +55,7 @@ class DagTaskDispatcher(BaseGovernorActivity):
     async def _run_dag_batch(
         self,
         plan: ExecutionPlan,
+        status_map: Dict[int, str],
         base_context: RouteContext,
         base_decision: RouteDecision,
         active_ids: List[str],
@@ -71,7 +78,14 @@ class DagTaskDispatcher(BaseGovernorActivity):
             async with self._semaphore:
                 if error_reason is not None:
                     return
-                emit_component_status(f"🔄 **[Step #{step.step_id}]** 派发至 `{worker_id}` 执行中...\n")
+                status_map[step.step_id] = "running"
+                emit_step_progress(
+                    plan,
+                    status_map,
+                    step,
+                    phase="plan_step_running",
+                    message=f"🔄 **[Step #{step.step_id}]** 派发至 `{worker_id}` 执行中...\n",
+                )
                 try:
                     resp = await worker.run(step_ctx, step_dec)
                     if resp.status == AgentStatus.FAILED:
@@ -83,12 +97,27 @@ class DagTaskDispatcher(BaseGovernorActivity):
                     completed[step.step_id] = sealed
                     golden_refs.extend(sealed.output_memory_refs)
                     pending.pop(step.step_id, None)
-                    emit_component_status(f"✅ **[Step #{step.step_id}]** 完成: {sealed.brief_summary}\n")
+
+                    status_map[step.step_id] = "completed"
+                    emit_step_progress(
+                        plan,
+                        status_map,
+                        step,
+                        phase="plan_step_completed",
+                        message=f"✅ **[Step #{step.step_id}]** 完成: {sealed.brief_summary}\n",
+                    )
                 except Exception as exc:
                     if type(exc).__name__ == "GraphInterrupt":
                         raise
                     error_reason = f"Step #{step.step_id} ({worker_id}) 失败: {exc}"
-                    emit_component_status(f"❌ **[Step #{step.step_id}]** 异常: {str(exc)[:120]}\n")
+                    status_map[step.step_id] = "failed"
+                    emit_step_progress(
+                        plan,
+                        status_map,
+                        step,
+                        phase="plan_step_failed",
+                        message=f"❌ **[Step #{step.step_id}]** 异常: {str(exc)[:120]}\n",
+                    )
 
         while pending and error_reason is None:
             ready = [s for s in pending.values() if all(d in completed for d in s.depends_on)]
@@ -110,9 +139,17 @@ class DagTaskDispatcher(BaseGovernorActivity):
         active_ids = [aid for aid in self._resolver.list_active_ids() if aid != "plan_solve_agent"]
         if not active_ids:
             return AgentResponse(status=AgentStatus.FAILED, final_answer="", error_message="运行时无可用执行器")
-
-        emit_component_status("🧠 **[Planner]** 正在构建全局并发执行蓝图...\n")
+        # 1. 首次规划生成后落盘
+        emit_planning_started()
         plan: ExecutionPlan = await self._planner.create_plan(context)
+        status_map = {s.step_id: "pending" for s in plan.steps}
+        await emit_plan_created(
+            plan,
+            status_map,
+            session_id=context.session_id,
+            runtime_memory=self._memory,
+        )
+
         all_steps: List[AgentStep] = []
         golden_refs: List[str] = []
         replan_count = 0
@@ -125,8 +162,9 @@ class DagTaskDispatcher(BaseGovernorActivity):
                     steps=all_steps,
                 )
 
-            emit_component_status(f"📋 **[Plan v{plan.plan_version}]** 共 {len(plan.steps)} 个并发子步骤已就绪\n")
-            completed, err_reason, batch_refs = await self._run_dag_batch(plan, context, decision, active_ids)
+            completed, err_reason, batch_refs = await self._run_dag_batch(
+                plan, status_map, context, decision, active_ids
+            )
             golden_refs.extend(batch_refs)
 
             for sid in sorted(completed.keys()):
@@ -171,6 +209,14 @@ class DagTaskDispatcher(BaseGovernorActivity):
                     steps=all_steps,
                 )
 
+            # 2. 重规划生成后落盘
             replan_count += 1
-            emit_component_status(f"🔄 **[Evolve v{plan.plan_version + 1}]** 捕获异常，正在塑性校准重规划...\n")
+            emit_replanning_started(plan.plan_version + 1)
             plan = await self._planner.replan(context, plan, all_steps, err_reason)
+            status_map = {s.step_id: "pending" for s in plan.steps}
+            await emit_plan_created(
+                plan,
+                status_map,
+                session_id=context.session_id,
+                runtime_memory=self._memory,
+            )

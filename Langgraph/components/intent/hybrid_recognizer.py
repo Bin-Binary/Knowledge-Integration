@@ -5,7 +5,6 @@ from typing import Dict, Optional, List, Any, Tuple, Pattern
 
 from schemas import RouteContext, Message, IntentResult, IntentCatalog
 from protocols import IntentRecognizerProtocol, StructuredLLMProtocol
-from infra import emit_component_status
 from infra.exceptions import LowConfidenceIntentError
 
 logger = logging.getLogger(__name__)
@@ -126,7 +125,6 @@ class HybridIntentRecognizer(IntentRecognizerProtocol):
 
     async def _llm_classify(self, ctx: RouteContext) -> Optional[IntentResult]:
         messages = self._build_llm_messages(ctx)
-        emit_component_status("理解问题意图...\n")
         
         # 1. 若底层 LLM 触发超时、限流或 JSON 解析失败，异常会直接穿透出去，由 Mapper 兜底映射
         result = await self._llm_client.generate_structured(messages, IntentResult)

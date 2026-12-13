@@ -14,10 +14,8 @@
   },
   "skills": {
     "dirs": ["../../workspace/skills"],
-    "global": [],
-    "agents": {
-      "local_sandbox_agent": ["*"]
-    }
+    "global": ["*"],
+    "agents": {}
   },
   "mcpBindings": {
     "global": [],

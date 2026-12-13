@@ -14,7 +14,7 @@ from infra.llm import ResilientChatModel
 logger = logging.getLogger(__name__)
 
 DEEPAGENTS_RESERVED_TOOL_NAMES: frozenset[str] = frozenset(
-    {"ls", "read_file", "write_file", "edit_file", "glob", "grep", "execute", "task", "write_todos"}
+    {"ls", "read_file", "write_file", "edit_file", "glob", "grep", "execute"}
 )
 
 SUBAGENT_INHERITED_READONLY_TOOLS: frozenset[str] = frozenset(
@@ -22,14 +22,12 @@ SUBAGENT_INHERITED_READONLY_TOOLS: frozenset[str] = frozenset(
         "git__log",
         "git__show_batch",
         "git__status_diff",
-        "skill__read_doc",
         "think__reflect_and_plan",
         "memory__store_note",
         "memory__search",
         "memory__read_refs",
     }
 )
-
 
 def extract_chat_models(llm_client: Any) -> Tuple[BaseChatModel, Optional[BaseChatModel]]:
     """

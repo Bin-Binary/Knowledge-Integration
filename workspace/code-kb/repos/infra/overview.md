@@ -1,112 +1,115 @@
 ---
-title: infra 概览
+title: infra 仓库总览
 type: overview
-created: 2026-12-10
-updated: 2026-12-10
 repo: infra
+created: 2026-06-10
+updated: 2026-06-10
 confidence: medium
 status: active
 sources:
   - sources/infra/README.md
+  - sources/infra/README.md:三层分层说明
   - sources/infra/__init__.py
+  - sources/infra/deepagent_runtime.py
+  - sources/infra/deepagent/spec.py:DeepWorkerSpec
+  - sources/infra/deepagent/factory.py:DeepAgentRuntimeFactory.build_worker()
+  - sources/infra/deepagent/runner.py:DeepAgentWorkerRunner.run()
   - sources/infra/backends/factory.py:BackendFactory.create()
-  - sources/infra/backends/permissions.py:WorkspacePathGuard.resolve_and_validate()
-  - sources/infra/backends/permissions.py:WIKI_THREE_STAGE_RULES
+  - sources/infra/backends/permissions.py:WorkspacePathGuard
+  - sources/infra/tools/registry.py:AggregatedToolRegistry.build_from_catalog()
+  - sources/infra/middlewares/model_failover.py:ModelFailoverMiddleware
+  - sources/infra/exceptions.py
+  - sources/infra/registry_exception_mapper.py:RegistryExceptionMapper.map()
+  - sources/infra/observability.py
+  - sources/infra/mcp/client_manager.py:McpClientManager
+  - sources/infra/skills/catalog_loader.py:SkillCatalog
+  - sources/infra/vector/qdrant_store.py
+  - sources/infra/quality_evaluator.py:TwoStageQualityEvaluator
 ---
 
-# infra 概览
-> `infra` 是 LangGraph / LangChain 应用的基础设施层：向下屏蔽 `deepagents`、`langchain` 原生接口与模型网关缺陷，向上以包门面 `infra/__init__.py` 统一导出受控后端、DeepAgent 运行时、异常映射、可观测性、工具/技能/MCP 与向量能力。
-> 上下文边界：本仓**不含**任何具体业务 Agent 或业务流水线，只提供可复用底座；业务方通过 `DeepWorkerSpec` + `DeepAgentWorkerRunner` 装配自己的 Worker。
-> 最重要入口：`infra.deepagent.DeepAgentWorkerRunner`（运行时）、`infra.backends.BackendFactory`（受控后端的唯一创建口）。
+# infra 仓库总览
 
-## 模块定义
-infra 负责实现 LangGraph 应用底层基础设施（LLM 适配与容灾、DeepAgents 运行时与受控后端、横切中间件、异常映射、可观测性、工具/技能/MCP 注册、向量存储）等相关业务，通过标准化协议与声明式配置达致高横向扩展性与强纵向向后兼容性。
+`infra` 是 **DeepAgents 智能体运行时基础设施库**：它把 LangGraph / DeepAgents 的裸 API 收敛成一套「配置规范 → 受控装配 → 受控执行 → 韧性/可观测保障」的运行时，供上层各业务 agent 复用。它本身**不是服务、不是 CLI、不是可执行程序**，而是一个被 import 的 Python 包门面。
 
-## 模块职责与组织
+本页是本仓的知识库入口：给出仓定位、模块定义、职责边界与依赖边界；逻辑视图与仓库路由链见 [[repos/infra/architecture]]。
 
-```mermaid
-graph TD
-    Facade["包门面 __init__.py: 统一导出公共 API, 注入 PYTHONUTF8=1"] --> Runtime["deepagent 运行时: DeepWorkerSpec / Factory / Runner, 编译 LangGraph 图"]
-    Facade --> Backends["backends 受控后端: ephemeral / wiki_restricted / local_sandbox + 路径安全守卫"]
-    Facade --> Adapters["adapters LLM 适配: 结构化输出 / 流式+工具调用"]
-    Facade --> Exceptions["exceptions + registry_exception_mapper: 声明式异常标准化"]
-    Facade --> Observability["observability: contextvars 上下文绑定 / 脱敏日志 / 状态发射"]
-    Facade --> Skills["skills: 技能目录加载与权限隔离"]
-    Facade --> Mcp["mcp: 客户端连接池与工具提供者"]
-    Runtime --> Backends
-    Runtime --> Middlewares["middlewares 正交中间件: 容灾 / JSON 修复 / 窗口折叠 / 入参归一化 / 遥测"]
-    Runtime --> Skills
-    Runtime --> Tools["tools: @register_provider 自发现工具目录 (含受控 Git 工具)"]
-    Runtime --> Mcp
-    Tools --> Middlewares
-    Exceptions --> Middlewares
-    Observability --> Middlewares
-    Facade --> Vector["vector: 本地向量化 + Qdrant 适配"]
-```
+**技术栈**：纯 Python。依赖 `langchain` / `langgraph` / `deepagents` / `pydantic` / `qdrant-client` / `sentence-transformers` / `langchain-mcp-adapters`。
 
-## 名词解释
-- **backend profile**：受控后端档位，取值 `ephemeral`（纯内存 `StateBackend`）、`wiki_restricted`（知识库三阶段目录，`gold`/`release` 只读）、`local_sandbox`（解锁原生文件系统工具与 `execute` Shell）。
-- **WorkspacePathGuard**：工作区路径安全守卫，以 `allowed_roots` 白名单 + 敏感文件黑名单 + 声明式 `PathAccessRule` 三重校验拦截越权访问。
-- **DeepWorkerSpec**：不可变（frozen）Worker 配置规范，声明后端档位、工作区根、允许路径、Shell 开关与超时、技能目录、递归限制及内层滑动窗口策略。
-- **ResilientChatModel**：统一容灾模型包装，集中承载网关瞬态 400 原地重发与主备模型切换，避免主/子智能体重复容灾代码。
-- **GLOSSARY 占位**：本仓术语定义将在补充阶段汇总至 [[repos/infra/glossary]]（待创建，由 supplements stage 生成）。
+**工程形态判断**：根目录仅有 `__init__.py` + `SPEC.md` + `README.md`，**无** `CMakeLists.txt` / `Makefile` / `conanfile.*` / `vcpkg.json` / `package.json` / `go.mod` / `Cargo.toml`，故不适用"C/C++ 优先"与"多包管理器"路径，按 Python 库门面 + 工厂 + 运行器三件套处理。
 
-## 模块上下文
+## 一、仓库定位
 
-```mermaid
-graph TD
-    subgraph Infra_Group [infra]
-        Infra["infra 基础设施层"]
-    end
-    subgraph Business [上层业务]
-        Agent["业务 Agent / AgentPlugin"]
-        Pipeline["知识闭环流水线"]
-    end
-    subgraph ThirdParty [第三方框架]
-        DeepAgents["deepagents: create_deep_agent / BackendProtocol / SandboxBackendProtocol"]
-        LangChain["langchain: BaseChatModel / Runnable / ToolMessage"]
-        Qdrant["Qdrant / sentence-transformers"]
-    end
-    Agent -->|use| Infra
-    Pipeline -->|use| Infra
-    Infra -->|use| DeepAgents
-    Infra -->|use| LangChain
-    Infra -->|use| Qdrant
-    classDef infraStyle fill:#f9f,stroke:#333,stroke-width:2px,stroke-dasharray: 5 5;
-    class Infra infraStyle;
-```
+| 维度 | 结论 |
+|---|---|
+| 形态 | Python 库（被 import 的基础设施包），无 `main.*`、无 CLI 入口 |
+| 入口模式 | 「库门面（`__init__.py`）+ 工厂（`DeepAgentRuntimeFactory` / `BackendFactory`）+ 运行器（`DeepAgentWorkerRunner`）」 |
+| 核心价值 | 把 DeepAgents 运行时的不确定面（模型抖动、工具自发现、文件/Shell 越权、异常语义不一致、上下文爆窗）收敛为可控、可观测、可测试的少数几个公共对象 |
+| 使用方式 | 调用方构造 `DeepWorkerSpec` → `build_worker()` 得编译后的图 → `runner.run(route_context, thread_id)` 执行 |
+| 环境契约 | 包导入期注入 `PYTHONUTF8=1`，统一 Windows/Linux 下的文本编码行为 |
 
-**依赖的外部接口:**
-- `deepagents`：`create_deep_agent()` 图编译、`BackendProtocol`（同步/异步文件系统契约）、`SandboxBackendProtocol`、`StateBackend`、原生中间件 `AgentMiddleware`；由本仓 `backends/filesystem.py`、`backends/sandbox.py`、`deepagent/subagents.py` 全量实现或挂载（置信度: 高，见 README 与 `backends/factory.py` 导入）。
-- `langchain`：`BaseChatModel`、`Runnable` 管道、`ToolMessage`/`ModelRequest`/`ToolCallRequest`；被 `adapters.py`、`middlewares/*` 包裹，跨出 `infra/` 边界的数据一律转为平台自有 Pydantic 模型（置信度: 高）。
-- `Qdrant` 与 `sentence-transformers`：向量存取与本地向量化（`vector/`）（置信度: 中，仅据 README 描述与目录清单推断，未逐行核验）。
-- 对外提供接口详见 [[repos/infra/api-surface]]（待创建，由 supplements stage 生成）。
+## 二、模块定义
 
-## 职责边界
+按"包门面层 / 能力域子包 / 横切基础设施"三层组织，共 12 个逻辑模块：
 
-**负责:**
-- 受控文件系统/沙箱后端的创建与路径安全校验（`BackendFactory`、`WorkspacePathGuard`）。
-- DeepAgent Worker 的规范定义、中间件链装配与 LangGraph 图编译、执行与轨迹提取。
-- LLM 调用的统一容灾、JSON 容错修复、异常声明式映射与脱敏。
-- 可观测性上下文绑定、多智能体遥测、工具/技能/MCP 自发现注册、向量化与质量评估。
+| # | 模块 | 落点 | 职责 |
+|---|---|---|---|
+| 1 | 包门面与公共 API | `__init__.py`、`deepagent_runtime.py` | 统一导出公共对象；`deepagent_runtime.py` 为向后兼容重导出垫片；导入期注入 `PYTHONUTF8=1` |
+| 2 | 运行时配置规范 | `deepagent/spec.py` | `DeepWorkerSpec`（frozen）描述一个 worker 的全部可配项；`ResilientChatModel` 等韧性包装类型定义 |
+| 3 | 装配工厂与执行器 | `deepagent/factory.py`、`deepagent/runner.py` | `build_worker(spec)` 完成编译装配；`run(route_context, thread_id)` 懒加载图并驱动多轮执行 |
+| 4 | 子智能体与中间件洋葱 | `deepagent/subagents.py` | 子智能体定义、`AGENTS.md` 占位符渲染、中间件链组装顺序 |
+| 5 | 受控后端 | `backends/filesystem.py`、`backends/sandbox.py`、`backends/permissions.py`、`backends/encoding_fallback.py`、`backends/factory.py` | 文件系统与 Shell 的受控实现：路径三重校验、权限守卫、编码降级、`BackendFactory` 三模式选择 |
+| 6 | 韧性中间件族 | `middlewares/model_failover.py`、`middlewares/local_json_healer.py`、`middlewares/deepagent_bridge.py`、`middlewares/context_window.py`、`middlewares/telemetry.py`、`middlewares/tool_sanitizer.py` | 模型灾备切换、本地 JSON 容错修复、上下文滑窗折叠、工具入参清洗、遥测打点 |
+| 7 | 输入清洗管道 | `sanitization_pipeline.py` | 进入 LLM 前的消息/结构清洗与 JSON 修复管道 |
+| 8 | 工具自发现 | `tools/registry.py`、`tools/git_tools.py` | `@register_provider` 递归发现 + `inspect.signature` 依赖注入；提供 9 个受控 Git 工具；按 agent 名聚合工具并做保留名过滤 |
+| 9 | 技能目录 | `skills/catalog_loader.py`、`skills/skill_loader.py` | 解析技能 `integration.json` 与 `*/SKILL.md` frontmatter，做权限隔离，转换为 DeepAgents 虚拟根 `/skills` 视图 |
+| 10 | MCP 接入 | `mcp/client_manager.py`、`mcp/tool_provider.py` | MCP 客户端连接池（`stdio` / `sse` / `streamable_http` 自动降级），远程工具拉取与注册 |
+| 11 | 统一异常 | `exceptions.py`、`registry_exception_mapper.py`、`default_exception_specs.py` | 声明式异常规格 → 注册表映射 → `FailureContext` → `DeepAgentExecutionError`；`GraphInterrupt` 严格透传 |
+| 12 | 可观测性与质量 | `observability.py`、`vector/local_embedder.py`、`vector/qdrant_store.py`、`quality_evaluator.py` | contextvars 链路上下文、日志脱敏、`log_execution` / `emit_component_status`；本地嵌入 + Qdrant 向量库；两阶段质量评估（L1 零 Token 快筛 / L2 语义评分） |
 
-**不负责:**
-- 具体业务域 Agent、业务提示词与业务流程编排（由上层业务仓负责，置信度: 高——本仓无业务路由/业务节点实现）。
-- 知识库三阶段目录的**内容生产与发布**（本仓只做只读保护，发布由组织流水线负责，置信度: 高，见 `WIKI_THREE_STAGE_RULES` 注释）。
-- 模型服务本身的可用性（仅做失败切换与重试，不含服务端部署，置信度: 中）。
-- 构建打包/依赖管理配置（仓内无 `pyproject.toml`/`setup.py`/`requirements.txt`，依赖由宿主环境提供，置信度: 中——`glob` 未命中，但安装方式未在仓内文档化）。
+## 三、职责边界
 
-## 依赖边界
+**本仓负责（in scope）**
 
-| 依赖对象 | 依赖的功能 | 接口页链接 |
+- 把「一份配置」编译成可执行的 DeepAgents worker 图（装配、中间件顺序、技能/工具挂载）。
+- 提供**受控**的文件系统与 Shell 后端：越权路径拒绝、编码降级、超时熔断、输出截断、结构化错误回灌给 LLM。
+- 提供模型调用的韧性保障：瞬态错误原地重发、备用模型切换、JSON 容错修复。
+- 统一异常语义与可观测性打点，使上层 agent 只面对少数几个稳定异常类型与稳定日志字段。
+- 提供技能目录加载、工具自发现、MCP 远程工具接入的统一注册入口。
+
+**本仓不负责（out of scope）**
+
+- 不实现业务 agent 的提示词、业务技能与业务工具语义——这些由调用方（各垂直领域 agent 仓）提供。
+- 不做 HTTP 服务暴露、不做任务调度、不做数据持久化业务语义。
+- 不替代 `langchain` / `langgraph` / `deepagents` 的底层能力，只在其上做收敛与护栏。
+- 第三方依赖自身实现（`qdrant-client`、`sentence-transformers` 等）不纳入本仓模块边界。
+
+## 四、上下文与依赖边界
+
+**上游（使用本仓）**：垂直领域 agent 实现，通过 `DeepWorkerSpec` + `build_worker()` + `runner.run()` 三个公共对象使用本仓；技能/提示词通过 `AGENTS.md` 占位符与技能目录注入。
+
+**下游（本仓依赖）**
+
+| 依赖 | 用途 | 边界说明 |
 |---|---|---|
-| `deepagents`（第三方框架） | 图编译、后端协议、原生中间件 | [[repos/infra/api-depend]]（待创建） |
-| `langchain` / `langchain-mcp-adapters`（第三方框架） | 模型抽象、Runnable 管道、MCP 适配 | [[repos/infra/api-depend]]（待创建） |
-| Qdrant / sentence-transformers（第三方服务与库） | 向量存储、本地向量化 | [[repos/infra/api-depend]]（待创建） |
+| `deepagents` / `langgraph` | Agent 图、中间件、状态机 | 本仓的装配与执行建立在其 `create_deep_agent()` 之上 |
+| `langchain` | 模型与工具抽象（`BaseChatModel`、tool 协议） | 模型韧性包装以 `BaseChatModel` 为契约面 |
+| `pydantic` | 配置规范与数据结构校验 | `DeepWorkerSpec` 等 frozen 模型 |
+| `langchain-mcp-adapters` | MCP 工具适配 | 与 `mcp/client_manager.py` 连接池配合 |
+| `sentence-transformers` | 本地嵌入模型（`BAAI/bge-small-zh-v1.5`） | 用于技能/文档检索侧，不参与主执行路径 |
+| `qdrant-client` | 向量库客户端（COSINE 相似度） | 检索可选能力，缺失时不影响主流程 |
 
-> 说明：本仓无同工作区内的兄弟代码仓依赖，`depends-on` 字段按模板约定省略；跨边界细节在 `api-depend` 页展开。
+**外部系统边界**：文件系统（经 `WorkspacePathGuard` 收窄的工作区）、子进程 Shell（经受控 sandbox 收窄）、MCP Server（stdio / SSE / streamable HTTP 三种传输）、Qdrant 实例。
 
-## 相关流程
-- 架构分层与目录路由见 [[repos/infra/architecture]]
-- 候选流程清单见 [[repos/infra/candidate-flow]]（待创建，由 candidate-flows stage 生成）
-- 主干流程与调用树见 [[repos/infra/flows/]]（待创建，由 deep-dive stage 生成）
+## 五、相关页面
+
+- 逻辑视图、分层架构图与路由链：[[repos/infra/architecture]]
+- 子模块细节（后续 stage 产出）：`repos/infra/submodules/{topic}/overview.md`
+- 流程深挖（后续 stage 产出）：`repos/infra/flows/{topic}/主干流程.md`
+- 契约与数据结构（后续 stage 产出）：`repos/infra/api-surface.md`、`repos/infra/api-depend.md`、`repos/infra/data-models.md`
+
+## 六、证据与置信度说明
+
+`confidence: medium`。本页基于 `README.md`（全量阅读）与仓库根目录清单，以及针对模块职责的定向源码确认（工厂/运行器/注册表/中间件/异常/可观测性/后端/技能/MCP/向量各取代表性符号）。**未**逐行核对每个文件全部分支，因此：
+
+- 模块划分与依赖方向的结论为高可信；
+- 具体中间件链的**精确顺序**、`BackendFactory` 三模式的具体判据、异常规格表的完整条目，需在 `submodules` / `deep-dive` stage 逐层确认，届时将回写本页。

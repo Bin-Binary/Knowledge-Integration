@@ -70,7 +70,7 @@ def prepare_subagents(
     agents_contract: str = "",
     sanitizer: Optional[InputSanitizationPipeline] = None,
     exception_mapper: Optional[RegistryExceptionMapper] = None,
-) -> Optional[List[Dict[str, Any]]]:
+) -> List[Dict[str, Any]]:
     """为内部子智能体注入公共环境契约、增强工具白名单与独立可拔插中间件链"""
     tool_by_name: Dict[str, BaseTool] = {t.name: t for t in safe_tools}
     inherited_readonly_tools: List[BaseTool] = [
@@ -94,8 +94,9 @@ def prepare_subagents(
             }
         )
 
+    # 必须返回空列表 [] 而非 None，防止 create_deep_agent 自动注入默认 general-purpose 子代理
     if not subagent_list:
-        return None
+        return []
 
     contract_suffix = f"\n\n{agents_contract}" if agents_contract else ""
     prepared: List[Dict[str, Any]] = []
@@ -105,7 +106,6 @@ def prepare_subagents(
         sa_name = str(sa_copy.get("name", "unnamed_subagent"))
         explicit_tools = sa_copy.get("tools")
 
-        # 若子智能体显式指定了独立模型，确保同样经过 ResilientChatModel 归一化
         if sa_copy.get("model") is not None:
             sa_model, _ = extract_chat_models(sa_copy["model"])
             sa_copy["model"] = sa_model
@@ -118,7 +118,7 @@ def prepare_subagents(
                 effective_ws=effective_ws,
                 sanitizer=sanitizer,
                 exception_mapper=exception_mapper,
-                max_rounds=14,
+                max_rounds=spec.max_rounds,
                 order=custom_order,
             )
 

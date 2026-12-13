@@ -1,6 +1,7 @@
 # /infra/deepagent/runner.py
 from __future__ import annotations
 
+import asyncio
 import logging
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
@@ -20,6 +21,7 @@ from infra.registry_exception_mapper import RegistryExceptionMapper
 from infra.sanitization_pipeline import InputSanitizationPipeline
 from protocols.integration import SkillCatalogProtocol, ToolRegistryProtocol
 from schemas import AgentResponse, AgentStatus, AgentStep, RouteContext
+from infra.deepagent.middlewares.context_window import ROUND_BOX_VAR
 
 logger = logging.getLogger(__name__)
 
@@ -28,7 +30,7 @@ class DeepAgentWorkerRunner:
     """
     面向平台 AgentPlugin 的开箱即用 DeepAgent 单体执行器包装：
     - 支持同步 __init__ 实例化（完美契合 app/container.py 同步装配流程）；
-    - 首次调用时异步懒加载授权工具并编译 DeepAgent 图实例后缓存复用；
+    - 首次调用时异步懒加载授权工具并编译 DeepAgent 图实例后缓存复用（带并发编译锁）；
     - 自动将 RouteContext 转换为输入消息，并将执行结果及工具调用轨迹转换为标准 AgentResponse。
     """
 
@@ -53,23 +55,26 @@ class DeepAgentWorkerRunner:
         self._checkpointer = checkpointer
         self._extra_tools = tuple(extra_tools)
         self._compiled_graph: Optional[CompiledStateGraph[Any, Any, Any, Any]] = None
+        self._compile_lock = asyncio.Lock()
 
     async def ensure_compiled(self) -> CompiledStateGraph[Any, Any, Any, Any]:
-        """懒加载工具并编译 DeepAgent 图实例（首次调用后缓存）"""
+        """协程安全的懒加载与图编译缓存（双重检查锁防并发重复构建）"""
         if self._compiled_graph is not None:
             return self._compiled_graph
 
-        self._compiled_graph = await DeepAgentRuntimeFactory.build_worker(
-            self._spec,
-            primary_model=self._primary_model,
-            backup_model=self._backup_model,
-            tool_registry=self._tool_registry,
-            skill_catalog=self._skill_catalog,
-            exception_mapper=self._exception_mapper,
-            sanitizer=self._sanitizer,
-            checkpointer=self._checkpointer,
-            extra_tools=self._extra_tools,
-        )
+        async with self._compile_lock:
+            if self._compiled_graph is None:
+                self._compiled_graph = await DeepAgentRuntimeFactory.build_worker(
+                    self._spec,
+                    primary_model=self._primary_model,
+                    backup_model=self._backup_model,
+                    tool_registry=self._tool_registry,
+                    skill_catalog=self._skill_catalog,
+                    exception_mapper=self._exception_mapper,
+                    sanitizer=self._sanitizer,
+                    checkpointer=self._checkpointer,
+                    extra_tools=self._extra_tools,
+                )
         return self._compiled_graph
 
     @staticmethod
@@ -144,6 +149,7 @@ class DeepAgentWorkerRunner:
             run_config["configurable"] = {"thread_id": thread_id}
 
         try:
+            round_token = ROUND_BOX_VAR.set([0])
             result_state = await graph.ainvoke(
                 {"messages": input_messages},
                 config=run_config,
@@ -188,3 +194,5 @@ class DeepAgentWorkerRunner:
                 final_answer=f"执行失败: {exc}",
                 error_message=str(exc),
             )
+        finally:
+            ROUND_BOX_VAR.reset(round_token)

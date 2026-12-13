@@ -4,12 +4,13 @@ from __future__ import annotations
 import json
 import logging
 import time
-from typing import Any, Awaitable, Callable, Dict
+from typing import Any, Awaitable, Callable
 
-from langchain.agents.middleware import AgentMiddleware, AgentState, ModelRequest, ModelResponse
+from langchain.agents.middleware import AgentMiddleware, ModelRequest, ModelResponse
+from langchain_core.messages import AIMessage
 from langgraph.prebuilt.tool_node import ToolCallRequest
-from langgraph.runtime import Runtime
 
+from infra.deepagent.middlewares.context_window import ROUND_BOX_VAR
 from infra.observability import emit_component_status
 
 logger = logging.getLogger(__name__)
@@ -22,7 +23,6 @@ class DeepAgentTelemetryMiddleware(AgentMiddleware):
         super().__init__()
         self._worker_name = worker_name
         self._emit_telemetry = emit_telemetry
-        self._round_counter = 0
 
     @staticmethod
     def _format_tool_args_preview(tool_name: str, args: Any, max_len: int = 160) -> str:
@@ -68,24 +68,20 @@ class DeepAgentTelemetryMiddleware(AgentMiddleware):
             return "<empty>"
         return text[:max_len] + ("..." if len(text) > max_len else "")
 
-    async def abefore_agent(self, state: AgentState, runtime: Runtime[Any]) -> None:
-        _ = state, runtime
-        self._round_counter = 0
-        return None
-
     async def awrap_model_call(
         self,
         request: ModelRequest,
         handler: Callable[[ModelRequest], Awaitable[ModelResponse]],
     ) -> ModelResponse:
-        self._round_counter += 1
-        msg_count = len(getattr(request, "messages", None) or [])
-        logger.info("[DeepAgent:%s] 🧠 LLM Round #%d (messages=%d)", self._worker_name, self._round_counter, msg_count)
-        if self._emit_telemetry:
-            emit_component_status(
-                f"[{self._worker_name}] 第 {self._round_counter} 轮推理决策中 (上下文 {msg_count} 条消息)...",
-                phase="llm_thinking",
-            )
+        raw_msgs = getattr(request, "messages", None) or []
+        ai_count = sum(1 for m in raw_msgs if isinstance(m, AIMessage))
+
+        # 只读读取 ROUND_BOX_VAR（累加权唯一归属 DeepAgentContextWindowMiddleware），未累加前需 +1
+        box = ROUND_BOX_VAR.get()
+        round_num = max(box[0] + 1, ai_count + 1) if box is not None else (ai_count + 1)
+
+        msg_count = len(raw_msgs)
+        logger.info("[DeepAgent:%s] 🧠 LLM Round #%d (messages=%d)", self._worker_name, round_num, msg_count)
         return await handler(request)
 
     async def awrap_tool_call(
@@ -100,11 +96,6 @@ class DeepAgentTelemetryMiddleware(AgentMiddleware):
 
         start_ts = time.perf_counter()
         logger.info("[DeepAgent:%s] 🔧 Tool START: %s%s", self._worker_name, tool_name, detail_suffix)
-        if self._emit_telemetry:
-            emit_component_status(
-                f"[{self._worker_name}] 正在调用工具: {tool_name}{detail_suffix}",
-                phase="tool_running",
-            )
 
         try:
             result = await handler(request)
@@ -116,11 +107,6 @@ class DeepAgentTelemetryMiddleware(AgentMiddleware):
                 elapsed_ms,
                 self._format_result_preview(result),
             )
-            if self._emit_telemetry:
-                emit_component_status(
-                    f"[{self._worker_name}] 工具完成: {tool_name} ({elapsed_ms:.0f}ms){detail_suffix}",
-                    phase="tool_done",
-                )
             return result
         except Exception as exc:
             if type(exc).__name__ in ("GraphInterrupt", "Interrupt"):
@@ -134,9 +120,4 @@ class DeepAgentTelemetryMiddleware(AgentMiddleware):
                 type(exc).__name__,
                 exc,
             )
-            if self._emit_telemetry:
-                emit_component_status(
-                    f"[{self._worker_name}] 工具异常: {tool_name} ({elapsed_ms:.0f}ms) - {type(exc).__name__}",
-                    phase="tool_error",
-                )
             raise

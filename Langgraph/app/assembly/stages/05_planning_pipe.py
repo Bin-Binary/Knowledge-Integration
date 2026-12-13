@@ -1,9 +1,9 @@
-# app/assembly/stages/04_planning_pipe.py
+# app/assembly/stages/05_planning_pipe.py
 from __future__ import annotations
 
 import asyncio
 import concurrent.futures
-from typing import Any, Dict, List, Optional
+from typing import Dict, List, Optional
 
 from langchain_core.tools import BaseTool
 
@@ -14,7 +14,7 @@ from components.planning import (
     PlanAndSolveAgent,
     PlannerStrategyRegistry,
 )
-from protocols.integration import ToolRegistryProtocol
+from protocols.integration import SkillCatalogProtocol, ToolRegistryProtocol
 from schemas import TargetDomain
 
 
@@ -36,6 +36,14 @@ def _collect_planner_tools_sync(tool_registry: Optional[ToolRegistryProtocol]) -
         return pool.submit(asyncio.run, _fetch()).result()
 
 
+def _collect_planner_skills(skill_catalog: Optional[SkillCatalogProtocol]) -> Dict[str, str]:
+    """提取统筹者可见的外部技能名录（name -> description），供规划阶段感知并前置展开 SOP"""
+    if skill_catalog is None:
+        return {}
+    metas = skill_catalog.list_skills_for_agent("plan_governor")
+    return {m.name: m.description for m in metas}
+
+
 @ContainerAssemblyRegistry.register_stage("planning_pipeline", priority=40)
 def assemble_planning_pipeline(ctx: AssemblyContext) -> None:
     AgentPluginCatalog.discover("components.planning")
@@ -45,6 +53,7 @@ def assemble_planning_pipeline(ctx: AssemblyContext) -> None:
     event_bus = ctx.services.get("event_bus")
     runtime_memory = ctx.services.get("runtime_memory")
     tool_registry = ctx.services.get("tool_registry")
+    skill_catalog = ctx.services.get("skill_catalog")
     adapters = ctx.services["adapters"]
 
     # 1. 提取可用原子执行器能力快照（供 Planner 一步到位选定执行器，零二次路由开销）
@@ -55,16 +64,18 @@ def assemble_planning_pipeline(ctx: AssemblyContext) -> None:
         if aid != "plan_solve_agent" and (aid not in all_specs or all_specs[aid].plannable)
     }
 
-    # 2. 提取统筹者专属轻量工具（仅限思考与规程查阅）
+    # 2. 提取统筹者专属轻量工具与外部规程名录
     planner_tools = _collect_planner_tools_sync(tool_registry)
+    available_skills = _collect_planner_skills(skill_catalog)
 
     # 3. 组装可拔插规划策略 ➔ 控制论调度中枢 ➔ 协议适配器外壳
     planner = PlannerStrategyRegistry.create(
         "cybernetic_dag",
         llm_client=adapters["planner"],
         available_workers=available_workers,
+        available_skills=available_skills,
         tools=planner_tools,
-        max_probe_rounds=2,
+        max_probe_rounds=5,
     )
 
     dispatcher = DagTaskDispatcher(
@@ -73,7 +84,7 @@ def assemble_planning_pipeline(ctx: AssemblyContext) -> None:
         runtime_memory=runtime_memory,
         event_bus=event_bus,
         max_concurrency=4,
-        max_replans=3,
+        max_replans=5,
     )
 
     agent_registry.register_instance(PlanAndSolveAgent(dispatcher=dispatcher))

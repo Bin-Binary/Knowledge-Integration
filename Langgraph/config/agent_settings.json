@@ -40,7 +40,7 @@
       "model_name": "deepseek-flash",
       "temperature": 0.2,
       "max_tokens": 8192,
-      "timeout_seconds": 600.0,
+      "timeout_seconds": 180.0,
       "max_retries": 2,
       "bypass_proxy": true,
       "extra_body": {

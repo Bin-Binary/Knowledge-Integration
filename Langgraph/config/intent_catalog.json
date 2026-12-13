@@ -1,6 +1,5 @@
 {
   "command_map": {
-    "/learn": "knowledge_learn",
     "/plan": "complex_plan"
   },
   "fast_rules": [

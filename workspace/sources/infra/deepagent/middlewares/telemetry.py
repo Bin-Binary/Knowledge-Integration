@@ -81,11 +81,6 @@ class DeepAgentTelemetryMiddleware(AgentMiddleware):
         self._round_counter += 1
         msg_count = len(getattr(request, "messages", None) or [])
         logger.info("[DeepAgent:%s] 🧠 LLM Round #%d (messages=%d)", self._worker_name, self._round_counter, msg_count)
-        if self._emit_telemetry:
-            emit_component_status(
-                f"[{self._worker_name}] 第 {self._round_counter} 轮推理决策中 (上下文 {msg_count} 条消息)...",
-                phase="llm_thinking",
-            )
         return await handler(request)
 
     async def awrap_tool_call(
@@ -100,12 +95,6 @@ class DeepAgentTelemetryMiddleware(AgentMiddleware):
 
         start_ts = time.perf_counter()
         logger.info("[DeepAgent:%s] 🔧 Tool START: %s%s", self._worker_name, tool_name, detail_suffix)
-        if self._emit_telemetry:
-            emit_component_status(
-                f"[{self._worker_name}] 正在调用工具: {tool_name}{detail_suffix}",
-                phase="tool_running",
-            )
-
         try:
             result = await handler(request)
             elapsed_ms = (time.perf_counter() - start_ts) * 1000.0
@@ -116,11 +105,6 @@ class DeepAgentTelemetryMiddleware(AgentMiddleware):
                 elapsed_ms,
                 self._format_result_preview(result),
             )
-            if self._emit_telemetry:
-                emit_component_status(
-                    f"[{self._worker_name}] 工具完成: {tool_name} ({elapsed_ms:.0f}ms){detail_suffix}",
-                    phase="tool_done",
-                )
             return result
         except Exception as exc:
             if type(exc).__name__ in ("GraphInterrupt", "Interrupt"):
@@ -134,9 +118,4 @@ class DeepAgentTelemetryMiddleware(AgentMiddleware):
                 type(exc).__name__,
                 exc,
             )
-            if self._emit_telemetry:
-                emit_component_status(
-                    f"[{self._worker_name}] 工具异常: {tool_name} ({elapsed_ms:.0f}ms) - {type(exc).__name__}",
-                    phase="tool_error",
-                )
             raise

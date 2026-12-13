@@ -119,17 +119,20 @@ def emit_component_status(
     message: str,
     *,
     phase: str = "running",
+    **extra: Any,
 ) -> None:
     """实时遥测状态发射器"""
     queue = _stream_queue_var.get()
     if queue is not None and message:
-        queue.put_nowait(
-            {
-                "type": "component_status",
-                "phase": phase,
-                "message": message,
-            }
-        )
+        payload: Dict[str, Any] = {
+            "type": "component_status",
+            "phase": phase,
+            "message": message,
+        }
+        if extra:
+            payload.update(extra)
+        queue.put_nowait(payload)
+
 
 
 # ==========================================

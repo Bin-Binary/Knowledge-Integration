@@ -1,0 +1,23 @@
+2026-12-13 19:37:31 | INFO    | [tr_rhvy7nhbmxlrrjtm] | [sess_2iqej6cxmxlrqjm1] | agent_app | [StreamRequestIn] trace_id=tr_rhvy7nhbmxlrrjtm session_id=sess_2iqej6cxmxlrqjm1 msg_len=26
+2026-12-13 19:37:31 | INFO    | [tr_rhvy7nhbmxlrrjtm] | [sess_2iqej6cxmxlrqjm1] | uvicorn.access | 127.0.0.1:60617 - "POST /v1/agent/chat/stream HTTP/1.1" 200
+2026-12-13 19:37:32 | INFO    | [tr_rhvy7nhbmxlrrjtm] | [sess_2iqej6cxmxlrqjm1] | graphs.intent_graph | [intent_recognition_node] started.
+2026-12-13 19:37:32 | INFO    | [tr_rhvy7nhbmxlrrjtm] | [sess_2iqej6cxmxlrqjm1] | graphs.intent_graph | [IntentNode] Intent=complex_plan | Conf=1.00
+2026-12-13 19:37:32 | INFO    | [tr_rhvy7nhbmxlrrjtm] | [sess_2iqej6cxmxlrqjm1] | graphs.intent_graph | [intent_recognition_node] succeeded in 2.6ms.
+2026-12-13 19:37:32 | INFO    | [tr_rhvy7nhbmxlrrjtm] | [sess_2iqej6cxmxlrqjm1] | graphs.routing_graph | [routing_node] started.
+2026-12-13 19:37:32 | INFO    | [tr_rhvy7nhbmxlrrjtm] | [sess_2iqej6cxmxlrqjm1] | components.routing.router | [CatalogRouter.dispatch] started.
+2026-12-13 19:37:32 | INFO    | [tr_rhvy7nhbmxlrrjtm] | [sess_2iqej6cxmxlrqjm1] | components.routing.router | [CatalogRouter.dispatch] succeeded in 0.2ms.
+2026-12-13 19:37:32 | INFO    | [tr_rhvy7nhbmxlrrjtm] | [sess_2iqej6cxmxlrqjm1] | graphs.routing_graph | [RoutingNode] Target=plan_solve_agent | Domain=TargetDomain.EXECUTION | Conf=1.00
+2026-12-13 19:37:32 | INFO    | [tr_rhvy7nhbmxlrrjtm] | [sess_2iqej6cxmxlrqjm1] | graphs.routing_graph | [routing_node] succeeded in 0.5ms.
+2026-12-13 19:37:32 | INFO    | [tr_rhvy7nhbmxlrrjtm] | [sess_2iqej6cxmxlrqjm1] | components.internal_knowledge.storage.base_storage | [local_markdown] 知识检索完成：未命中条目 (trace_id=tr_rhvy7nhbmxlrrjtm, 耗时=0.00s)
+2026-12-13 19:37:32 | INFO    | [tr_rhvy7nhbmxlrrjtm] | [sess_2iqej6cxmxlrqjm1] | graphs.execution_graph | [agent_streaming_execution_node] started.
+2026-12-13 19:37:33 | INFO    | [tr_rhvy7nhbmxlrrjtm] | [sess_2iqej6cxmxlrqjm1] | httpx | HTTP Request: POST https://api.deepseek.com/chat/completions "HTTP/1.1 200 OK"
+2026-12-13 19:37:34 | INFO    | [tr_rhvy7nhbmxlrrjtm] | [sess_2iqej6cxmxlrqjm1] | httpx | HTTP Request: POST https://api.deepseek.com/chat/completions "HTTP/1.1 200 OK"
+2026-12-13 19:37:35 | INFO    | [tr_rhvy7nhbmxlrrjtm] | [sess_2iqej6cxmxlrqjm1] | httpx | HTTP Request: POST https://api.deepseek.com/chat/completions "HTTP/1.1 200 OK"
+2026-12-13 19:37:49 | INFO    | [tr_rhvy7nhbmxlrrjtm] | [sess_2iqej6cxmxlrqjm1] | httpx | HTTP Request: POST https://api.deepseek.com/chat/completions "HTTP/1.1 200 OK"
+2026-12-13 19:38:03 | WARNING | [tr_rhvy7nhbmxlrrjtm] | [sess_2iqej6cxmxlrqjm1] | graphs.execution_graph | [ExecutionNode] Caught [system.unknown_error] in 'plan_solve_agent': [RuntimeError] CyberneticDagPlanner 超过最大探测轮次仍未生成有效 ExecutionPlan
+2026-12-13 19:38:03 | INFO    | [tr_rhvy7nhbmxlrrjtm] | [sess_2iqej6cxmxlrqjm1] | graphs.execution_graph | [agent_streaming_execution_node] succeeded in 31081.8ms.
+2026-12-13 19:38:03 | INFO    | [tr_rhvy7nhbmxlrrjtm] | [sess_2iqej6cxmxlrqjm1] | graphs.recovery_graph | [recovery_node] started.
+2026-12-13 19:38:03 | WARNING | [tr_rhvy7nhbmxlrrjtm] | [sess_2iqej6cxmxlrqjm1] | graphs.recovery_graph | [RecoveryNode] Degraded (safe_fallback_system.unknown_error) at stage 'agent_execution:plan_solve_agent' (attempt #0), aborting turn safely.
+2026-12-13 19:38:03 | INFO    | [tr_rhvy7nhbmxlrrjtm] | [sess_2iqej6cxmxlrqjm1] | graphs.recovery_graph | [recovery_node] succeeded in 0.3ms.
+2026-12-13 19:38:03 | INFO    | [tr_rhvy7nhbmxlrrjtm] | [sess_2iqej6cxmxlrqjm1] | agent_app | [StreamFirstToken] trace_id=tr_rhvy7nhbmxlrrjtm session_id=sess_2iqej6cxmxlrqjm1 ttft_ms=31248.46
+2026-12-13 19:38:03 | INFO    | [tr_rhvy7nhbmxlrrjtm] | [sess_2iqej6cxmxlrqjm1] | agent_app | [StreamRequestOut] trace_id=tr_rhvy7nhbmxlrrjtm session_id=sess_2iqej6cxmxlrqjm1 total_ms=31249.44

@@ -44,7 +44,6 @@ class GenericPoolWorkerAdapter:
             yield step
         yield response
 
-
 def register_generic_pool_workers(
     pool: DeepAgentPool,
     agent_registry: AgentRegistry,

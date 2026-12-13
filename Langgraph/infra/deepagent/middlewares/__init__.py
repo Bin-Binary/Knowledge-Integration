@@ -51,6 +51,7 @@ def _build_context_window(ctx: MiddlewareBuildContext) -> Optional[AgentMiddlewa
         worker_name=ctx.scoped_name,
         keep_recent=ctx.spec.in_task_keep_recent,
         max_rounds=ctx.max_rounds,
+        disable_subagents=not bool(ctx.spec.internal_subagents),
     )
 
 

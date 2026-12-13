@@ -12,11 +12,6 @@
       "target_node": "general_chat_agent",
       "skip_knowledge": false
     },
-    "knowledge_learn": {
-      "target_domain": "execution",
-      "target_node": "knowledge_agent",
-      "skip_knowledge": true
-    },
     "complex_plan": {
       "target_domain": "execution",
       "target_node": "plan_solve_agent",

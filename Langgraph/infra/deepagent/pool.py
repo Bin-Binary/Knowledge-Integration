@@ -1,3 +1,4 @@
+# infra/deepagent/pool.py
 from __future__ import annotations
 
 import asyncio
@@ -9,6 +10,7 @@ from typing import Any, Dict, List, Optional, Sequence
 
 from langgraph.checkpoint.base import BaseCheckpointSaver
 
+from infra.backends.permissions import PathAccessRule
 from infra.deepagent.runner import DeepAgentWorkerRunner
 from infra.deepagent.spec import DeepWorkerSpec
 from infra.registry_exception_mapper import RegistryExceptionMapper
@@ -30,13 +32,12 @@ class PooledWorkerEntry:
     description: str
     plannable: bool = True
     default_llm_role: str = "executor"
-    ephemeral_mode: bool = True
 
 
 class DeepAgentPool:
     """
     基础设施层通用 DeepAgent 子代理池：
-    - 统一从 infra 配置文件加载通用基础能力（只读探索、文件落盘、SOP监督等）；
+    - 统一从 infra 配置文件加载通用基础能力（只读探索、文件落盘等）；
     - 提供池级并发信号量限流、后台预热编译、按名称受控执行；
     - 供上层 AgentRegistry 桥接注册为同级无状态执行器。
     """
@@ -75,21 +76,37 @@ class DeepAgentPool:
             payload = json.loads(raw_text)
         except json.JSONDecodeError as exc:
             raise ValueError(f"通用子代理配置文件 JSON 解析失败 ({config_path}): {exc}") from exc
-            
+
         raw_workers = payload.get("workers") if isinstance(payload, dict) else payload
         if not isinstance(raw_workers, list):
             raise ValueError(f"通用子代理配置文件格式错误: {config_path}")
 
         spec_fields = set(DeepWorkerSpec.model_fields.keys())
+        pool_meta_fields = {"enabled", "description", "plannable", "default_llm_role"}
+        allowed_json_keys = spec_fields | pool_meta_fields
+
         for item in raw_workers:
             if not isinstance(item, dict) or not item.get("enabled", True):
                 continue
 
+            unknown_keys = set(item.keys()) - allowed_json_keys
+            if unknown_keys:
+                raise ValueError(
+                    f"Worker '{item.get('worker_name')}' 配置包含未定义的字段 {sorted(unknown_keys)}，"
+                    f"请与 DeepWorkerSpec 对齐！"
+                )
+
             worker_name = str(item["worker_name"]).strip()
             spec_kwargs: Dict[str, Any] = {k: v for k, v in item.items() if k in spec_fields}
-            for tuple_key in ("allowed_roots", "extra_path_rules", "skills_dirs", "internal_subagents"):
+            for tuple_key in ("allowed_roots", "skills_dirs", "internal_subagents"):
                 if isinstance(spec_kwargs.get(tuple_key), list):
                     spec_kwargs[tuple_key] = tuple(spec_kwargs[tuple_key])
+
+            if isinstance(spec_kwargs.get("extra_path_rules"), list):
+                spec_kwargs["extra_path_rules"] = tuple(
+                    r if isinstance(r, PathAccessRule) else PathAccessRule.model_validate(r)
+                    for r in spec_kwargs["extra_path_rules"]
+                )
 
             if workspace_root and not spec_kwargs.get("workspace_root"):
                 spec_kwargs["workspace_root"] = workspace_root
@@ -120,7 +137,6 @@ class DeepAgentPool:
                     description=str(item.get("description") or worker_name),
                     plannable=bool(item.get("plannable", True)),
                     default_llm_role=llm_role,
-                    ephemeral_mode=bool(item.get("ephemeral_mode", True)),
                 )
             )
 
@@ -148,16 +164,13 @@ class DeepAgentPool:
         *,
         extra_system_blocks: Sequence[str] = (),
         thread_id: Optional[str] = None,
-        ephemeral_mode: Optional[bool] = None,
     ) -> AgentResponse:
         entry = self.get_entry(worker_name)
-        effective_ephemeral = entry.ephemeral_mode if ephemeral_mode is None else ephemeral_mode
         async with self._semaphore:
             return await entry.runner.run(
                 context,
                 extra_system_blocks=extra_system_blocks,
                 thread_id=thread_id,
-                ephemeral_mode=effective_ephemeral,
             )
 
     async def warmup(self, worker_names: Optional[Sequence[str]] = None) -> None:

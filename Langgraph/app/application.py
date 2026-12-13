@@ -188,7 +188,7 @@ class AgentApplication:
         try:
             while True:
                 try:
-                    source, data = await asyncio.wait_for(merged_queue.get(), timeout=8.0)
+                    source, data = await asyncio.wait_for(merged_queue.get(), timeout=300.0)
                     idle_ticks = 0
                 except asyncio.TimeoutError:
                     idle_ticks += 1
@@ -212,7 +212,7 @@ class AgentApplication:
                         "elapsed_sec": round(asyncio.get_running_loop().time() - turn_start_ts, 1),
                     }
                     # 透传额外结构化遥测字段（如 component / metadata 等）
-                    for extra_key in ("component", "tool_name", "elapsed_ms", "round"):
+                    for extra_key in ("elapsed_ms",  "plan_board"):
                         if extra_key in data and data[extra_key] is not None:
                             step_payload[extra_key] = data[extra_key]
 

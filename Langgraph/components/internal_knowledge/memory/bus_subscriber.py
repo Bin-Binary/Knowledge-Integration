@@ -11,11 +11,11 @@ from schemas.planning_events import EnvironmentAlertEvent, TaskVerifiedSuccessEv
 logger = logging.getLogger(__name__)
 
 
-@EventBusCatalog.subscribe(
-    TaskVerifiedSuccessEvent,
-    subscriber_id="isomorphic_memory.candidate_promoter",
-    priority=20,
-)
+# @EventBusCatalog.subscribe(
+#     TaskVerifiedSuccessEvent,
+#     subscriber_id="isomorphic_memory.candidate_promoter",
+#     priority=20,
+# )
 async def on_task_verified_success(
     event: TaskVerifiedSuccessEvent,
     runtime_memory: Optional[RuntimeMemoryProtocol] = None,

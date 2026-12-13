@@ -97,7 +97,7 @@ class DeepAgentRuntimeFactory:
             effective_ws=effective_ws,
             sanitizer=sanitizer,
             exception_mapper=exception_mapper,
-            max_rounds=55,
+            max_rounds=spec.max_rounds,
         )
         prepared_subagents = prepare_subagents(
             spec,
@@ -120,6 +120,7 @@ class DeepAgentRuntimeFactory:
             backend=backend,
             name=spec.worker_name,
         )
+
 
         logger.info(
             "[DeepAgentRuntime] Built worker '%s' | backend=%s | shell=%s | tools=%d | skills=%d | subagents=%d | agents_md=%s",
