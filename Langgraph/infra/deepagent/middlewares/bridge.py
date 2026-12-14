@@ -8,7 +8,7 @@ from langchain_core.messages import HumanMessage, ToolMessage
 from langgraph.prebuilt.tool_node import ToolCallRequest
 from langgraph.runtime import Runtime
 
-from infra.exceptions import AgentBusinessError
+from infra.exceptions import AgentBusinessError, ProcessCulminationRelaySignal
 from infra.observability import get_current_trace_id
 from infra.registry_exception_mapper import RegistryExceptionMapper
 from infra.sanitization_pipeline import InputSanitizationPipeline
@@ -55,7 +55,7 @@ class DeepAgentGuardMiddleware(AgentMiddleware):
     """
     DeepAgents 极简安全与异常边界中间件：
     1. abefore_agent: 清洗进入 Worker 的最新用户消息；
-    2. awrap_model_call & awrap_tool_call: 统一异常边界（放行 GraphInterrupt，其余经 RegistryExceptionMapper 标准化）。
+    2. awrap_model_call & awrap_tool_call: 统一异常边界（放行 GraphInterrupt、ProcessCulminationRelaySignal，其余经 RegistryExceptionMapper 标准化）。
     """
 
     def __init__(
@@ -115,7 +115,9 @@ class DeepAgentGuardMiddleware(AgentMiddleware):
         try:
             return await handler(request)
         except Exception as exc:
-            if type(exc).__name__ in ("GraphInterrupt", "Interrupt"):
+            if type(exc).__name__ in ("GraphInterrupt", "Interrupt") or isinstance(
+                exc, ProcessCulminationRelaySignal
+            ):
                 raise
             tool_name = str((request.tool_call or {}).get("name", "unknown_tool"))
             if isinstance(exc, UnicodeError):
