@@ -14,10 +14,10 @@
                  (risk: HIGH)     (risk: MED)      (risk: STATIC)
                   t_end = 10s      t_end = 45s      t_end = 300s
                        │                │                │
-                       ▼                ▼                ▼  <-- 2. 物理实证 & 独立坍缩 (Verify & Strip):
-                   [Event 1]        [Event 2]        [Event 3]      • cybernetics__verify_artifacts() 验真物理落盘防撒谎
-                 (保质期: 60s)    (保质期: 1800s)  (保质期: 86400s) • cybernetics__culminate_process() 凝固为有界印记
-                       │                │                │            (若为超时/过载止损则抛出 ProcessCulminationRelaySignal 接力)
+                       ▼                ▼                ▼  <-- 2. 独立坍缩 & 接力弹射 (Strip & Relay):
+                   [Event 1]        [Event 2]        [Event 3]      cybernetics__culminate_process()
+                 (保质期: 60s)    (保质期: 1800s)  (保质期: 86400s) • 达成目标 -> 凝固为有界事件印记
+                       │                │                │          • 超时/过载 -> 抛出接力信号开启下一棒
                        └────────────────┼────────────────┘  <-- 3. 汇聚重注入 (Join & Counter-Bite):
                                         ▼                       cybernetics__reinject_baseline([E1, E2, E3])
                              ┌─────────────────────┐
@@ -35,7 +35,6 @@
 from __future__ import annotations
 
 import logging
-import os
 import time
 from typing import Any, Dict, List, Literal, Optional, Sequence
 
@@ -99,23 +98,16 @@ class _ReinjectBaselineInput(BaseModel):
     )
 
 
-class _VerifyArtifactsInput(BaseModel):
-    """[物理实证校验] 验证宣称已落盘的物理文件是否存在且非空，防止虚假完成声明"""
-
-    artifact_paths: List[str] = Field(
-        description="需要执行物理存在性与非空校验的文件路径列表"
-    )
-
 @ToolProviderCatalog.register_provider(provider_id="cybernetics_tools", priority=15)
 class CyberneticsToolProvider:
-    """极简无状态控制论认知工具：Process -> Event -> Baseline 闭环 + 物理实证防反噬 + 主动弹射接力"""
+    """极简无状态控制论认知工具：Process -> Event -> Baseline 闭环 + 主动弹射接力"""
 
     def __init__(
         self,
         runtime_memory: Optional[Any] = None,
         cybernetics_allowed_agents: Optional[Sequence[str]] = None,
     ) -> None:
-        _ = runtime_memory  # 保持工具无状态纯洁性，不耦合外部存储
+        _ = runtime_memory
         self._allowed_agents = set(cybernetics_allowed_agents) if cybernetics_allowed_agents is not None else None
         self._governor = BaseGovernorActivity(motive=OperationalMotive.SUSTAIN_DYNAMIC_BALANCE)
 
@@ -142,7 +134,6 @@ class CyberneticsToolProvider:
             snap.terminal_node_culmination,
         )
 
-        # 若为轮次止损或过载熔断，主动抛出强类型接力信号中断当前膨胀循环，交由 Dispatcher 开启下一棒接力
         if trigger in ("TEMPORAL_TIMEOUT", "ENTROPIC_FRICTION"):
             raise ProcessCulminationRelaySignal(
                 branch_name=branch_name,
@@ -206,37 +197,6 @@ class CyberneticsToolProvider:
             f"- 印记反噬剔除(已过期): {rejected}"
         )
 
-    def _verify_artifacts(self, artifact_paths: List[str]) -> str:
-        """物理实证探针：拦截“未写文件却宣称已创建”的虚假印记"""
-        if not artifact_paths:
-            return "⚠️ 未提供任何待校验的文件路径。"
-
-        verified: List[str] = []
-        missing_or_empty: List[str] = []
-
-        for path in artifact_paths:
-            clean_path = path.strip()
-            if os.path.isfile(clean_path) and os.path.getsize(clean_path) > 0:
-                verified.append(clean_path)
-            else:
-                missing_or_empty.append(clean_path)
-
-        if missing_or_empty:
-            logger.warning(
-                "[Cybernetics:VerifyArtifacts] 物理实证拦截 | missing_or_empty=%s",
-                missing_or_empty,
-            )
-            return (
-                f"🚨 [ImprintReflectionCounterBite 预警] 物理校验失败！以下文件在磁盘上不存在或为空字节："
-                f"{missing_or_empty}。严禁在未落盘的情况下宣称完成，请立即调用写入工具补全！"
-            )
-
-        logger.info(
-            "[Cybernetics:VerifyArtifacts] 物理实证通过 | verified_count=%d",
-            len(verified),
-        )
-        return f"✅ [Artifacts Verified] 全部 {len(verified)} 个文件均真实存在且非空：{verified}"
-
     def get_tools_for_agent(self, agent_name: str) -> List[BaseTool]:
         if self._allowed_agents is not None and agent_name not in self._allowed_agents:
             return []
@@ -257,11 +217,5 @@ class CyberneticsToolProvider:
                 name="cybernetics__reinject_baseline",
                 description="【基线重注入：事件->新过程】在开启下游或并行汇聚过程前，校验前置事件时效，自动剔除过期反噬分支并注入鲜活印记。",
                 args_schema=_ReinjectBaselineInput,
-            ),
-            StructuredTool.from_function(
-                func=self._verify_artifacts,
-                name="cybernetics__verify_artifacts",
-                description="【物理实证校验】在宣称文件已创建或结束落盘阶段前，强制校验目标文件是否在磁盘上真实存在且非空，防止虚假印记反噬。",
-                args_schema=_VerifyArtifactsInput,
             ),
         ]
