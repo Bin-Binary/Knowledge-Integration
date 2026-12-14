@@ -7,13 +7,16 @@ from typing import Dict, List, Optional
 
 from langchain_core.tools import BaseTool
 
+from app.assembly.param_binding import bind_kwargs
 from app.assembly.registry import AssemblyContext, ContainerAssemblyRegistry
+from config.budget_key_config import load_complexity_policy, load_task_type_catalog
 from components.agents import AgentPluginCatalog, AgentRegistry
 from components.planning import (
     DagTaskDispatcher,
     PlanAndSolveAgent,
     PlannerStrategyRegistry,
 )
+from infra.budget import build_budget_resolver
 from protocols.integration import SkillCatalogProtocol, ToolRegistryProtocol
 from schemas import TargetDomain
 
@@ -69,22 +72,37 @@ def assemble_planning_pipeline(ctx: AssemblyContext) -> None:
     available_skills = _collect_planner_skills(skill_catalog)
 
     # 3. 组装可拔插规划策略 ➔ 控制论调度中枢 ➔ 协议适配器外壳
+    budget = ctx.sys_cfg.execution_budget
+    task_type_catalog = load_task_type_catalog(budget.resolved_task_type_catalog_path())
+    complexity_policy = load_complexity_policy(budget.resolved_complexity_policy_path())
+    budget_resolver = build_budget_resolver(
+        budget,
+        catalog=task_type_catalog,
+        complexity_policy=complexity_policy,
+        vault_root=ctx.sys_cfg.internal_knowledge.vault_root,
+    )
+
     planner = PlannerStrategyRegistry.create(
         "cybernetic_dag",
         llm_client=adapters["planner"],
         available_workers=available_workers,
         available_skills=available_skills,
         tools=planner_tools,
-        max_probe_rounds=5,
+        **bind_kwargs(PlannerStrategyRegistry.create, budget.planner_params()),
     )
 
     dispatcher = DagTaskDispatcher(
-        planner=planner,
-        resolver=agent_registry,
-        runtime_memory=runtime_memory,
-        event_bus=event_bus,
-        max_concurrency=4,
-        max_replans=5,
+        **bind_kwargs(
+            DagTaskDispatcher,
+            {
+                "planner": planner,
+                "resolver": agent_registry,
+                "runtime_memory": runtime_memory,
+                "event_bus": event_bus,
+                "budget_resolver": budget_resolver,
+                **budget.dispatcher_params(),
+            },
+        )
     )
 
     agent_registry.register_instance(PlanAndSolveAgent(dispatcher=dispatcher))

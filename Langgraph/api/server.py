@@ -17,7 +17,9 @@ from langchain_core.messages import AIMessage
 from schemas.base import StreamEvent
 from schemas.api import ChatTurnRequest, ChatTurnResponse
 from protocols import RawPayloadRepairerProtocol
-from app import AgentApplication
+from app import AgentApplication, build_user_memory_store
+from infra.checkpoint import CheckpointBackendRegistry
+from infra.maintenance import GcScheduler, JsonlArchiveRecorder, build_session_gc
 from api.middlewares import register_middlewares_and_handlers
 
 logger = logging.getLogger("agent_app")
@@ -43,6 +45,8 @@ class AgentRuntimeProtocol(Protocol):
         user_profile: Optional[Dict[str, Any]] = None,
         trace_id: Optional[str] = None,
         is_verbose: Optional[bool] = None,
+        tenant_id: Optional[str] = None,
+        user_id: Optional[str] = None,
     ) -> dict:
         ...
 
@@ -53,6 +57,8 @@ class AgentRuntimeProtocol(Protocol):
         user_profile: Optional[Dict[str, Any]] = None,
         trace_id: Optional[str] = None,
         is_verbose: Optional[bool] = None,
+        tenant_id: Optional[str] = None,
+        user_id: Optional[str] = None,
     ) -> AsyncIterator[StreamEvent]:
         ...
 
@@ -84,6 +90,8 @@ async def chat_turn_endpoint(payload: ChatTurnRequest, request: Request):
             user_message=payload.user_message,
             user_profile=payload.user_profile,
             trace_id=trace_id,
+            tenant_id=payload.tenant_id,
+            user_id=payload.user_id,
         ),
         timeout=agent_app.sys_cfg.server.request_timeout_seconds,
     )
@@ -142,6 +150,8 @@ async def chat_stream_endpoint(payload: ChatTurnRequest, request: Request):
                     user_message=payload.user_message,
                     user_profile=payload.user_profile,
                     trace_id=trace_id,
+                    tenant_id=payload.tenant_id,
+                    user_id=payload.user_id,
                 ):
                     if await request.is_disconnected():
                         logger.info(
@@ -229,23 +239,56 @@ def create_app(agent_app: Optional[AgentRuntimeProtocol] = None) -> FastAPI:
     async def lifespan(app: FastAPI):
         app.state.agent_app = runtime_app
         sys_cfg = runtime_app.sys_cfg
-
         mcp_manager = getattr(runtime_app, "_mcp_manager", None)
-        if mcp_manager is not None:
-            await mcp_manager.startup()
-            logger.info("[Startup] MCP ClientManager started.")
 
-        logger.info(
-            "[Startup] AgentApplication ready | Host=%s:%s | IntentModel=%s",
-            sys_cfg.server.host,
-            sys_cfg.server.port,
-            sys_cfg.get_llm_profile("intent").model_name,
-        )
-        yield
+        gc_scheduler: Optional[GcScheduler] = None
+        l3_store = build_user_memory_store(sys_cfg)
+        l3_fold_scheduler: Optional[GcScheduler] = None
+        if l3_store is not None:
+            l3_cfg = sys_cfg.execution_budget.l3
+            if l3_cfg.fold_on_startup:
+                await asyncio.to_thread(l3_store.run)
+            l3_fold_scheduler = GcScheduler(l3_store, l3_cfg.fold_cron, name="l3-profile-fold")
+            await l3_fold_scheduler.start()
 
-        if mcp_manager is not None:
-            await mcp_manager.shutdown()
-            logger.info("[Shutdown] MCP ClientManager stopped.")
+        if sys_cfg.internal_knowledge.enabled:
+            gc_cfg = sys_cfg.execution_budget.gc
+            session_gc = build_session_gc(
+                sys_cfg.execution_budget,
+                runtime_root=sys_cfg.internal_knowledge.runtime_memory_root,
+                recorder=JsonlArchiveRecorder(gc_cfg.archive_path),
+            )
+            if gc_cfg.on_startup:
+                await asyncio.to_thread(session_gc.run)
+            gc_scheduler = GcScheduler(session_gc, gc_cfg.cron)
+            await gc_scheduler.start()
+
+        async with CheckpointBackendRegistry.open_for(sys_cfg.execution_budget.checkpoint) as saver:
+            runtime_app.bind_checkpointer(saver)
+            if mcp_manager is not None:
+                await mcp_manager.startup()
+                logger.info("[Startup] MCP ClientManager started.")
+
+            logger.info(
+                "[Startup] AgentApplication ready | Host=%s:%s | IntentModel=%s | Checkpoint=%s",
+                sys_cfg.server.host,
+                sys_cfg.server.port,
+                sys_cfg.get_llm_profile("intent").model_name,
+                sys_cfg.execution_budget.checkpoint.backend,
+            )
+            yield
+
+            if gc_scheduler is not None:
+                await gc_scheduler.stop()
+                logger.info("[Shutdown] Session GC scheduler stopped.")
+
+            if l3_fold_scheduler is not None:
+                await l3_fold_scheduler.stop()
+                logger.info("[Shutdown] L3 profile fold scheduler stopped.")
+
+            if mcp_manager is not None:
+                await mcp_manager.shutdown()
+                logger.info("[Shutdown] MCP ClientManager stopped.")
 
         logger.info("[Shutdown] Cleaning up AgentApplication resources...")
 

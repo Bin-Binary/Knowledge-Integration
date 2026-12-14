@@ -27,6 +27,10 @@ class GenericPoolWorkerAdapter:
             return [f"【调度路由指引】\n{reason.strip()}"]
         return []
 
+    def apply_budget(self, *, max_rounds: Optional[int] = None) -> None:
+        """D14 相位 2 预算能力协议：把层级键解析结果透传给池内 Runner 的运行期轮次预算"""
+        self._entry.runner.apply_budget(max_rounds=max_rounds)
+
     async def run(self, context: RouteContext, decision: RouteDecision) -> AgentResponse:
         return await self._pool.execute(
             self.agent_id,

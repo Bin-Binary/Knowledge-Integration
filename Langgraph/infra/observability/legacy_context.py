@@ -23,6 +23,8 @@ _verbose_var: contextvars.ContextVar[Optional[bool]] = contextvars.ContextVar("i
 _stream_queue_var: contextvars.ContextVar[Optional[asyncio.Queue[Dict[str, Any]]]] = contextvars.ContextVar(
     "agent_stream_queue", default=None
 )
+_tenant_id_var: contextvars.ContextVar[Optional[str]] = contextvars.ContextVar("tenant_id", default=None)
+_user_id_var: contextvars.ContextVar[Optional[str]] = contextvars.ContextVar("user_id", default=None)
 
 # 锚定至 Langgraph/ 的同级 workspace/data/logs，不受启动目录 CWD 影响
 _DEFAULT_LOG_DIR = str(
@@ -89,13 +91,25 @@ def get_current_session_id() -> str:
     return _session_id_var.get()
 
 
+def get_current_tenant_id() -> Optional[str]:
+    """当前请求的租户标识（L3 复合身份键左半部分；未绑定返回 None）"""
+    return _tenant_id_var.get()
+
+
+def get_current_user_id() -> Optional[str]:
+    """当前请求的用户标识（L3 复合身份键右半部分；未绑定返回 None，禁止回退到 session_id）"""
+    return _user_id_var.get()
+
+
 def bind_observability_context(
     trace_id: Optional[str] = None,
     session_id: Optional[str] = None,
     is_verbose: Optional[bool] = None,
     stream_queue: Optional[asyncio.Queue[Dict[str, Any]]] = None,
-) -> tuple[contextvars.Token, contextvars.Token, contextvars.Token, contextvars.Token]:
-    """在请求或任务入口统一绑定全链路可观测上下文（追踪 ID、日志级别与可选流式遥测队列）"""
+    tenant_id: Optional[str] = None,
+    user_id: Optional[str] = None,
+) -> tuple[contextvars.Token, ...]:
+    """在请求或任务入口统一绑定全链路可观测上下文（追踪 ID、日志级别、身份键与可选流式遥测队列）"""
     tid = trace_id or f"tr_{uuid.uuid4().hex[:12]}"
     sid = session_id or "sess_unknown"
     return (
@@ -103,16 +117,21 @@ def bind_observability_context(
         _session_id_var.set(sid),
         _verbose_var.set(is_verbose),
         _stream_queue_var.set(stream_queue),
+        _tenant_id_var.set(tenant_id),
+        _user_id_var.set(user_id),
     )
 
 
 def reset_observability_context(tokens: tuple) -> None:
-    """请求或任务结束时统一无损重置全部上下文"""
-    t1, t2, t3, t4 = tokens
+    """请求或任务结束时统一无损重置全部上下文（兼容旧的 4 元组调用点）"""
+    t1, t2, t3, t4 = tokens[:4]
     _trace_id_var.reset(t1)
     _session_id_var.reset(t2)
     _verbose_var.reset(t3)
     _stream_queue_var.reset(t4)
+    if len(tokens) >= 6:
+        _tenant_id_var.reset(tokens[4])
+        _user_id_var.reset(tokens[5])
 
 
 def emit_component_status(

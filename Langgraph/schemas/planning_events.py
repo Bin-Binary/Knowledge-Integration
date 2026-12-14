@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from typing import List, Optional
 
-from pydantic import Field
+from pydantic import BaseModel, ConfigDict, Field
 
 from infra.event_bus import BaseBusEvent
 
@@ -41,9 +41,29 @@ class EnvironmentAlertEvent(BaseBusEvent):
     error_ref: str = Field(default="")
 
 
+class BudgetUsageTrace(BaseModel):
+    """预算解析快照 + 实际消耗（Pass-by-Reference 轻量载荷，供反思 agent 离线挖掘）"""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    task_type: str = Field(default="", description="D12 派生的任务类型（相位 2 细键或相位 1 粗键）")
+    intent: str = Field(default="", description="裸粗键，用于 level_2 种子回退溯源")
+    complexity: str = Field(default="medium", description="D13 生效复杂度（declared 与 derived 取高）")
+    max_rounds: int = Field(default=0, ge=0)
+    max_step_relays: int = Field(default=0, ge=0)
+    max_replans: int = Field(default=0, ge=0)
+    max_concurrency: int = Field(default=1, ge=1)
+    replans_used: int = Field(default=0, ge=0, description="本次任务实际触发的重规划次数")
+    relays_used: int = Field(default=0, ge=0, description="本次任务实际触发的单步滚动接力次数")
+    rounds_used: Optional[int] = Field(default=None, ge=0, description="执行器回报的轮次消耗，缺省视为用满")
+    source: str = Field(default="", description="命中层级（level_0 ~ level_3），用于判断卡的权威度")
+    card_id: Optional[str] = Field(default=None, description="命中卡片 artifact_id")
+    policy_version: Optional[str] = Field(default=None, description="命中卡片的策略版本")
+
 class TaskVerifiedSuccessEvent(BaseBusEvent):
     """全局任务通过真实执行验真门禁 -> 驱动轨道二后台异步提炼沉淀至 20_wiki/debug/"""
 
     task_summary: str
     golden_info_ids: List[str] = Field(default_factory=list)
     overrides_baseline: Optional[str] = Field(default=None)
+    budget_usage: Optional[BudgetUsageTrace] = Field(default=None, description="本次任务的预算解析快照与实际消耗（D5 反思挖掘输入）")

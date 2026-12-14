@@ -96,6 +96,8 @@ class DeepWorkerSpec(BaseModel):
     enable_telemetry: bool = True
     max_rounds: int = 10
     recursion_limit: int = 120
+    recursion_per_round: int = 4
     enable_in_task_compaction: bool = True
     in_task_keep_recent: int = 12
+    tool_msg_threshold: int = 500
 

@@ -5,8 +5,9 @@ import logging
 from pathlib import Path
 from typing import Any, AsyncIterator, Dict, Optional, Tuple
 
-from langchain_core.messages import HumanMessage
-from langgraph.checkpoint.memory import MemorySaver
+from langchain_core.messages import AnyMessage, HumanMessage
+from langgraph.checkpoint.base import BaseCheckpointSaver
+from langgraph.graph.message import RemoveMessage
 
 from config import load_business_config, AgentSystemConfig
 from schemas import AgentBusinessConfig, StreamEvent
@@ -22,11 +23,12 @@ from infra import (
     reset_observability_context,
     setup_global_observability_logging,
 )
+from infra.checkpoint import DeferredCheckpointSaver
 from infra.sanitization_pipeline import (
     InputSanitizationPipeline,
     LenientJsonPayloadRepairer,
 )
-from app.container import assemble_dual_graphs
+from app.container import assemble_dual_graphs, build_user_memory_store
 
 logger = logging.getLogger(__name__)
 
@@ -51,7 +53,7 @@ class AgentApplication:
         )
         self.sanitizer: InputSanitizerProtocol = InputSanitizationPipeline()
         self.payload_repairer: RawPayloadRepairerProtocol = LenientJsonPayloadRepairer()
-        self.checkpointer = checkpointer or MemorySaver()
+        self.checkpointer = checkpointer or DeferredCheckpointSaver()
 
         self.graph, self.streaming_graph, self._mcp_manager = assemble_dual_graphs(
             sys_cfg=sys_cfg,
@@ -61,6 +63,47 @@ class AgentApplication:
             approval_gate=approval_gate,
             memory_committer=memory_committer,
         )
+
+    def bind_checkpointer(self, saver: BaseCheckpointSaver[Any]) -> None:
+        """把 lifespan 打开的真实检查点后端绑定到图已持有的代理句柄（无需重编译图）"""
+        if isinstance(self.checkpointer, DeferredCheckpointSaver):
+            self.checkpointer.bind(saver)
+            return
+        logger.warning(
+            "[Checkpoint] 已注入外部 checkpointer(%s)，忽略 lifespan 后端绑定。",
+            type(self.checkpointer).__name__,
+        )
+
+    async def _atrim_history(self, config: Dict[str, Any]) -> list[AnyMessage]:
+        """D9 轮次裁剪：保留最近 keep_recent_turns 轮，更早消息用 RemoveMessage 显式移除"""
+        thread_cfg = self.sys_cfg.execution_budget.thread
+        if not thread_cfg.trim_on_each_turn:
+            return []
+        try:
+            snapshot = await self.graph.aget_state(config)
+        except Exception as exc:
+            logger.warning("[Checkpoint] 读取线程历史失败，跳过本轮裁剪: %s", exc)
+            return []
+        history = list((getattr(snapshot, "values", None) or {}).get("messages") or [])
+        keep = thread_cfg.keep_recent_turns * 2
+        if len(history) <= keep:
+            return []
+        dropped = history[:-keep]
+        removed = 0
+        updates: list[AnyMessage] = []
+        for msg in dropped:
+            msg_id = getattr(msg, "id", None)
+            if msg_id:
+                updates.append(RemoveMessage(id=msg_id))
+                removed += 1
+        logger.info(
+            "[ContextTrim] thread=%s history=%d keep=%d removed=%d",
+            config.get("configurable", {}).get("thread_id"),
+            len(history),
+            keep,
+            removed,
+        )
+        return updates
 
     @classmethod
     def from_config_files(
@@ -90,15 +133,26 @@ class AgentApplication:
         user_message: str,
         user_profile: Optional[Dict[str, Any]] = None,
         trace_id: Optional[str] = None,
+        tenant_id: Optional[str] = None,
+        user_id: Optional[str] = None,
     ) -> Tuple[str, Dict[str, Any], Dict[str, Any]]:
         """统一生成追踪 ID、图配置与初始轮次状态"""
         tid = trace_id or f"tr_{uuid.uuid4().hex[:16]}"
         clean_message = self.sanitizer.sanitize(user_message)
         config = {"configurable": {"thread_id": session_id}}
+        profile_payload: Dict[str, Any] = dict(user_profile or {})
+        clean_user = (user_id or "").strip()
+        clean_tenant = (tenant_id or "default").strip() or "default"
+        if clean_user:
+            l3_store = build_user_memory_store(self.sys_cfg)
+            if l3_store is not None:
+                l3_facts = l3_store.profile_view(clean_tenant, clean_user)
+                if l3_facts:
+                    profile_payload["l3_facts"] = l3_facts
         initial_state: Dict[str, Any] = {
             "session_id": session_id,
             "trace_id": tid,
-            "user_profile": user_profile or {},
+            "user_profile": profile_payload,
             "messages": [HumanMessage(content=clean_message)],
             "intent_result": None,
             "route_decision": None,
@@ -111,6 +165,29 @@ class AgentApplication:
             "_recovery_attempts": 0,
             "_last_failed_node": None,
         }
+        if not clean_user:
+            logger.warning(
+                "[L3Memory] 本轮请求未携带 user_id，用户级记忆（L3）读写已自动关闭；session_id=%s",
+                session_id,
+            )
+        return tid, config, initial_state
+
+    async def _aprepare_turn(
+        self,
+        session_id: str,
+        user_message: str,
+        user_profile: Optional[Dict[str, Any]] = None,
+        trace_id: Optional[str] = None,
+        tenant_id: Optional[str] = None,
+        user_id: Optional[str] = None,
+    ) -> Tuple[str, Dict[str, Any], Dict[str, Any]]:
+        """异步轮次准备：在同步版本基础上叠加线程历史裁剪指令"""
+        tid, config, initial_state = self._prepare_turn(
+            session_id, user_message, user_profile, trace_id, tenant_id, user_id
+        )
+        trims = await self._atrim_history(config)
+        if trims:
+            initial_state["messages"] = [*trims, *initial_state["messages"]]
         return tid, config, initial_state
 
     def invoke_turn(
@@ -120,9 +197,19 @@ class AgentApplication:
         user_profile: Optional[Dict[str, Any]] = None,
         trace_id: Optional[str] = None,
         is_verbose: Optional[bool] = None,
+        tenant_id: Optional[str] = None,
+        user_id: Optional[str] = None,
     ) -> dict:
-        tid, config, payload = self._prepare_turn(session_id, user_message, user_profile, trace_id)
-        tokens = bind_observability_context(trace_id=tid, session_id=session_id, is_verbose=is_verbose)
+        tid, config, payload = self._prepare_turn(
+            session_id, user_message, user_profile, trace_id, tenant_id, user_id
+        )
+        tokens = bind_observability_context(
+            trace_id=tid,
+            session_id=session_id,
+            is_verbose=is_verbose,
+            tenant_id=tenant_id,
+            user_id=user_id,
+        )
         try:
             return self.graph.invoke(payload, config=config)
         finally:
@@ -135,9 +222,19 @@ class AgentApplication:
         user_profile: Optional[Dict[str, Any]] = None,
         trace_id: Optional[str] = None,
         is_verbose: Optional[bool] = None,
+        tenant_id: Optional[str] = None,
+        user_id: Optional[str] = None,
     ) -> dict:
-        tid, config, payload = self._prepare_turn(session_id, user_message, user_profile, trace_id)
-        tokens = bind_observability_context(trace_id=tid, session_id=session_id, is_verbose=is_verbose)
+        tid, config, payload = await self._aprepare_turn(
+            session_id, user_message, user_profile, trace_id, tenant_id, user_id
+        )
+        tokens = bind_observability_context(
+            trace_id=tid,
+            session_id=session_id,
+            is_verbose=is_verbose,
+            tenant_id=tenant_id,
+            user_id=user_id,
+        )
         try:
             return await self.graph.ainvoke(payload, config=config)
         finally:
@@ -150,14 +247,20 @@ class AgentApplication:
         user_profile: Optional[Dict[str, Any]] = None,
         trace_id: Optional[str] = None,
         is_verbose: Optional[bool] = None,
+        tenant_id: Optional[str] = None,
+        user_id: Optional[str] = None,
     ) -> AsyncIterator[StreamEvent]:
-        tid, config, payload = self._prepare_turn(session_id, user_message, user_profile, trace_id)
+        tid, config, payload = await self._aprepare_turn(
+            session_id, user_message, user_profile, trace_id, tenant_id, user_id
+        )
         progress_queue: asyncio.Queue[Dict[str, Any]] = asyncio.Queue()
         obs_tokens = bind_observability_context(
             trace_id=tid,
             session_id=session_id,
             is_verbose=is_verbose,
             stream_queue=progress_queue,
+            tenant_id=tenant_id,
+            user_id=user_id,
         )
         merged_queue: asyncio.Queue[Tuple[str, Any]] = asyncio.Queue()
 

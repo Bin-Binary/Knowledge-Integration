@@ -63,6 +63,8 @@ class SelfIntrospectable:
             
             # 兼容读取可选的 category 标签（若有）
             extra = field_info.json_schema_extra if isinstance(field_info.json_schema_extra, dict) else {}
+            if extra.get("derived") is True:
+                continue
             cat_tag = f" [{extra['category']}]" if "category" in extra else ""
             
             desc = field_info.description or "无额外说明"

@@ -1,0 +1,18 @@
+{
+  "version": "1.0",
+  "unknown_key": "__unknown__",
+  "types": {
+    "chitchat": {
+      "description": "纯社交寒暄、礼貌问候与身份询问，无具体业务诉求",
+      "refine_by_worker_sig": false
+    },
+    "general_qa": {
+      "description": "技术问答、概念解释、内部文档查询或单步文本处理",
+      "refine_by_worker_sig": false
+    },
+    "complex_plan": {
+      "description": "需要拆解为多个关联子步骤、跨维度对比分析或具备先后依赖关系的复杂任务",
+      "refine_by_worker_sig": true
+    }
+  }
+}

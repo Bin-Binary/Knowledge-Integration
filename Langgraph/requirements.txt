@@ -3,6 +3,8 @@ httpx
 langchain-core
 langchain-openai
 langgraph
+langgraph-checkpoint-sqlite
+aiosqlite
 numpy
 pydantic
 pydantic-settings

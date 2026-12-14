@@ -59,6 +59,7 @@ class DeepAgentPool:
         workspace_root: Optional[str] = None,
         config_path: Path = _DEFAULT_WORKERS_CONFIG,
         overrides: Optional[Dict[str, Dict[str, Any]]] = None,
+        base_overrides: Optional[Dict[str, Any]] = None,
         max_pool_concurrency: int = 8,
     ) -> DeepAgentPool:
         """从 infra 配置文件加载并初始化通用基础子代理池"""
@@ -110,6 +111,10 @@ class DeepAgentPool:
 
             if workspace_root and not spec_kwargs.get("workspace_root"):
                 spec_kwargs["workspace_root"] = workspace_root
+
+            for key, value in (base_overrides or {}).items():
+                if key in spec_fields and key != "worker_name":
+                    spec_kwargs[key] = value
 
             worker_override = (overrides or {}).get(worker_name)
             if isinstance(worker_override, dict):

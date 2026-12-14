@@ -1,5 +1,5 @@
 # /protocols/persistence.py
-from typing import Protocol, List, Dict, Any, Literal, runtime_checkable
+from typing import Protocol, List, Dict, Any, Literal, Optional, runtime_checkable
 
 
 @runtime_checkable
@@ -81,5 +81,16 @@ class RuntimeMemoryProtocol(Protocol):
         problem_context: str,
     ) -> str:
         """将已验证有长期价值的运行期记忆切片提交至全局知识库候选沉淀队列（异步后台处理）"""
+        ...
+
+    async def store_user_fact(
+        self,
+        *,
+        tenant_id: str,
+        user_id: str,
+        fact: str,
+        fact_key: Optional[str] = None,
+    ) -> str:
+        """跨会话追加一条用户级事实（L3）：身份键必须由调用方显式传入，禁止从 session_id 推导"""
         ...
 

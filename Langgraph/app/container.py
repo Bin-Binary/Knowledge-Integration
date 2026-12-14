@@ -6,6 +6,7 @@ from typing import Any, Optional, Tuple
 from langgraph.graph.state import CompiledStateGraph
 
 from app.assembly import ContainerAssemblyRegistry
+from components.internal_knowledge.memory import UserMemoryStore, get_user_memory_store
 from config import AgentSystemConfig
 from graphs import build_master_agent_graph
 from graphs.middlewares import (
@@ -42,9 +43,24 @@ def _build_graph_middlewares(
             KnowledgeRagMiddleware(
                 engine=services["knowledge_engine"],
                 max_iterations=services.get("knowledge_max_iterations", 1),
+                runtime_memory=services.get("runtime_memory"),
             )
         )
     return entry_mws, exec_mws
+
+def build_user_memory_store(sys_cfg: AgentSystemConfig) -> Optional[UserMemoryStore]:
+    """按配置解析进程内共享的 L3 用户级记忆存储（知识库或 L3 未启用时返回 None）"""
+    if not sys_cfg.internal_knowledge.enabled:
+        return None
+    l3_cfg = sys_cfg.execution_budget.l3
+    if not l3_cfg.enabled:
+        return None
+    return get_user_memory_store(
+        root=l3_cfg.resolved_root(),
+        salt=l3_cfg.salt,
+        retention_days=l3_cfg.retention_days,
+    )
+
 
 def assemble_master_graph(
     sys_cfg: AgentSystemConfig,

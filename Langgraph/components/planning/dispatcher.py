@@ -14,12 +14,19 @@ from components.planning.telemetry import (
     emit_replanning_started,
     emit_step_progress,
 )
+from infra.budget import BudgetResolution, BudgetResolver
 from infra.event_bus import AsyncEventBus
 from infra.exceptions import ProcessCulminationRelaySignal
-from protocols import AgentResolverProtocol, PlannerProtocol, RuntimeMemoryProtocol
+from protocols import (
+    AgentResolverProtocol,
+    BudgetAwarePlannerProtocol,
+    BudgetAwareWorkerProtocol,
+    PlannerProtocol,
+    RuntimeMemoryProtocol,
+)
 from schemas import AgentResponse, AgentStatus, AgentStep, RouteContext, RouteDecision
 from schemas.plan import ExecutionPlan, PlanStep, StepExecutionRecord
-from schemas.planning_events import TaskVerifiedSuccessEvent
+from schemas.planning_events import BudgetUsageTrace, TaskVerifiedSuccessEvent
 
 logger = logging.getLogger(__name__)
 
@@ -37,6 +44,7 @@ class DagTaskDispatcher:
         max_concurrency: int = 4,
         max_replans: int = 3,
         max_step_relays: int = 8,
+        budget_resolver: Optional[BudgetResolver] = None,
     ) -> None:
         self._planner = planner
         self._resolver = resolver
@@ -46,6 +54,9 @@ class DagTaskDispatcher:
         self._semaphore = asyncio.Semaphore(max(1, max_concurrency))
         self._max_replans = max(0, max_replans)
         self._max_step_relays = max(0, max_step_relays)
+        self._budget = budget_resolver
+        self._relay_events = 0
+        self._active_budget: Optional[BudgetResolution] = None
 
     def _resolve_worker_id(self, requested_id: str, active_ids: List[str]) -> str:
         if requested_id in active_ids:
@@ -84,6 +95,7 @@ class DagTaskDispatcher:
 
             worker_id = self._resolve_worker_id(step.assigned_node, active_ids)
             worker = self._resolver.get(worker_id)
+            self._apply_worker_budget(worker)
             base_step_ctx = self._payload.build_step_context(base_context, plan, step, completed)
             step_dec = base_decision.model_copy(update={"target_node": worker_id})
 
@@ -127,6 +139,7 @@ class DagTaskDispatcher:
                                 ) from relay_sig
 
                             relay_count += 1
+                            self._relay_events += 1
                             imprint_json = json.dumps(relay_sig.imprint_legacy, ensure_ascii=False, indent=2)
                             relay_history.append(
                                 f"- 第 {relay_count} 棒止损印记 ({relay_sig.branch_name}): {imprint_json}"
@@ -213,13 +226,77 @@ class DagTaskDispatcher:
         body = "\n".join(f"- **{s.thought}** (`{s.action}`): {s.observation}" for s in steps)
         return f"已完成目标「{goal}」的全部子任务：\n\n{body}"
 
+    def _intent_of(self, decision: RouteDecision) -> str:
+        """粗键信号唯一来源（D12 相位 1）：RouteDecision.params['intent']"""
+        return str(decision.params.get("intent", "") or "")
+
+    def _apply_phase_one_budget(self, intent: str) -> Optional[BudgetResolution]:
+        """相位 1：plan 尚不存在，只解析粗键，仅用于收紧 planner 探测轮次（D14）"""
+        if self._budget is None:
+            return None
+        resolution = self._budget.resolve_for_intent(intent)
+        planner = self._planner
+        if isinstance(planner, BudgetAwarePlannerProtocol):
+            planner.apply_budget(max_rounds=resolution.max_rounds)
+        return resolution
+
+    def _apply_worker_budget(self, worker: Any) -> None:
+        """D14 相位 2：把本轮解析出的轮次预算注入支持该协议的执行器（不支持的静默跳过）"""
+        if self._active_budget is None or not isinstance(worker, BudgetAwareWorkerProtocol):
+            return
+        try:
+            worker.apply_budget(max_rounds=self._active_budget.max_rounds)
+        except Exception as exc:
+            logger.warning(
+                "[DagDispatcher] 执行器 %s 注入轮次预算失败（保持静态档位）: %s",
+                getattr(worker, "agent_id", "unknown"),
+                exc,
+            )
+    def _budget_trace(
+        self, resolution: Optional[BudgetResolution], replan_count: int
+    ) -> Optional[BudgetUsageTrace]:
+        """打包本次任务的预算快照与实际消耗（D5 反思输入：纯数值，可离线确定性聚合）"""
+        if resolution is None:
+            return None
+        return BudgetUsageTrace(
+            task_type=resolution.task_type,
+            intent=resolution.intent,
+            complexity=resolution.effective_complexity,
+            max_rounds=resolution.max_rounds,
+            max_step_relays=resolution.max_step_relays,
+            max_replans=resolution.max_replans,
+            max_concurrency=resolution.max_concurrency,
+            replans_used=replan_count,
+            relays_used=self._relay_events,
+            source=resolution.source,
+            card_id=resolution.card_id,
+            policy_version=resolution.policy_version,
+        )
+    def _apply_phase_two_budget(
+        self, intent: str, plan: ExecutionPlan
+    ) -> Optional[BudgetResolution]:
+        """相位 2：细键 + 结构派生复杂度，并发/接力/重规划按解析结果即时生效（D14 / D16）"""
+        if self._budget is None:
+            return None
+        resolution = self._budget.resolve_for_plan(intent=intent, plan=plan)
+        self._active_budget = resolution
+        self._semaphore = asyncio.Semaphore(max(1, resolution.max_concurrency))
+        self._max_replans = max(0, resolution.max_replans)
+        self._max_step_relays = max(0, resolution.max_step_relays)
+        return resolution
+
     async def execute(self, context: RouteContext, decision: RouteDecision) -> AgentResponse:
         active_ids = [aid for aid in self._resolver.list_active_ids() if aid != "plan_solve_agent"]
         if not active_ids:
             return AgentResponse(status=AgentStatus.FAILED, final_answer="", error_message="运行时无可用执行器")
 
+        intent = self._intent_of(decision)
+        self._relay_events = 0
+        self._apply_phase_one_budget(intent)
+
         emit_planning_started()
         plan: ExecutionPlan = await self._planner.create_plan(context)
+        resolution = self._apply_phase_two_budget(intent, plan)
         status_map = {s.step_id: "pending" for s in plan.steps}
         await emit_plan_created(
             plan,
@@ -293,6 +370,7 @@ class DagTaskDispatcher:
                             plan_version=plan.plan_version,
                             task_summary=context.current_input[:160],
                             golden_info_ids=list(dict.fromkeys(golden_refs)),
+                            budget_usage=self._budget_trace(resolution, replan_count),
                         )
                     )
                 return AgentResponse(
@@ -313,6 +391,7 @@ class DagTaskDispatcher:
             replan_count += 1
             emit_replanning_started(plan.plan_version + 1)
             plan = await self._planner.replan(context, plan, all_steps, err_reason)
+            resolution = self._apply_phase_two_budget(intent, plan)
             status_map = {s.step_id: "pending" for s in plan.steps}
             await emit_plan_created(
                 plan,

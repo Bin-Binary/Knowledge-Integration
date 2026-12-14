@@ -50,6 +50,7 @@ def _build_context_window(ctx: MiddlewareBuildContext) -> Optional[AgentMiddlewa
     return DeepAgentContextWindowMiddleware(
         worker_name=ctx.scoped_name,
         keep_recent=ctx.spec.in_task_keep_recent,
+        tool_msg_threshold=ctx.spec.tool_msg_threshold,
         max_rounds=ctx.max_rounds,
         disable_subagents=not bool(ctx.spec.internal_subagents),
     )

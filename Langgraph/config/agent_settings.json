@@ -3,10 +3,12 @@
     "host": "0.0.0.0",
     "port": 8000,
     "workers": 1,
-    "reload": true,
+    "reload": false,
     "log_level": "info",
-    "cors_origins": ["*"],
-    "request_timeout_seconds": 1200.0,
+    "cors_origins": [
+      "*"
+    ],
+    "request_timeout_seconds": 600.0,
     "enable_verbose_error_logs": true
   },
   "llm_profiles": {
@@ -19,7 +21,11 @@
       "max_retries": 1,
       "bypass_proxy": true,
       "extra_body": {
-        "chat_template_kwargs": {"thinking": {"type": "disabled"}},
+        "chat_template_kwargs": {
+          "thinking": {
+            "type": "disabled"
+          }
+        },
         "repetition_penalty": 1.05
       }
     },
@@ -32,7 +38,11 @@
       "max_retries": 2,
       "bypass_proxy": true,
       "extra_body": {
-        "chat_template_kwargs": {"thinking": {"type": "enabled"}}
+        "chat_template_kwargs": {
+          "thinking": {
+            "type": "enabled"
+          }
+        }
       }
     },
     "executor": {
@@ -44,7 +54,11 @@
       "max_retries": 2,
       "bypass_proxy": true,
       "extra_body": {
-        "chat_template_kwargs": {"thinking": {"type": "disabled"}}
+        "chat_template_kwargs": {
+          "thinking": {
+            "type": "disabled"
+          }
+        }
       }
     },
     "knowledge": {
@@ -56,7 +70,11 @@
       "max_retries": 3,
       "bypass_proxy": true,
       "extra_body": {
-        "chat_template_kwargs": {"thinking": {"type": "disabled"}}
+        "chat_template_kwargs": {
+          "thinking": {
+            "type": "disabled"
+          }
+        }
       }
     },
     "recovery": {
@@ -68,7 +86,11 @@
       "max_retries": 0,
       "bypass_proxy": true,
       "extra_body": {
-        "chat_template_kwargs": {"thinking": {"type": "disabled"}}
+        "chat_template_kwargs": {
+          "thinking": {
+            "type": "disabled"
+          }
+        }
       }
     }
   },
@@ -102,6 +124,66 @@
     "max_failover_attempts": 1,
     "fallback_intent": "general_chat",
     "default_fallback_message": "抱歉，系统处理您的请求时遇到了一点小问题，请稍后再试。"
+  },
+  "execution_budget": {
+    "static_table": {
+      "low": 8,
+      "medium": 24,
+      "high": 48
+    },
+    "defaults": {
+      "max_concurrency": 4,
+      "max_replans": 3,
+      "max_step_relays": 8,
+      "max_probe_rounds": 5
+    },
+    "worker": {
+      "max_rounds": 24,
+      "recursion_limit": 120,
+      "recursion_per_round": 4,
+      "in_task_keep_recent": 16,
+      "tool_msg_threshold": 500
+    },
+    "policy_path": "./config/budget_policy.json",
+    "complexity_policy_path": "./config/complexity_policy.json",
+    "task_type_catalog_path": "./config/task_type_catalog.json",
+    "policy_gate": {
+      "min_confidence": 0.7,
+      "min_sample_size": 20
+    },
+    "ttl_by_risk_profile": {
+      "HIGHLY_COMPRESSED": 86400,
+      "PARAMETRIC_DYNAMIC": 1209600,
+      "IMMUNE_OR_STATIC": 7776000,
+      "dag_checkpoint_step": 604800
+    },
+    "gc": {
+      "on_startup": true,
+      "cron": "03:00",
+      "default_risk_profile": "PARAMETRIC_DYNAMIC",
+      "archive_path": "./data/gc_archive/sessions.jsonl"
+    },
+    "memory": {
+      "index_cache_max": 512,
+      "pool_max_cached": 128
+    },
+    "thread": {
+      "reuse": true,
+      "keep_recent_turns": 4,
+      "trim_on_each_turn": true
+    },
+    "checkpoint": {
+      "backend": "sqlite",
+      "sqlite_path": "./data/checkpoints/agent_threads.sqlite"
+    },
+    "l3": {
+      "enabled": true,
+      "root": "./data/user_memory",
+      "salt": "isomorphic-l3",
+      "retention_days": 180,
+      "fold_cron": "03:00",
+      "fold_on_startup": true
+    }
   },
   "integration": {
     "enabled": true,

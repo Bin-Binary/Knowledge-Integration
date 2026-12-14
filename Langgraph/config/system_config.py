@@ -5,6 +5,8 @@ from typing import Optional, Dict, List, Any, Literal
 from pydantic import BaseModel, Field, SecretStr, ConfigDict, field_validator, ValidationInfo
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+from config.execution_budget import ExecutionBudgetConfig
+
 def detect_project_root(fallback_path: Optional[Path] = None) -> Path:
     """
     自动探测项目根目录：
@@ -243,6 +245,7 @@ class AgentSystemConfig(BaseModel):
         default_factory=ExceptionHandlingConfig
     )
     integration: IntegrationConfig = Field(default_factory=IntegrationConfig)
+    execution_budget: ExecutionBudgetConfig = Field(default_factory=ExecutionBudgetConfig)
 
     @classmethod
     def load_from_json(cls, json_path: str | Path) -> "AgentSystemConfig":

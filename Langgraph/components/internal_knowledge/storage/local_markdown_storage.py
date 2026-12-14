@@ -4,7 +4,7 @@ import logging
 import re
 import shutil
 import threading
-from collections import defaultdict
+from collections import OrderedDict, defaultdict
 from dataclasses import dataclass
 from pathlib import Path
 from typing import ClassVar, Dict, List, Optional, Sequence, Set, Tuple, Union
@@ -56,9 +56,12 @@ class LocalMarkdownStorage(BaseKnowledgeStorage):
         vault_root: Union[str, Path],
         allowed_retrieval_stages: Optional[Sequence[WikiMaturityStage]] = None,
         top_k: int = 8,
+        index_cache_max: int = 512,
     ):
         if top_k < 1:
             raise ValueError("top_k 必须 >= 1")
+        if index_cache_max < 1:
+            raise ValueError("index_cache_max 必须 >= 1")
 
         self.vault_root = Path(vault_root)
         self.allowed_retrieval_stages = tuple(
@@ -68,9 +71,10 @@ class LocalMarkdownStorage(BaseKnowledgeStorage):
         )
         self.top_k = top_k
 
-        # 线程安全的路径级内存检索索引缓存（key 为规范化绝对路径字符串）
+        # 线程安全的路径级内存检索索引缓存（key 为规范化绝对路径字符串，LRU 上界防常驻失控）
         self._cache_lock = threading.Lock()
-        self._doc_index_cache: Dict[str, _DocIndexEntry] = {}
+        self._index_cache_max = index_cache_max
+        self._doc_index_cache: "OrderedDict[str, _DocIndexEntry]" = OrderedDict()
 
         # 组合四层独立物化视图写入器，并挂载文件写入后的缓存失效回调
         self.info_writer = InformationArtifactWriter(self.vault_root, on_file_written=self._invalidate_path_cache)
@@ -85,6 +89,19 @@ class LocalMarkdownStorage(BaseKnowledgeStorage):
         for stage in WikiMaturityStage:
             for layer in WikiArtifactLayer:
                 (self.vault_root / stage.value / layer.value).mkdir(parents=True, exist_ok=True)
+
+    @property
+    def index_cache_size(self) -> int:
+        """当前索引缓存条目数（供指标与诊断使用）"""
+        with self._cache_lock:
+            return len(self._doc_index_cache)
+
+    def _remember_index_entry(self, key: str, entry: _DocIndexEntry) -> None:
+        """写入索引并维持 LRU 上界：命中先移到队尾，超限从队首淘汰（调用方须持锁）"""
+        self._doc_index_cache[key] = entry
+        self._doc_index_cache.move_to_end(key)
+        while len(self._doc_index_cache) > self._index_cache_max:
+            self._doc_index_cache.popitem(last=False)
 
     def _invalidate_path_cache(self, path: Path) -> None:
         """使指定文件的内存索引条目失效"""
@@ -199,8 +216,10 @@ class LocalMarkdownStorage(BaseKnowledgeStorage):
         cache_key = str(md_file.resolve())
         with self._cache_lock:
             cached = self._doc_index_cache.get(cache_key)
-            if cached is not None and cached.mtime_ns == stat.st_mtime_ns:
-                return cached
+            if cached is not None:
+                self._doc_index_cache.move_to_end(cache_key)
+                if cached.mtime_ns == stat.st_mtime_ns:
+                    return cached
 
         try:
             content = md_file.read_text(encoding="utf-8")
@@ -224,7 +243,7 @@ class LocalMarkdownStorage(BaseKnowledgeStorage):
             bottom_links=bottom_links,
         )
         with self._cache_lock:
-            self._doc_index_cache[cache_key] = entry
+            self._remember_index_entry(cache_key, entry)
         return entry
 
     async def _query_knowledge_ids(self, problem: str, envelope: PipelineEnvelope) -> List[str]:

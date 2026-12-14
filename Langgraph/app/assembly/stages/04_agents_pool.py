@@ -26,6 +26,7 @@ def assemble_agents_and_pool(ctx: AssemblyContext) -> None:
         exception_mapper=ctx.services.get("exception_mapper"),
         workspace_root=sys_cfg.agent_workspace.workspace_root,
         overrides=getattr(sys_cfg, "deep_workers_override", None),
+        base_overrides=sys_cfg.execution_budget.worker.spec_overrides(),
         max_pool_concurrency=8,
     )
 

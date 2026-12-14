@@ -42,6 +42,10 @@ class CyberneticDagPlanner(PlannerProtocol):
         self._structured_output = ExecutionPlan.to_prompt_guide()
         self._max_probe_rounds = max(0, min(max_probe_rounds, 4))
 
+    def apply_budget(self, *, max_rounds: int) -> None:
+        """相位 1 粗键预算只作探测轮次上界：只会收紧，不会突破既有安全上限（D14）"""
+        self._max_probe_rounds = max(0, min(self._max_probe_rounds, int(max_rounds), 4))
+
     def _build_system_prompt(self, *, active_tools: Sequence[BaseTool]) -> str:
         structured_output = json.dumps(self._structured_output, ensure_ascii=False)
         workers_json = json.dumps(self._workers, ensure_ascii=False)
@@ -182,13 +186,14 @@ class CyberneticDagPlanner(PlannerProtocol):
         completed_steps: List[AgentStep],
         error_reason: str,
     ) -> ExecutionPlan:
-        _ = context
         done_lines = [f"- {s.thought} ({s.action}): {s.observation}" for s in completed_steps]
         prompt_parts = [
             f"【用户总体目标】\n{original_plan.goal}",
             f"【已完成步骤基线】\n{chr(10).join(done_lines) or '无'}",
             f"【异常反馈（请塑性校准，仅生成剩余未完成步骤的新 DAG，注意保留最终 `workspace_builder` 落盘汇聚节点）】\n{error_reason}",
         ]
+        if context.rag_context:
+            prompt_parts.append(f"【前置知识库与规程参考】\n{context.rag_context}")
         new_plan = await self._generate_plan("\n\n".join(prompt_parts), allow_tools=False)
         return new_plan.model_copy(
             update={

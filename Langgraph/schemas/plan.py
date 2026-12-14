@@ -1,7 +1,9 @@
 # /schemas/plan.py
-from typing import List, Optional, Set
+from typing import List, Literal, Optional, Set
 from pydantic import Field, model_validator
 from schemas.base import ImmutableSchema
+
+ComplexityLevel = Literal["low", "medium", "high"]
 from enum import Enum, auto
 import time
 
@@ -35,6 +37,15 @@ class ExecutionPlan(ImmutableSchema):
     is_replan: bool = Field(default=False, description="是否为遇到异常后的重规划方案")
     replan_count: int = Field(default=0, ge=0, description="当前累计重规划次数")
     plan_version: int = Field(default=1, ge=1, description="单调递增计划版本号（防印记反噬）")
+    declared_complexity: Optional[ComplexityLevel] = Field(
+        default=None,
+        description="LLM 自评的复杂度（仅作提示，权威值由计划结构派生后取高，不欠预算）",
+    )
+    derived_complexity: Optional[ComplexityLevel] = Field(
+        default=None,
+        json_schema_extra={"derived": True},
+        description="由计划结构四维打分派生的复杂度（只读字段，不参与 LLM 输出契约）",
+    )
 
     # 控制论过程演化元数据（自动满足 TargetProcess 结构化协议）
     created_at: float = Field(default_factory=time.time, description="计划生成时的时间锁存戳")

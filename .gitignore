@@ -1,5 +1,10 @@
-venv/
+﻿venv/
 __pycache__/
 .env
 .venv/
 node_modules/
+
+# 运行期产物（checkpoint sqlite / 用户记忆 / 会话日志），不入库
+Langgraph/data/
+_baseline_archive/
+*.log

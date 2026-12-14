@@ -9,6 +9,16 @@ class ChatTurnRequest(BoundaryRequestSchema):
     user_message: str = Field(..., min_length=1, max_length=10000)
     user_profile: Dict[str, Any] = Field(default_factory=dict)
     metadata: Dict[str, Any] = Field(default_factory=dict)
+    tenant_id: str = Field(
+        default="default",
+        max_length=64,
+        description="租户标识（L3 复合身份键左半部分）；单租户部署可省略",
+    )
+    user_id: Optional[str] = Field(
+        default=None,
+        max_length=128,
+        description="用户标识（L3 复合身份键右半部分）；缺省时用户级记忆写入自动关闭并告警",
+    )
 
 class ChatTurnResponse(ImmutableSchema):
     """返回给上游网关的标准化响应体"""

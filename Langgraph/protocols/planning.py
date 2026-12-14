@@ -1,7 +1,15 @@
-from typing import List, Protocol, runtime_checkable
+from typing import Any, List, Optional, Protocol, runtime_checkable
 from schemas.context import RouteContext
 from schemas.execution import AgentStep
 from schemas.plan import ExecutionPlan
+
+
+@runtime_checkable
+class BudgetAwarePlannerProtocol(Protocol):
+    """可选能力协议（D14 相位 1）：接受粗键预算，只收紧不放开"""
+
+    def apply_budget(self, *, max_rounds: int) -> None:
+        ...
 
 
 @runtime_checkable

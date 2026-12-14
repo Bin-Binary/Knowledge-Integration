@@ -1,6 +1,6 @@
 # /components/routing/router.py
 import logging
-from typing import Optional
+from typing import Any, Dict, Optional
 
 from protocols import RouterProtocol
 from schemas import (
@@ -14,6 +14,12 @@ from infra import log_execution, emit_component_status
 from infra.exceptions import LowConfidenceIntentError
 
 logger = logging.getLogger(__name__)
+
+def _merge_params(base: Dict[str, Any], slots: Optional[Dict[str, Any]]) -> Dict[str, Any]:
+    """双保险治本：系统侧键一律后写入，LLM 槽位即使吐同名键（尤其 intent）也无法覆盖主键"""
+    params: Dict[str, Any] = dict(slots or {})
+    params.update(base)
+    return params
 
 
 class CatalogRouter(RouterProtocol):
@@ -61,12 +67,10 @@ class CatalogRouter(RouterProtocol):
             )
             return RouteDecision(
                 target_node=default_node,
-                params={
-                    "target_domain": "execution",
-                    "intent": intent_name,
-                    "skip_knowledge": True,                    
-                    **intent.slots,
-                },
+                params=_merge_params(
+                    {"target_domain": "execution", "intent": intent_name, "skip_knowledge": True},
+                    intent.slots,
+                ),
                 confidence=confidence,
                 reason=f"意图 [{intent_name}] 未配置专属路由，降级至默认节点",
                 fallback_plan=FallbackPlan(
@@ -102,12 +106,14 @@ class CatalogRouter(RouterProtocol):
         )        
         return RouteDecision(
             target_node=spec.target_node,
-            params={
-                "target_domain": spec.target_domain,
-                "skip_knowledge": spec.skip_knowledge,
-                "intent": intent_name,
-                **intent.slots,
-            },
+            params=_merge_params(
+                    {
+                        "target_domain": spec.target_domain,
+                        "skip_knowledge": spec.skip_knowledge,
+                        "intent": intent_name,
+                    },
+                    intent.slots,
+                ),
             confidence=confidence,
             reason=f"命中路由规则: {intent_name} -> {spec.target_node}",
             fallback_plan=FallbackPlan(

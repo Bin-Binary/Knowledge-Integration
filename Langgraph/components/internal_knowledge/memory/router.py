@@ -6,6 +6,7 @@ from dataclasses import dataclass
 from typing import Any, Awaitable, Callable, Dict, List, Optional
 
 from components.internal_knowledge.memory.session_pool import SessionVaultPool
+from components.internal_knowledge.memory.user_store import UserMemoryStore
 from components.internal_knowledge.protocols import InternalKnowledgeEngineProtocol, KnowledgeStorageProtocol
 from protocols import MemorySearchScope, RuntimeMemoryProtocol
 
@@ -17,6 +18,7 @@ class MemoryOpContext:
     pool: SessionVaultPool
     global_storage: Optional[KnowledgeStorageProtocol] = None
     global_engine: Optional[InternalKnowledgeEngineProtocol] = None
+    user_store: Optional[UserMemoryStore] = None
 
 
 MemoryOpHandler = Callable[..., Awaitable[Any]]
@@ -79,6 +81,30 @@ class IsomorphicMemoryRouter(RuntimeMemoryProtocol):
             session_id=session_id,
             info_ids=info_ids,
             problem_context=problem_context,
+        )
+
+    async def store_user_fact(
+        self,
+        *,
+        tenant_id: str,
+        user_id: str,
+        fact: str,
+        fact_key: Optional[str] = None,
+    ) -> str:
+        """跨会话写入用户级事实（L3）：身份键由调用方显式传入，禁止从 session_id 推导"""
+        return await MemoryOperationRegistry.dispatch(
+            "store_user_fact",
+            self._ctx,
+            tenant_id=tenant_id,
+            user_id=user_id,
+            fact=fact,
+            fact_key=fact_key,
+        )
+
+    async def read_user_profile(self, *, tenant_id: str, user_id: str) -> str:
+        """读取用户级折叠画像快照（L3）：只读，缺失快照时按事件流即时折叠"""
+        return await MemoryOperationRegistry.dispatch(
+            "read_user_profile", self._ctx, tenant_id=tenant_id, user_id=user_id
         )
 
     async def dispatch_op(self, op_name: str, **kwargs: Any) -> Any:

@@ -17,12 +17,18 @@ from .registry import (
     AgentResolverProtocol,
 )
 
+# 1.5 预算能力协议（D14 相位 2：执行器运行期轮次预算注入）
+from .budget import (
+    BudgetAwareWorkerProtocol,
+)
+
 # 2. 核心调度流水线组件协议（已按子域拆分）
 from .routing import (
     IntentRecognizerProtocol,
     RouterProtocol,
 )
 from .planning import (
+    BudgetAwarePlannerProtocol,
     PlannerProtocol,
 )
 from .recovery import (
@@ -72,6 +78,8 @@ __all__ = [
     "IntentRecognizerProtocol",
     "RouterProtocol",
     "PlannerProtocol",
+    "BudgetAwarePlannerProtocol",
+    "BudgetAwareWorkerProtocol",
     "ExceptionMapperProtocol",
     "ExceptionRecoveryProtocol",
     # Evaluation

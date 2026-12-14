@@ -1,5 +1,6 @@
 # config/__init__.py
 from .business_config import load_business_config
+from .execution_budget import ExecutionBudgetConfig
 from .system_config import (
     AgentSystemConfig,
     AgentWorkspaceConfig,
@@ -12,6 +13,7 @@ from .system_config import (
 
 __all__ = [
     "AgentSystemConfig",
+    "ExecutionBudgetConfig",
     "AgentWorkspaceConfig",
     "IntentComponentConfig",
     "InternalKnowledgeConfig",

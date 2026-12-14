@@ -45,6 +45,19 @@ def emit_replanning_started(next_version: int) -> None:
     )
 
 
+async def _declare_risk_profile(
+    runtime_memory: RuntimeMemoryProtocol, session_id: str, risk_profile: Any
+) -> None:
+    """把计划的时效风险档位声明给会话元数据，供磁盘 TTL GC 分档（缺能力则静默跳过）"""
+    dispatch_op = getattr(runtime_memory, "dispatch_op", None)
+    if dispatch_op is None:
+        return
+    try:
+        await dispatch_op("declare_session_profile", session_id=session_id, risk_profile=risk_profile)
+    except Exception as exc:
+        logger.debug("[PlanTelemetry] risk_profile 声明跳过: %s", exc)
+
+
 async def emit_plan_created(
     plan: ExecutionPlan,
     status_map: Mapping[int, str],
@@ -78,6 +91,8 @@ async def emit_plan_created(
             )
         except Exception as exc:
             logger.warning("[PlanTelemetry] 执行计划落盘工作记忆失败: %s", exc)
+        # 档位声明独立于落盘结果：落盘失败不应连累 GC 分档依据
+        await _declare_risk_profile(runtime_memory, session_id, plan.risk_profile)
 
     emit_component_status(
         f"📋 **[Plan v{plan.plan_version}]** 共 {len(plan.steps)} 个子步骤",

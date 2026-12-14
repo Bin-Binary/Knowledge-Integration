@@ -1,0 +1,29 @@
+{
+  "policy_version": "v1",
+  "entries": [
+    {
+      "task_type": "chitchat",
+      "complexity": "low",
+      "max_rounds": 8,
+      "max_step_relays": 2,
+      "max_replans": 0,
+      "max_concurrency": 2
+    },
+    {
+      "task_type": "general_qa",
+      "complexity": "medium",
+      "max_rounds": 10,
+      "max_step_relays": 2,
+      "max_replans": 2,
+      "max_concurrency": 4
+    },
+    {
+      "task_type": "complex_plan",
+      "complexity": "high",
+      "max_rounds": 24,
+      "max_step_relays": 3,
+      "max_replans": 3,
+      "max_concurrency": 6
+    }
+  ]
+}

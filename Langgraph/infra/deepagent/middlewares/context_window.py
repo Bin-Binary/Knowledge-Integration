@@ -16,6 +16,12 @@ ROUND_BOX_VAR: contextvars.ContextVar[Optional[List[int]]] = contextvars.Context
     "deepagent_round_box", default=None
 )
 
+# D14 相位 2 动态轮次预算：由 DeepAgentWorkerRunner.apply_budget() 按计划解析结果注入，
+# 优先级高于构造期静态档位，使预算卡可在不重建中间件的前提下逐任务生效。
+ROUND_BUDGET_VAR: contextvars.ContextVar[Optional[int]] = contextvars.ContextVar(
+    "deepagent_round_budget", default=None
+)
+
 
 def compact_tool_messages(
     messages: Sequence[BaseMessage],
@@ -112,6 +118,10 @@ class DeepAgentContextWindowMiddleware(AgentMiddleware):
             else raw_tools
         )
 
+        max_rounds = ROUND_BUDGET_VAR.get()
+        if max_rounds is None:
+            max_rounds = self._max_rounds
+
         box = ROUND_BOX_VAR.get()
         if box is not None:
             box[0] += 1
@@ -126,16 +136,16 @@ class DeepAgentContextWindowMiddleware(AgentMiddleware):
         )
 
         # 1. 最后一轮（round >= max_rounds）硬熔断：物理剥离 tools=[]，提取遗言后抛出接力熔断信号
-        if self._max_rounds is not None and current_round >= self._max_rounds:
+        if max_rounds is not None and current_round >= max_rounds:
             logger.warning(
                 "[DeepAgentContextWindow:%s] 触发最后一轮硬熔断 (round=%d/%d)，剥离工具提取进度并触发接力熔断...",
                 self._worker_name,
                 current_round,
-                self._max_rounds,
+                max_rounds,
             )
             hard_stop = HumanMessage(
                 content=(
-                    f"[SYSTEM HARD STOP] 你已到达最后一轮（第 {current_round}/{self._max_rounds} 轮），所有工具已禁用。"
+                    f"[SYSTEM HARD STOP] 你已到达最后一轮（第 {current_round}/{max_rounds} 轮），所有工具已禁用。"
                     "系统即将强制中断当前会话并开启下一棒干净上下文接力！"
                     "请立即输出结构化进度交接清单（明确列出：1.已落盘文件路径或MemoryRef；2.尚未完成的剩余任务），严禁编造已完成声明。"
                 )
@@ -161,19 +171,19 @@ class DeepAgentContextWindowMiddleware(AgentMiddleware):
 
         # 2. 倒数第 2 轮（round == max_rounds - 1）：注入收口指令
         if (
-            self._max_rounds is not None
-            and self._max_rounds >= 2
-            and current_round == self._max_rounds - 1
+            max_rounds is not None
+            and max_rounds >= 2
+            and current_round == max_rounds - 1
         ):
             logger.warning(
                 "[DeepAgentContextWindow:%s] 触发倒数第二轮收口提醒 (round=%d/%d)...",
                 self._worker_name,
                 current_round,
-                self._max_rounds,
+                max_rounds,
             )
             offload_nudge = HumanMessage(
                 content=(
-                    f"[SYSTEM CHECKPOINT] 这是倒数第 2 轮（第 {current_round}/{self._max_rounds} 轮），下一轮将禁用所有工具并退场！"
+                    f"[SYSTEM CHECKPOINT] 这是倒数第 2 轮（第 {current_round}/{max_rounds} 轮），下一轮将禁用所有工具并退场！"
                     "严禁继续扫描探索！请根据当前剩余工作量二选一收口：\n"
                     "【情况 A：剩余文件/动作本轮能全部写完】\n"
                     "  1. 立即调用 `write_file` 完成落盘，并通过内置 `ls` 或 `glob` 确认目标文件已生成；\n"

@@ -7,7 +7,13 @@ from typing import List, Optional, Sequence
 from langchain_core.tools import BaseTool, StructuredTool
 from pydantic import BaseModel, Field
 
-from infra.observability import emit_component_status, get_current_session_id, get_current_trace_id
+from infra.observability import (
+    emit_component_status,
+    get_current_session_id,
+    get_current_tenant_id,
+    get_current_trace_id,
+    get_current_user_id,
+)
 from infra.tools.registry import ToolProviderCatalog
 from protocols import MemorySearchScope, RuntimeMemoryProtocol
 
@@ -38,6 +44,16 @@ class _SearchMemoryInput(BaseModel):
 class _ReadMemoryRefsInput(BaseModel):
     artifact_ids: List[str] = Field(
         description="要读取原文的记忆或知识卡片 ID 列表（如 ['info_a1b2c3d4', 'ont_xxx']）"
+    )
+
+
+class _StoreUserFactInput(BaseModel):
+    fact: str = Field(
+        description="关于当前用户的确定性长期事实（如偏好、身份、长期约束），不要存任务过程细节或一次性状态"
+    )
+    fact_key: str = Field(
+        default="",
+        description="事实的稳定键（如 'preferred_language'）：同一键重复提交以最新事实为准折叠，留空则按内容哈希独立成条"
     )
 
 
@@ -121,6 +137,28 @@ class IsomorphicMemoryToolProvider:
             artifact_ids=artifact_ids,
         )
 
+    async def _store_user_fact(self, fact: str, fact_key: str = "") -> str:
+        if self._memory is None:
+            return "[MEMORY_DISABLED] 运行时工作记忆后端未装配。"
+        if not fact or not fact.strip():
+            return "参数错误: fact 不能为空"
+        user_id = (get_current_user_id() or "").strip()
+        if not user_id:
+            return "[L3_DISABLED] 当前请求未携带 user_id，用户级记忆写入已自动关闭。"
+
+        tenant_id = (get_current_tenant_id() or "default").strip() or "default"
+        receipt = await self._memory.store_user_fact(
+            tenant_id=tenant_id,
+            user_id=user_id,
+            fact=fact.strip(),
+            fact_key=(fact_key or "").strip() or None,
+        )
+        emit_component_status(
+            f"👤 **[用户级记忆]** {receipt}\n",
+            phase="memory_user_fact",
+        )
+        return receipt
+
     async def _promote_candidate(self, info_ids: List[str], problem_context: str) -> str:
         if self._memory is None:
             return "[MEMORY_DISABLED] 运行时工作记忆后端未装配。"
@@ -173,6 +211,16 @@ class IsomorphicMemoryToolProvider:
                     "一次性水合加载完整原始文本内容，用于精准修改代码或撰写高保真文档。"
                 ),
                 args_schema=_ReadMemoryRefsInput,
+            ),
+            StructuredTool.from_function(
+                coroutine=self._store_user_fact,
+                name="memory__store_user_fact",
+                description=(
+                    "【跨会话用户级事实写入（L3）】当用户在对话中明确表达长期有效的偏好、身份信息或约束（如语言偏好、"
+                    "输出格式要求、长期项目背景）时调用；写入按 (tenant_id, user_id) 复合身份键归并，"
+                    "同一 fact_key 重复提交以最新事实为准，不会污染当前会话工作记忆。"
+                ),
+                args_schema=_StoreUserFactInput,
             ),
             StructuredTool.from_function(
                 coroutine=self._promote_candidate,

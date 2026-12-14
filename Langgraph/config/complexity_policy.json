@@ -1,0 +1,62 @@
+{
+  "version": "1.0",
+  "step_count": {
+    "tiers": [
+      {
+        "upto": 1,
+        "score": 0
+      },
+      {
+        "upto": 3,
+        "score": 1
+      },
+      {
+        "upto": 5,
+        "score": 2
+      },
+      {
+        "upto": null,
+        "score": 3
+      }
+    ]
+  },
+  "dependency_depth": {
+    "tiers": [
+      {
+        "upto": 1,
+        "score": 0
+      },
+      {
+        "upto": 2,
+        "score": 1
+      },
+      {
+        "upto": null,
+        "score": 2
+      }
+    ]
+  },
+  "worker_count": {
+    "tiers": [
+      {
+        "upto": 1,
+        "score": 0
+      },
+      {
+        "upto": 3,
+        "score": 1
+      },
+      {
+        "upto": null,
+        "score": 2
+      }
+    ]
+  },
+  "write_step": {
+    "score": 1
+  },
+  "level_thresholds": {
+    "high": 4,
+    "medium": 2
+  }
+}

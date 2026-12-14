@@ -27,6 +27,32 @@ class BackendFactory:
     """
 
     @staticmethod
+    def create_guard(
+        profile: BackendProfile = "ephemeral",
+        *,
+        workspace_root: Optional[str | Path] = None,
+        allowed_roots: Optional[Sequence[str | Path]] = None,
+        extra_rules: Sequence[PathAccessRule] = (),
+    ) -> Optional[WorkspacePathGuard]:
+        """构造路径守卫的唯一入口：后端与核验器共用同一份 roots/rules 语义。
+
+        ephemeral 为纯内存后端，无宿主机路径语义，返回 None 由调用方跳过路径校验。
+        """
+        if profile == "ephemeral":
+            return None
+
+        primary = Path(workspace_root).resolve() if workspace_root else Path.cwd().resolve()
+        roots: list[str | Path] = [primary]
+        if allowed_roots:
+            for r in allowed_roots:
+                resolved = Path(r).resolve()
+                if resolved not in roots:
+                    roots.append(resolved)
+
+        rules = (*WIKI_THREE_STAGE_RULES, *extra_rules) if profile == "wiki_restricted" else tuple(extra_rules)
+        return WorkspacePathGuard(roots, rules=rules)
+
+    @staticmethod
     def create(
         profile: BackendProfile = "ephemeral",
         *,
@@ -39,21 +65,18 @@ class BackendFactory:
         if profile == "ephemeral":
             return StateBackend()
 
-        primary = Path(workspace_root).resolve() if workspace_root else Path.cwd().resolve()
-        roots: list[str | Path] = [primary]
-        if allowed_roots:
-            for r in allowed_roots:
-                resolved = Path(r).resolve()
-                if resolved not in roots:
-                    roots.append(resolved)
+        guard = BackendFactory.create_guard(
+            profile,
+            workspace_root=workspace_root,
+            allowed_roots=allowed_roots,
+            extra_rules=extra_rules,
+        )
+        primary = guard.primary_root
 
         if profile == "wiki_restricted":
-            rules = (*WIKI_THREE_STAGE_RULES, *extra_rules)
-            guard = WorkspacePathGuard(roots, rules=rules)
             return GuardedFilesystemBackend(root_dir=primary, guard=guard, virtual_mode=True)
 
         if profile == "local_sandbox":
-            guard = WorkspacePathGuard(roots, rules=extra_rules)
             if enable_shell:
                 return GuardedLocalSandboxBackend(
                     root_dir=primary,

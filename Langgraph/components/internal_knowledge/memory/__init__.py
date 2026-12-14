@@ -16,10 +16,18 @@ from components.internal_knowledge.memory.router import (
     MemoryOperationRegistry,
 )
 from components.internal_knowledge.memory.session_pool import SessionVaultPool
+from components.internal_knowledge.memory.user_store import (
+    UserFoldReport,
+    UserMemoryStore,
+    get_user_memory_store,
+)
 
 __all__ = [
     "IsomorphicMemoryRouter",
     "MemoryOpContext",
     "MemoryOperationRegistry",
     "SessionVaultPool",
+    "UserFoldReport",
+    "UserMemoryStore",
+    "get_user_memory_store",
 ]
