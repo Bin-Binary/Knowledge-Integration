@@ -10,7 +10,7 @@
       "workspace_root": null,
       "allowed_roots": [],
       "extra_path_rules": [],
-      "enable_shell": false,
+      "enable_shell": true,
       "shell_timeout_sec": 60.0,
       "skills_dirs": [],
       "internal_subagents": [],
