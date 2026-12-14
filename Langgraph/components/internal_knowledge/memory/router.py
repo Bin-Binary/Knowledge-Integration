@@ -19,7 +19,7 @@ class MemoryOpContext:
     global_engine: Optional[InternalKnowledgeEngineProtocol] = None
 
 
-MemoryOpHandler = Callable[..., Awaitable[str]]
+MemoryOpHandler = Callable[..., Awaitable[Any]]
 
 
 class MemoryOperationRegistry:
@@ -80,3 +80,7 @@ class IsomorphicMemoryRouter(RuntimeMemoryProtocol):
             info_ids=info_ids,
             problem_context=problem_context,
         )
+
+    async def dispatch_op(self, op_name: str, **kwargs: Any) -> Any:
+        """通用动态算子委派入口（供内部组件调用扩展注册的操作，如 checkpoint_op）"""
+        return await MemoryOperationRegistry.dispatch(op_name, self._ctx, **kwargs)
