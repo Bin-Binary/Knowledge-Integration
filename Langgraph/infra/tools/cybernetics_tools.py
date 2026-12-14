@@ -144,8 +144,14 @@ class CyberneticsToolProvider:
             )
 
         return (
-            f"Event culminated at {snap.terminal_node_culmination:.2f} (risk={safe_profile.name}). "
-            f"后续汇聚过程请携带此时间戳与 imprint_legacy 调用 `cybernetics__reinject_baseline`。"
+            f"Event culminated at {snap.terminal_node_culmination:.2f} (risk={safe_profile.name}).\n"
+            f"若需将本阶段成果存入工作记忆供跨步骤或下游接力复用，请在调用 `memory__store_note` 时"
+            f"将以下元数据头原样置于 `content` 顶部：\n"
+            f"```yaml\n"
+            f"culminated_at: {snap.terminal_node_culmination:.2f}\n"
+            f"risk_profile: {safe_profile.name}\n"
+            f"trigger: {trigger}\n"
+            f"```"
         )
 
     def _reinject_baseline(self, next_branch_name: str, events: List[Dict[str, Any]]) -> str:
@@ -191,10 +197,16 @@ class CyberneticsToolProvider:
                 len(valid_baselines),
             )
 
+        action_hint = (
+            f"⚠️ 警告：分支 {rejected} 已因时效过期触发印记反噬被剔除，严禁凭记忆猜想其内容，请优先重新探查这些分支！"
+            if rejected
+            else "✅ 全部前置基线均鲜活有效，请直接基于上述有效基线继续推进当前过程。"
+        )
         return (
             f"Baseline injected for `{next_branch_name}`.\n"
             f"- 有效基线: {valid_baselines}\n"
-            f"- 印记反噬剔除(已过期): {rejected}"
+            f"- 印记反噬剔除(已过期): {rejected}\n"
+            f"- 下一步指引: {action_hint}"
         )
 
     def get_tools_for_agent(self, agent_name: str) -> List[BaseTool]:
