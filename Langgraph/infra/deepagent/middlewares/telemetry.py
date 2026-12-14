@@ -12,7 +12,7 @@ from langgraph.prebuilt.tool_node import ToolCallRequest
 
 from infra.deepagent.middlewares.context_window import ROUND_BOX_VAR
 from infra.observability import emit_component_status
-
+from infra.exceptions import ProcessCulminationRelaySignal
 logger = logging.getLogger(__name__)
 
 
@@ -109,7 +109,9 @@ class DeepAgentTelemetryMiddleware(AgentMiddleware):
             )
             return result
         except Exception as exc:
-            if type(exc).__name__ in ("GraphInterrupt", "Interrupt"):
+            if type(exc).__name__ in ("GraphInterrupt", "Interrupt") or isinstance(
+                exc, ProcessCulminationRelaySignal
+            ):
                 raise
             elapsed_ms = (time.perf_counter() - start_ts) * 1000.0
             logger.warning(
