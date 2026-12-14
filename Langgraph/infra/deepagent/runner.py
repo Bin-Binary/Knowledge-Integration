@@ -10,6 +10,7 @@ from langchain_core.tools import BaseTool
 from langgraph.checkpoint.base import BaseCheckpointSaver
 from langgraph.graph.state import CompiledStateGraph
 
+from infra.exceptions import ProcessCulminationRelaySignal
 from infra.deepagent.factory import DeepAgentRuntimeFactory
 from infra.deepagent.spec import DeepWorkerSpec, extract_chat_models
 from infra.deepagent.middlewares import (
@@ -179,7 +180,7 @@ class DeepAgentWorkerRunner:
         except Exception as exc:
             if type(exc).__name__ in ("GraphInterrupt", "Interrupt"):
                 raise
-            if isinstance(exc, DeepAgentExecutionError):
+            if isinstance(exc, (DeepAgentExecutionError, ProcessCulminationRelaySignal)):
                 raise
             if self._exception_mapper is not None:
                 raise map_deepagent_exception(
