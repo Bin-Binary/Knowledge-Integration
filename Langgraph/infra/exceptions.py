@@ -120,3 +120,36 @@ class SkillAccessDeniedError(AgentBusinessError):
             user_friendly_hint="当前执行节点无权使用该技能，请联系管理员调整权限配置。",
             metadata={"agent_name": agent_name, "skill_name": skill_name},
         )
+
+class ProcessCulminationRelaySignal(AgentBusinessError):
+    """
+    [单步滚动接力信号]：
+    当 Worker 在轮次预算耗尽或信息过载前主动调用 culminate_process 止损固化时抛出，
+    用于中断当前膨胀上下文，携带结构化印记通知 DagTaskDispatcher 开启下一棒干净接力。
+    """
+
+    def __init__(
+        self,
+        *,
+        branch_name: str,
+        trigger: str,
+        culminated_at: float,
+        imprint_legacy: Dict[str, Any],
+        risk_profile: str = "PARAMETRIC_DYNAMIC",
+    ) -> None:
+        self.branch_name = branch_name
+        self.trigger = trigger
+        self.culminated_at = culminated_at
+        self.imprint_legacy = imprint_legacy
+        self.risk_profile = risk_profile
+        super().__init__(
+            message=f"Process '{branch_name}' culminated for relay (trigger={trigger})",
+            error_code="cybernetics.process_culmination_relay",
+            metadata={
+                "branch_name": branch_name,
+                "trigger": trigger,
+                "culminated_at": culminated_at,
+                "risk_profile": risk_profile,
+                "imprint_legacy": imprint_legacy,
+            },
+        )
