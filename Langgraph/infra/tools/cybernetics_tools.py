@@ -17,7 +17,7 @@
                        ▼                ▼                ▼  <-- 2. 物理实证 & 独立坍缩 (Verify & Strip):
                    [Event 1]        [Event 2]        [Event 3]      • cybernetics__verify_artifacts() 验真物理落盘防撒谎
                  (保质期: 60s)    (保质期: 1800s)  (保质期: 86400s) • cybernetics__culminate_process() 凝固为有界印记
-                       │                │                │
+                       │                │                │            (若为超时/过载止损则抛出 ProcessCulminationRelaySignal 接力)
                        └────────────────┼────────────────┘  <-- 3. 汇聚重注入 (Join & Counter-Bite):
                                         ▼                       cybernetics__reinject_baseline([E1, E2, E3])
                              ┌─────────────────────┐
@@ -49,6 +49,7 @@ from infra.cybernetics.protocol import (
     OperationalMotive,
 )
 from infra.cybernetics.snapshot import ExecutionCostSnapshot, ReducedEventSnapshot
+from infra.exceptions import ProcessCulminationRelaySignal
 from infra.tools.registry import ToolProviderCatalog
 
 logger = logging.getLogger(__name__)
@@ -82,7 +83,7 @@ class _CulminateProcessInput(BaseModel):
         description="产出印记的时效衰减等级（静态长效 / 阶段中效 / 高易变瞬态）",
     )
     imprint_legacy: Dict[str, Any] = Field(
-        description="剥离过程噪声后留存的结构化静态印记（供后续并发汇聚或下游过程继承的基线）"
+        description="剥离过程噪声后留存的结构化静态印记（供后续并发汇聚或下游接力过程继承的基线）"
     )
 
 
@@ -105,10 +106,9 @@ class _VerifyArtifactsInput(BaseModel):
         description="需要执行物理存在性与非空校验的文件路径列表"
     )
 
-
 @ToolProviderCatalog.register_provider(provider_id="cybernetics_tools", priority=15)
 class CyberneticsToolProvider:
-    """极简无状态控制论认知工具：Process -> Event -> Baseline 闭环 + 物理实证防反噬"""
+    """极简无状态控制论认知工具：Process -> Event -> Baseline 闭环 + 物理实证防反噬 + 主动弹射接力"""
 
     def __init__(
         self,
@@ -126,7 +126,8 @@ class CyberneticsToolProvider:
         imprint_legacy: Dict[str, Any],
         risk_profile: str = "PARAMETRIC_DYNAMIC",
     ) -> str:
-        stub = _CognitiveProcessStub(time.time(), ControlRiskProfile[risk_profile])
+        safe_profile = ControlRiskProfile.__members__.get(risk_profile, ControlRiskProfile.PARAMETRIC_DYNAMIC)
+        stub = _CognitiveProcessStub(time.time(), safe_profile)
         snap = self._governor.strip_dimension(
             process=stub,
             trigger=CulminationTrigger[trigger],
@@ -137,11 +138,22 @@ class CyberneticsToolProvider:
             "[Cybernetics:Culminate] branch=%s | trigger=%s | risk=%s | ts=%.2f",
             branch_name,
             trigger,
-            risk_profile,
+            safe_profile.name,
             snap.terminal_node_culmination,
         )
+
+        # 若为轮次止损或过载熔断，主动抛出强类型接力信号中断当前膨胀循环，交由 Dispatcher 开启下一棒接力
+        if trigger in ("TEMPORAL_TIMEOUT", "ENTROPIC_FRICTION"):
+            raise ProcessCulminationRelaySignal(
+                branch_name=branch_name,
+                trigger=trigger,
+                culminated_at=snap.terminal_node_culmination,
+                imprint_legacy=imprint_legacy,
+                risk_profile=safe_profile.name,
+            )
+
         return (
-            f"Event culminated at {snap.terminal_node_culmination:.2f} (risk={risk_profile}). "
+            f"Event culminated at {snap.terminal_node_culmination:.2f} (risk={safe_profile.name}). "
             f"后续汇聚过程请携带此时间戳与 imprint_legacy 调用 `cybernetics__reinject_baseline`。"
         )
 
@@ -151,10 +163,10 @@ class CyberneticsToolProvider:
 
         for evt in events:
             branch = str(evt.get("branch", "unknown"))
-            profile = ControlRiskProfile[evt.get("risk_profile", "PARAMETRIC_DYNAMIC")]
+            raw_profile = str(evt.get("risk_profile", "PARAMETRIC_DYNAMIC"))
+            profile = ControlRiskProfile.__members__.get(raw_profile, ControlRiskProfile.PARAMETRIC_DYNAMIC)
             override_ts = float(evt.get("culminated_at", 0.0))
 
-            # 直接构造有界事件快照，保留原始固化时间戳（不重复触发 strip_dimension）
             stub = _CognitiveProcessStub(override_ts, profile)
             snap = ReducedEventSnapshot(
                 resultant_state=stub,
@@ -233,7 +245,11 @@ class CyberneticsToolProvider:
             StructuredTool.from_function(
                 func=self._culminate_process,
                 name="cybernetics__culminate_process",
-                description="【维度剪切：过程->事件】当并发或单线过程达成目标、轮次即将耗尽止损，或遇到信息过载/反复报错死循环时，将其坍缩为带时间戳的有界事件印记。",
+                description=(
+                    "【维度剪切：过程->事件】当并发或单线过程达成目标（TARGET_ACHIEVED），"
+                    "或轮次即将耗尽止损（TEMPORAL_TIMEOUT）、遇到信息过载/反复报错死循环（ENTROPIC_FRICTION）时调用。"
+                    "注意：选择 TEMPORAL_TIMEOUT 或 ENTROPIC_FRICTION 将立即触发接力信号，由系统开启干净上下文继续完成剩余工作。"
+                ),
                 args_schema=_CulminateProcessInput,
             ),
             StructuredTool.from_function(
