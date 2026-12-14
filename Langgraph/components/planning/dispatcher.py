@@ -36,7 +36,7 @@ class DagTaskDispatcher:
         event_bus: Optional[AsyncEventBus] = None,
         max_concurrency: int = 4,
         max_replans: int = 3,
-        max_step_relays: int = 3,
+        max_step_relays: int = 8,
     ) -> None:
         self._planner = planner
         self._resolver = resolver
