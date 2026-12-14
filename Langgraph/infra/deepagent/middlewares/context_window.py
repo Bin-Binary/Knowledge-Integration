@@ -1,6 +1,6 @@
 # /infra/deepagent/middlewares/context_window.py
 from __future__ import annotations
-
+import time
 import contextvars
 import logging
 from typing import Any, Awaitable, Callable, List, Optional, Sequence
@@ -8,6 +8,7 @@ from typing import Any, Awaitable, Callable, List, Optional, Sequence
 from langchain.agents.middleware import AgentMiddleware, ModelRequest, ModelResponse
 from langchain_core.messages import AIMessage, BaseMessage, HumanMessage, ToolMessage
 
+from infra.exceptions import ProcessCulminationRelaySignal
 logger = logging.getLogger(__name__)
 
 # 由 DeepAgentWorkerRunner.run() 在 graph.ainvoke() 之前初始化为 [0]，确保跨 LangGraph 节点共享同一引用
@@ -124,10 +125,10 @@ class DeepAgentContextWindowMiddleware(AgentMiddleware):
             tool_msg_threshold=self._tool_msg_threshold,
         )
 
-        # 1. 最后一轮（round >= max_rounds）硬熔断：物理剥离 tools=[]，强制交卷退场
+        # 1. 最后一轮（round >= max_rounds）硬熔断：物理剥离 tools=[]，提取遗言后抛出接力熔断信号
         if self._max_rounds is not None and current_round >= self._max_rounds:
             logger.warning(
-                "[DeepAgentContextWindow:%s] 触发最后一轮硬熔断 (round=%d/%d)，剥离工具并强制交卷退场...",
+                "[DeepAgentContextWindow:%s] 触发最后一轮硬熔断 (round=%d/%d)，剥离工具提取进度并触发接力熔断...",
                 self._worker_name,
                 current_round,
                 self._max_rounds,
@@ -135,19 +136,28 @@ class DeepAgentContextWindowMiddleware(AgentMiddleware):
             hard_stop = HumanMessage(
                 content=(
                     f"[SYSTEM HARD STOP] 你已到达最后一轮（第 {current_round}/{self._max_rounds} 轮），所有工具已禁用。"
-                    "请立即输出结构化最终执行结论（包含已生成的 `MemoryRef: info_xxx` 句柄与已落盘文件路径），完成本步交卷退场。"
+                    "系统即将强制中断当前会话并开启下一棒干净上下文接力！"
+                    "请立即输出结构化进度交接清单（明确列出：1.已落盘文件路径或MemoryRef；2.尚未完成的剩余任务），严禁编造已完成声明。"
                 )
             )
             stop_resp = await handler(
                 request.override(messages=[*compacted_msgs, hard_stop], tools=[])
             )
             last_ai = self._extract_last_ai_message(stop_resp)
-            if last_ai is not None:
-                if getattr(last_ai, "tool_calls", None):
-                    last_ai.tool_calls = []
-                if not str(getattr(last_ai, "content", "") or "").strip():
-                    last_ai.content = "已到达执行轮次上限，以上为本步骤已沉淀的核心结果与记忆引用。"
-            return stop_resp
+            handover_text = (
+                str(getattr(last_ai, "content", "") or "").strip()
+                if last_ai is not None
+                else ""
+            ) or "到达轮次上限强制交接，请结合已有记忆与磁盘文件继续推进剩余任务。"
+
+            # 由中间件强制抛出接力熔断异常，接管控制权交还给 DagTaskDispatcher！
+            raise ProcessCulminationRelaySignal(
+                branch_name=self._worker_name,
+                trigger="TEMPORAL_TIMEOUT",
+                culminated_at=time.time(),
+                imprint_legacy={"forced_handover_summary": handover_text},
+                risk_profile="PARAMETRIC_DYNAMIC",
+            )
 
         # 2. 倒数第 2 轮（round == max_rounds - 1）：注入收口指令
         if (
@@ -164,10 +174,14 @@ class DeepAgentContextWindowMiddleware(AgentMiddleware):
             offload_nudge = HumanMessage(
                 content=(
                     f"[SYSTEM CHECKPOINT] 这是倒数第 2 轮（第 {current_round}/{self._max_rounds} 轮），下一轮将禁用所有工具并退场！"
-                    "严禁继续扫描探索！请立即执行以下收口动作：\n"
-                    "1. 调用 `memory__store_note` 将本步收集到的分析结论直写轨道一，获取 `MemoryRef` 句柄；\n"
-                    "2. 若本步任务要求创建或修改目标文件且尚未写入，请在本轮同步调用 `write_file` 完成落盘；\n"
-                    "3. 下一轮直接交卷退场。"
+                    "严禁继续扫描探索！请根据当前剩余工作量二选一收口：\n"
+                    "【情况 A：剩余文件/动作本轮能全部写完】\n"
+                    "  1. 立即调用 `write_file` 完成落盘，并通过内置 `ls` 或 `glob` 确认目标文件已生成；\n"
+                    "  2. 调用 `memory__store_note` 保存核心结论，下一轮直接交卷。\n"
+                    "【情况 B：任务过于庞大，本轮绝对写不完】\n"
+                    "  1. 若本轮已写入部分文件，先调用内置 `ls` / `glob` 核实实际已落盘文件清单（严禁凭记忆编造）；\n"
+                    "  2. 立即调用 `cybernetics__culminate_process(trigger='TEMPORAL_TIMEOUT', imprint_legacy={'verified_files': [...], 'remaining_todos': [...], 'key_findings': ...})`，"
+                    "触发系统自动开启下一棒全新上下文接力完成剩余工作！"
                 )
             )
             effective_request = request.override(
