@@ -102,10 +102,13 @@ class DeepAgentGuardMiddleware(AgentMiddleware):
         try:
             return await handler(request)
         except Exception as exc:
-            if type(exc).__name__ in ("GraphInterrupt", "Interrupt"):
+            if type(exc).__name__ in ("GraphInterrupt", "Interrupt") or isinstance(
+                exc, ProcessCulminationRelaySignal
+            ):
                 raise
             self._raise_mapped_if_configured(exc)
             raise
+
 
     async def awrap_tool_call(
         self,
