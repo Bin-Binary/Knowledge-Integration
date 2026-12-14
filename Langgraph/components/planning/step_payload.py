@@ -97,19 +97,26 @@ class StepPayloadManager:
         except Exception as exc:
             logger.debug("[StepPayload] 后台异步落盘跳过: %s", exc)
 
+# components/planning/step_payload.py 末尾追加：
+
     async def save_checkpoint(self, session_id: str, record: StepExecutionRecord) -> None:
-        if self._memory is not None and hasattr(self._memory, "save_step_checkpoint"):
-            await self._memory.save_step_checkpoint(  # type: ignore[attr-defined]
+        """将单步封存记录持久化至 SessionVaultPool"""
+        if self._memory is not None and hasattr(self._memory, "dispatch_op"):
+            await self._memory.dispatch_op(  # type: ignore[attr-defined]
+                "save_step_checkpoint",
                 session_id=session_id,
                 step_id=record.step_id,
                 record_json=record.model_dump_json(),
             )
 
     async def load_checkpoints(self, session_id: str, step_ids: List[int]) -> Dict[int, StepExecutionRecord]:
-        if self._memory is None or not hasattr(self._memory, "load_step_checkpoints") or not step_ids:
+        """冷启动状态水合：按 step_ids 从 SessionVaultPool 精确恢复历史已完成记录"""
+        if self._memory is None or not hasattr(self._memory, "dispatch_op") or not step_ids:
             return {}
-        raw_map: Dict[int, str] = await self._memory.load_step_checkpoints(  # type: ignore[attr-defined]
-            session_id=session_id, step_ids=step_ids
+        raw_map: Dict[int, str] = await self._memory.dispatch_op(  # type: ignore[attr-defined]
+            "load_step_checkpoints",
+            session_id=session_id,
+            step_ids=step_ids,
         )
         restored: Dict[int, StepExecutionRecord] = {}
         for sid, json_str in raw_map.items():
