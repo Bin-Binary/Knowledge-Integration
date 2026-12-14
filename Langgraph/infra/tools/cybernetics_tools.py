@@ -49,7 +49,6 @@ from infra.cybernetics.protocol import (
     OperationalMotive,
 )
 from infra.cybernetics.snapshot import ExecutionCostSnapshot, ReducedEventSnapshot
-from infra.observability import emit_component_status
 from infra.tools.registry import ToolProviderCatalog
 
 logger = logging.getLogger(__name__)
@@ -134,7 +133,13 @@ class CyberneticsToolProvider:
             spatial_span=[branch_name],
             imprint_legacy=imprint_legacy,
         )
-        emit_component_status(f"💎 **[事件固化]** `{branch_name}` | 动因=`{trigger}` | 风险=`{risk_profile}`\n")
+        logger.info(
+            "[Cybernetics:Culminate] branch=%s | trigger=%s | risk=%s | ts=%.2f",
+            branch_name,
+            trigger,
+            risk_profile,
+            snap.terminal_node_culmination,
+        )
         return (
             f"Event culminated at {snap.terminal_node_culmination:.2f} (risk={risk_profile}). "
             f"后续汇聚过程请携带此时间戳与 imprint_legacy 调用 `cybernetics__reinject_baseline`。"
@@ -169,9 +174,20 @@ class CyberneticsToolProvider:
             else:
                 valid_baselines[branch] = safe
 
-        emit_component_status(
-            f"🔄 **[基线重注入]** `{next_branch_name}` | 有效={len(valid_baselines)} | 反噬剔除={len(rejected)}\n"
-        )
+        if rejected:
+            logger.warning(
+                "[Cybernetics:Reinject] next_branch=%s | valid=%d | counter_bitten=%s",
+                next_branch_name,
+                len(valid_baselines),
+                rejected,
+            )
+        else:
+            logger.info(
+                "[Cybernetics:Reinject] next_branch=%s | valid=%d | counter_bitten=0",
+                next_branch_name,
+                len(valid_baselines),
+            )
+
         return (
             f"Baseline injected for `{next_branch_name}`.\n"
             f"- 有效基线: {valid_baselines}\n"
@@ -194,15 +210,19 @@ class CyberneticsToolProvider:
                 missing_or_empty.append(clean_path)
 
         if missing_or_empty:
-            emit_component_status(
-                f"🚨 **[物理实证拦截]** 缺失或空文件: {missing_or_empty}\n"
+            logger.warning(
+                "[Cybernetics:VerifyArtifacts] 物理实证拦截 | missing_or_empty=%s",
+                missing_or_empty,
             )
             return (
                 f"🚨 [ImprintReflectionCounterBite 预警] 物理校验失败！以下文件在磁盘上不存在或为空字节："
                 f"{missing_or_empty}。严禁在未落盘的情况下宣称完成，请立即调用写入工具补全！"
             )
 
-        emit_component_status(f"🛡️ **[物理实证通过]** {len(verified)} 个文件落盘确认\n")
+        logger.info(
+            "[Cybernetics:VerifyArtifacts] 物理实证通过 | verified_count=%d",
+            len(verified),
+        )
         return f"✅ [Artifacts Verified] 全部 {len(verified)} 个文件均真实存在且非空：{verified}"
 
     def get_tools_for_agent(self, agent_name: str) -> List[BaseTool]:
