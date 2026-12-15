@@ -41,10 +41,13 @@ class CyberneticDagPlanner(PlannerProtocol):
         self._tools = list(tools)
         self._structured_output = ExecutionPlan.to_prompt_guide()
         self._max_probe_rounds = max(0, min(max_probe_rounds, 4))
+        self._max_concurrency: int = 4
 
-    def apply_budget(self, *, max_rounds: int) -> None:
-        """相位 1 粗键预算只作探测轮次上界：只会收紧，不会突破既有安全上限（D14）"""
+    def apply_budget(self, *, max_rounds: int, max_concurrency: Optional[int] = None) -> None:
+        """相位 1 粗键预算：收紧探测轮次上界并同步并发槽位容量（D14）"""
         self._max_probe_rounds = max(0, min(self._max_probe_rounds, int(max_rounds), 4))
+        if max_concurrency is not None:
+            self._max_concurrency = max(1, int(max_concurrency))
 
     def _build_system_prompt(self, *, active_tools: Sequence[BaseTool]) -> str:
         structured_output = json.dumps(self._structured_output, ensure_ascii=False)
@@ -71,12 +74,14 @@ class CyberneticDagPlanner(PlannerProtocol):
             "【核心执行铁律】：\n"
             "1. **强制规程前置探测（Skill 即 SOP）**：收到用户目标后，第一时间对照《可用标准规程花名册》！只要存在匹配的规程，**严禁直接瞎猜规划**，必须在第 1 轮调用 `skill__read_doc` 读取主规程正文；若主规程内还引用了其他子规程，必须在第 2 轮继续并发调用 `skill__read_doc` 读完所有子规程，将嵌套流程**彻底扁平化展开**后再规划步骤，绝不允许把读 Skill 留给下游执行器！\n"
             "2. **先思后拆**：读完规程后，调用 `think__reflect_and_plan` 梳理独立子模块边界与依赖 DAG，再调用 `ExecutionPlan` 提交；\n"
-            "3. **高并发扁平拆解（严禁单个宏节点）**：若调研或分析范围包含多个独立子目录或模块，必须按模块拆分为 3~5 个互不依赖的并行只读步骤（`depends_on: []`），让下游并发执行器同时处理；\n"
-            "4. **落盘闭环完整性**：凡是要求生成/构建/更新代码、配置或知识库文档的目标，DAG 拓扑的**最后一个汇聚节点（`depends_on: [所有前置调研步骤ID]`）必须分配给 `workspace_builder`** 执行物理落盘，严禁只规划只读步骤就结束；\n"
+            "3. **高并发水平拆解（严禁单个宏节点）**：底层支持同名执行器多路并行（当前并发上限 "
+            f"{self._max_concurrency} 路）。无论是只读调研（`repo_explorer`）还是物理落盘（`workspace_builder`），"
+            "只要涉及多个独立模块或流程，必须按模块边界水平拆分为多个互不依赖的并行步骤（建议最多拆为 "
+            f"{self._max_concurrency} 路，每个落盘步骤负责 3~4 个模块），严禁把所有落盘任务塞进单个汇聚节点；\n"
+            "4. **落盘闭环完整性**：凡是要求生成/构建/更新代码、配置或知识库文档的目标，必须在调研步骤之后规划对应的 "
+            "`workspace_builder` 并行落盘步骤执行物理落盘，严禁只规划只读步骤就结束（仅在需要生成全局总览索引时，才在最后加 1 个轻量汇总步骤）；\n"
             "5. **零重复调研**：每个只读步骤负责明确的独立模块边界，一次性核验准确并写入工作记忆，严禁规划“初探”+“复核”两轮重复全量扫描。"
         )
-
-# components/planning/strategies/dag_planner.py（替换 _generate_plan 方法）
 
     async def _generate_plan(self, user_prompt: str, *, allow_tools: bool = True) -> ExecutionPlan:
         active_tools = list(self._tools) if allow_tools else []
