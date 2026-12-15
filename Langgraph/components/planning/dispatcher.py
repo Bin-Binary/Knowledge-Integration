@@ -231,13 +231,16 @@ class DagTaskDispatcher:
         return str(decision.params.get("intent", "") or "")
 
     def _apply_phase_one_budget(self, intent: str) -> Optional[BudgetResolution]:
-        """相位 1：plan 尚不存在，只解析粗键，仅用于收紧 planner 探测轮次（D14）"""
+        """相位 1：plan 尚不存在，只解析粗键，用于收紧 planner 探测轮次并告知并发容量（D14）"""
         if self._budget is None:
             return None
         resolution = self._budget.resolve_for_intent(intent)
         planner = self._planner
         if isinstance(planner, BudgetAwarePlannerProtocol):
-            planner.apply_budget(max_rounds=resolution.max_rounds)
+            planner.apply_budget(
+                max_rounds=resolution.max_rounds,
+                max_concurrency=resolution.max_concurrency,
+            )
         return resolution
 
     def _apply_worker_budget(self, worker: Any) -> None:
