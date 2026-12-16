@@ -43,6 +43,23 @@ class CyberneticDagPlanner(PlannerProtocol):
         self._max_probe_rounds = max(0, min(max_probe_rounds, 4))
         self._max_concurrency: int = 4
 
+    @staticmethod
+    def _compute_parallel_width(plan: ExecutionPlan) -> int:
+        """计算 DAG 的最大并行宽度（同一深度层最多可并行执行的步骤数）。宽度=1 表示纯线性链。"""
+        if not plan.steps:
+            return 0
+        depth_map: Dict[int, int] = {}
+        for step in sorted(plan.steps, key=lambda s: s.step_id):
+            if not step.depends_on:
+                depth_map[step.step_id] = 0
+            else:
+                deps = [depth_map[d] for d in step.depends_on if d in depth_map]
+                depth_map[step.step_id] = (max(deps) + 1) if deps else 0
+        layer_counts: Dict[int, int] = {}
+        for depth in depth_map.values():
+            layer_counts[depth] = layer_counts.get(depth, 0) + 1
+        return max(layer_counts.values()) if layer_counts else 1
+
     def apply_budget(self, *, max_rounds: int, max_concurrency: Optional[int] = None) -> None:
         """相位 1 粗键预算：收紧探测轮次上界并同步并发槽位容量（D14）"""
         self._max_probe_rounds = max(0, min(self._max_probe_rounds, int(max_rounds), 4))
@@ -78,6 +95,13 @@ class CyberneticDagPlanner(PlannerProtocol):
             f"{self._max_concurrency} 路）。无论是只读调研（`repo_explorer`）还是物理落盘（`workspace_builder`），"
             "只要涉及多个独立模块或流程，必须按模块边界水平拆分为多个互不依赖的并行步骤（建议最多拆为 "
             f"{self._max_concurrency} 路，每个落盘步骤负责 3~4 个模块），严禁把所有落盘任务塞进单个汇聚节点；\n"
+            "  **并行拆解检查清单**（提交前必须逐条自检）：\n"
+            "  - 是否有 3 个以上步骤形成单链 A→B→C→D？若有，必须检查中间能否拆出并行分支；\n"
+            "  - 多个独立模块的写盘步骤是否共享同一 depends_on？若不共享则被强制串行，必须改为共享前置以并行；\n"
+            "  - 纯调研步骤与写盘步骤是否无数据依赖却串行排布？若无依赖则应并行；\n"
+            "  - SOP/规程中的线性阶段序列不等于 DAG 必须线性——凡是阶段间无数据依赖的，必须在 DAG 中拆为并行分支；\n"
+            "  ❌ **反模式（将被拒绝）**：1→2→3→4→5→6→7→8→9→10→11（纯线性链，每步 depends_on=[前一步]，并行宽度=1）\n"
+            "  ✅ **正确模式**：1→2，然后 3/4/5 并行（共享 depends_on=[2]），再 6/7 并行（depends_on=[3,4,5]），8 汇总（depends_on=[6,7]）\n"
             "4. **落盘闭环完整性**：凡是要求生成/构建/更新代码、配置或知识库文档的目标，必须在调研步骤之后规划对应的 "
             "`workspace_builder` 并行落盘步骤执行物理落盘，严禁只规划只读步骤就结束（仅在需要生成全局总览索引时，才在最后加 1 个轻量汇总步骤）；\n"
             "5. **零重复调研**：每个只读步骤负责明确的独立模块边界，一次性核验准确并写入工作记忆，严禁规划“初探”+“复核”两轮重复全量扫描。"
@@ -168,7 +192,35 @@ class CyberneticDagPlanner(PlannerProtocol):
             # 2. 再校验交卷工具 ExecutionPlan，失败时记录详细日志并喂回模型自愈修正
             for tc_id, t_args in plan_calls:
                 try:
-                    return ExecutionPlan.model_validate(t_args)
+                    plan = ExecutionPlan.model_validate(t_args)
+                    width = self._compute_parallel_width(plan)
+                    if width <= 1 and len(plan.steps) > 3 and turn < total_turns:
+                        logger.warning(
+                            "[CyberneticDagPlanner] Turn #%d 计划并行宽度=%d（%d步骤线性链），要求重新规划",
+                            turn, width, len(plan.steps),
+                        )
+                        messages.append(ToolMessage(
+                            content=(
+                                f"ExecutionPlan 校验通过但并行宽度={width}（{len(plan.steps)}个步骤形成纯线性链）。"
+                                f"底层支持 {self._max_concurrency} 路并行，请重新提交包含并行分支的 DAG："
+                                f"将独立步骤拆为共享 depends_on 的并行分支，而非 1→2→3→...→N 单链。"
+                                f"参考正确模式：1→2，然后 3/4/5 并行（depends_on=[2]），再 6/7 并行（depends_on=[3,4,5]）。"
+                            ),
+                            tool_call_id=tc_id,
+                            name=plan_tool_name,
+                        ))
+                        continue
+                    if width <= 1 and len(plan.steps) > 3:
+                        logger.warning(
+                            "[CyberneticDagPlanner] Turn #%d 线性链计划被接受（已达最大轮次）width=%d steps=%d",
+                            turn, width, len(plan.steps),
+                        )
+                    else:
+                        logger.info(
+                            "[CyberneticDagPlanner] Turn #%d 计划并行宽度=%d steps=%d",
+                            turn, width, len(plan.steps),
+                        )
+                    return plan
                 except Exception as val_err:
                     logger.warning("[CyberneticDagPlanner] Turn #%d ExecutionPlan 校验失败: %s", turn, val_err)
                     obs = f"ExecutionPlan 参数校验失败，请修正后重新调用 {plan_tool_name}：{val_err}"
