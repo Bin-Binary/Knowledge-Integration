@@ -386,3 +386,13 @@ stage: gold
   - ✅ **正例（Best Practice）**：将每个中间件严格控制在 150 行以内，通过 `create_deep_agent(middleware=[...])` 按洋葱顺序组合，同时在 `DeepWorkerSpec` 中通过追加带安全默认值的可选字段（如 `enable_in_task_compaction: bool = True`）实现纵向增量演进（核心收益：所有核心文件控制在 70~160 行黄金区间，存量调用方与单元测试零修改平滑过渡）。
 
 ---
+### Q_NEW：为什么恢复策略不能依赖“已经绑定好目标 Schema 的 Runnable 回调”，而必须在 ModelRecoveryContext 中透传原始 BaseChatModel 与 schema 类？
+* **归属档案**：[[QA_03_Patterns_And_Contracts]]（细粒度）
+* **核心疑惑**：原有的 ModelRecoveryContext 仅提供 primary_call(messages, kwargs) 闭包，导致策略层在发生长度截断时无法动态替换输出结构（Schema）或切换为底层流式拉取接口。
+* **核心释义**：可重构恢复上下文（Reconstructible Recovery Context）是指在异常恢复契约中不仅传递执行闭包与历史消息，还保留底层裸模型引用与元数据类型（Schema），赋予策略层动态派生子执行链的能力。
+* **核心答案**：当恢复动作从“原样重发”升级为“结构拆解与模式降级”时，已编译的 with_structured_output(FullSchema) Runnable 已经成为固化死输出格式的黑盒，无法用于生成大纲或单个分片。在 ModelRecoveryContext 中显式声明 schema、primary_model 与 structured_kwargs 字段，并在 _ResilientRunnable 中透明注入，既保持了 ModelRecoveryStrategyProtocol 接口签名的统一，又让高级降级策略能够按需派生轻量子 Schema 链。
+* **真实正反例对比**：
+  * ❌ **反例（Anti-Pattern）**：在 ChunkedStructuredFallbackStrategy 内部尝试通过反射或私有属性从 ctx.primary_call 闭包中强行提取被 LangChain 层层包装的 BaseChatModel 与 schema。（死穴：强耦合 _ResilientRunnable 与 RunnableLambda 的内部实现细节，一旦外层装饰器顺序调整就会引发 AttributeError）。
+  * ✅ **正例（Best Practice）**：在 infra/llm/protocols.py 的 ModelRecoveryContext 中定义显式可选契约字段 schema、primary_model 与 structured_kwargs，由 ResilientChatModel.with_structured_output 在构建 _ResilientRunnable 时规范传入。（核心收益：契约边界清晰类型安全，非结构化场景保持 None 零开销，结构化降级策略可直接基于 ctx.primary_model 与 ctx.schema 合法构建子链路）。
+	
+---
