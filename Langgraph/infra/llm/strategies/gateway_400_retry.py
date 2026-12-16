@@ -26,6 +26,10 @@ class TransientGateway400RetryStrategy:
         return "transient_gateway_400_retry"
 
     def can_handle(self, ctx: ModelRecoveryContext) -> bool:
+        # 若前置降级策略（如分片生成、ToolCall 精简重发）已经介入过，不再退回全量原地重发
+        if ctx.attempt > 0:
+             return False
+                    
         err = ctx.last_error
         target = err.__cause__ if err.__cause__ is not None else err
         is_400 = (
