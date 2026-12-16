@@ -417,3 +417,15 @@ stage: gold
   - ❌ **反例（Anti-Pattern）**：仅在 `_explorer_subagent` 的 `system_prompt` 中写“最多 5 轮工具调用预算”软提示词，且依赖外层 `DeepWorkerSpec.recursion_limit=80` 作为唯一兜底（死穴：递归限制高达 80~100 步且触发时直接抛出 `GraphRecursionError` 导致前功尽弃；单兵子智能体跑满 48 轮消耗 15+ 分钟，完全丧失多路并发分治意义）。
   - ✅ **正例（Best Practice）**：在 `DeepAgentContextWindowMiddleware` 中引入 `max_rounds` 硬熔断（`subagents.py` 为主智能体配置 `max_rounds=35`、子智能体配置 `max_rounds=8`），当 `_round_count >= max_rounds` 时自动清空 `tools=[]` 并注入 `[SYSTEM HARD STOP]` 交卷指令，同时在子智能体 `description` 中引导主智能体按目录并发派发多个实例（核心收益：单兵子智能体探索被严格锁死在 8 轮 / ~2 分钟内并保证完整输出结构化报告，零 `GraphRecursionError` 崩溃）。
 ---
+
+
+### Q_NEW：同为捕获网关 400 截断异常的多个恢复策略（分片生成、ToolCall 精简重发、瞬态 400 重试），如何在责任链管线中避免冲突与无效重试？
+* **归属档案**：[[QA_02_Registry_And_Routing]]（中观粒度）
+* **核心疑惑**：ChunkedStructuredFallbackStrategy、ToolCallChunkingNudgeStrategy 与 TransientGateway400RetryStrategy 都监听 400 BadRequestError 及 "Unterminated string" 特征，若路由顺序或边界条件不当，会导致策略互相抢占或降级失败后退回无效的全量重发。
+* **核心释义**：职责细分责任链（Specialized Chain of Responsibility）是指在策略管线中按“专有场景优先、通用兜底在后”排列策略，并通过上下文状态守卫（如 ctx.scene 与 ctx.attempt）严格隔离各策略的接管边界。
+* **核心答案**：多策略共存时绝不能仅靠异常类型做宽泛匹配，必须遵循“场景维度（ctx.scene）+ 结构特征 + 重试阶段（ctx.attempt）”三重正交路由原则。将高确定性的载荷改写/拆解策略排在 DEFAULT_MODEL_RECOVERY_ORDER 最前端，并限制通用重试策略仅在首轮原始请求失败（ctx.attempt == 0）时生效，从而防止前置分片降级失败后控制权顺延给通用重试策略再次重发超长全量请求。
+* **真实正反例对比**：
+  * ❌ **反例（Anti-Pattern）**：在 DEFAULT_MODEL_RECOVERY_ORDER 中将 transient_gateway_400_retry 排在最前面，且 TransientGateway400RetryStrategy.can_handle 未检查 ctx.attempt > 0。（死穴：大型结构化输出与子代理并发多文件 write_file 每次失败都会先被通用 400 策略拦截并原样重发一次，且当后续降级策略因网络波动失败时还会退回全量请求再次死循环）。
+	* ✅ **正例（Best Practice）**：在 infra/llm/registry.py 中严格按 chunked_structured_fallback（限定 scene == "structured_output" 且含 List[BaseModel]）-> tool_call_chunking_nudge（限定 scene == "bind_tools"）-> transient_gateway_400_retry（限定 ctx.attempt == 0）-> backup_model_failover 的顺序装配管线。（核心收益：各策略职责互斥且按精准度递减接力，零冗余重试）。
+---
+
