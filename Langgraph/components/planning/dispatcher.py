@@ -4,8 +4,9 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import time
 import uuid
-from typing import Dict, List, Optional
+from typing import Any, Dict, List, Optional
 
 from components.planning.step_payload import StepPayloadManager
 from components.planning.telemetry import (
@@ -66,6 +67,43 @@ class DagTaskDispatcher:
                 return fallback
         return active_ids[0]
 
+    async def _run_worker_with_crash_relay(
+        self,
+        worker: Any,
+        current_ctx: RouteContext,
+        step_dec: RouteDecision,
+        worker_id: str,
+    ) -> AgentResponse:
+        """
+        执行 worker 并将崩溃/失败统一转为接力熔断信号，
+        确保 culminate_process 路径在任何异常情况下均能触发。
+        """
+        try:
+            resp = await worker.run(current_ctx, step_dec)
+            if resp.status == AgentStatus.FAILED:
+                raise ProcessCulminationRelaySignal(
+                    branch_name=worker_id,
+                    trigger="ENTROPIC_FRICTION",
+                    culminated_at=time.time(),
+                    imprint_legacy={
+                        "forced_handover_summary": resp.error_message or "执行异常崩溃",
+                    },
+                    risk_profile="PARAMETRIC_DYNAMIC",
+                )
+            return resp
+        except ProcessCulminationRelaySignal:
+            raise
+        except Exception as exc:
+            if type(exc).__name__ in ("GraphInterrupt", "Interrupt"):
+                raise
+            raise ProcessCulminationRelaySignal(
+                branch_name=worker_id,
+                trigger="ENTROPIC_FRICTION",
+                culminated_at=time.time(),
+                imprint_legacy={"forced_handover_summary": str(exc)},
+                risk_profile="PARAMETRIC_DYNAMIC",
+            ) from exc
+
     async def _run_dag_batch(
         self,
         plan: ExecutionPlan,
@@ -118,10 +156,9 @@ class DagTaskDispatcher:
                 try:
                     while True:
                         try:
-                            resp = await worker.run(current_ctx, step_dec)
-                            if resp.status == AgentStatus.FAILED:
-                                raise RuntimeError(resp.error_message or f"Step #{step.step_id} 执行失败")
-
+                            resp = await self._run_worker_with_crash_relay(
+                                worker, current_ctx, step_dec, worker_id
+                            )
                             final_text = resp.final_answer or ""
                             if relay_history:
                                 final_text = (
@@ -164,13 +201,26 @@ class DagTaskDispatcher:
                             )
 
                             # 构造纯净接力上下文：剥离前序膨胀历史，仅注入固化印记继续推进
+                            imprint = relay_sig.imprint_legacy or {}
+                            verified_files = imprint.get("verified_files") or []
+                            already_read_section = (
+                                "以下文件已在前置棒次中读取分析，**严禁重复读取**，"
+                                "请直接引用印记中的结论：\n"
+                                + "\n".join(f"  - {f}" for f in verified_files)
+                                if verified_files
+                                else "请从前置印记中提取已读取的文件清单，"
+                                "**严禁重复读取已分析过的文件**，直接引用印记中的结论继续推进。"
+                            )
                             relay_input = (
                                 f"{base_step_ctx.current_input}\n\n"
                                 f"【单步滚动接力通知 (第 {relay_count}/{self._max_step_relays} 棒)】\n"
                                 f"前置执行分支 `{relay_sig.branch_name}` 因 `{relay_sig.trigger}` 已主动阶段性交卷，"
                                 f"以下为已验证固化的阶段印记（包含已完成成果与待办清单）：\n"
                                 f"```json\n{imprint_json}\n```\n"
-                                f"请直接基于上述基准继续完成剩余未竟工作，严禁重复已完成的步骤！"
+                                f"**强制指令：**\n"
+                                f"1. 请先调用 `cybernetics__reinject_baseline` 校验上述印记时效，仅基于有效基线继续推进；\n"
+                                f"2. {already_read_section}\n"
+                                f"3. 请直接基于上述基准继续完成剩余未竟工作。"
                             )
                             current_ctx = base_step_ctx.model_copy(
                                 update={
