@@ -28,7 +28,7 @@ SUBAGENT_INHERITED_READONLY_TOOLS: frozenset[str] = frozenset(
         "memory__read_refs",
         "cybernetics__culminate_process",
         "cybernetics__reinject_baseline",
-        "cybernetics__verify_artifacts",        
+
     }
 )
 
