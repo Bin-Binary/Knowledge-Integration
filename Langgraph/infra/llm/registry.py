@@ -5,9 +5,11 @@ from typing import Callable, Dict, Sequence, Tuple, Type
 
 from infra.llm.protocols import ModelRecoveryStrategyProtocol
 
-DEFAULT_MODEL_RECOVERY_ORDER: Tuple[str, ...] = (
-    "transient_gateway_400_retry",
-    "backup_model_failover",
+DEFAULT_MODEL_RECOVERY_ORDER = (
+    "transient_gateway_400_retry",      # L0: 瞬态重发
+    "tool_call_chunking_nudge",          # L1: 注入分批指令（bind_tools场景）
+    "backup_model_failover",             # L2: 切备用模型
+    "chunked_structured_fallback",       # L3: 结构化分片降级（structured_output场景）
 )
 
 
