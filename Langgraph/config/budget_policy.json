@@ -20,7 +20,7 @@
     {
       "task_type": "complex_plan",
       "complexity": "high",
-      "max_rounds": 24,
+      "max_rounds": 16,
       "max_step_relays": 3,
       "max_replans": 3,
       "max_concurrency": 6
