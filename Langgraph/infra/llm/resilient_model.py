@@ -31,6 +31,10 @@ async def _execute_pipeline(
     backup_fn: Optional[Callable[[Any, Dict[str, Any]], Awaitable[T]]],
     strategies: Tuple[ModelRecoveryStrategyProtocol, ...],
     scene: str,
+    *,
+    schema: Optional[Any] = None,
+    primary_model: Optional[BaseChatModel] = None,
+    structured_kwargs: Optional[Dict[str, Any]] = None,
 ) -> T:
     """按注册顺序执行可拔插恢复策略管线（支持载荷改写接力）"""
     try:
@@ -43,6 +47,9 @@ async def _execute_pipeline(
             kwargs=dict(kwargs),
             primary_call=primary_fn,
             backup_call=backup_fn,
+            schema=schema,
+            primary_model=primary_model,
+            structured_kwargs=structured_kwargs,
         )
         for strategy in strategies:
             if not strategy.can_handle(ctx):
@@ -67,12 +74,19 @@ class _ResilientRunnable(Runnable[Any, T]):
         sanitizers: Tuple[InputSanitizerProtocol, ...],
         strategies: Tuple[ModelRecoveryStrategyProtocol, ...],
         scene: str,
+        *,
+        schema: Optional[Any] = None,
+        primary_model: Optional[BaseChatModel] = None,
+        structured_kwargs: Optional[Dict[str, Any]] = None,
     ) -> None:
         self._primary = primary
         self._backup = backup
         self._sanitizers = sanitizers
         self._strategies = strategies
         self._scene = scene
+        self._schema = schema
+        self._primary_model = primary_model
+        self._structured_kwargs = structured_kwargs
 
     def _clean(self, data: Any) -> Any:
         for s in self._sanitizers:
@@ -91,6 +105,9 @@ class _ResilientRunnable(Runnable[Any, T]):
             backup_fn=(lambda m, kw: self._backup.ainvoke(m, config=config, **kw)) if self._backup else None,
             strategies=self._strategies,
             scene=self._scene,
+            schema=self._schema,
+            primary_model=self._primary_model,
+            structured_kwargs=self._structured_kwargs,
         )
 
 
@@ -126,6 +143,7 @@ class ResilientChatModel(BaseChatModel):
             sanitizers=self.input_sanitizers,
             strategies=self.recovery_strategies,
             scene="bind_tools",
+            primary_model=self.primary,
         )
 
     def with_structured_output(self, schema: Any, **kwargs: Any) -> Runnable[Any, Any]:
@@ -144,6 +162,9 @@ class ResilientChatModel(BaseChatModel):
             sanitizers=self.input_sanitizers,
             strategies=self.recovery_strategies,
             scene="structured_output",
+            schema=schema,
+            primary_model=self.primary,
+            structured_kwargs=kwargs,
         )
 
     def _generate(
