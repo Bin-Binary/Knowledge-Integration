@@ -339,3 +339,16 @@ stage: gold
   - ✅ **正例（Best Practice）**：提取公共判定器 `is_transient_gateway_bad_request()`，并在 `infra/deepagent/spec.py` 中定义原生 `ResilientChatModel(BaseChatModel)` 统一封装 `primary` 与 `backup` 模型（包括 `bind_tools` 透传 `with_fallbacks`），让 `DeepAgentGuardMiddleware` 剥离全部容灾分支瘦身至 ~110 行（核心收益：主智能体、并发子智能体与常规适配器 100% 共享唯一底层容灾通路，局部抽风 1 秒原地恢复，不惊动外层 `LLMPlanner.replan`）。
 
 ---
+
+
+### Q_NEW：为什么大型结构化 JSON 在 max_tokens 边界被网关拦截报 400 时，不能依赖原地重试，而必须降级为“大纲提取 + 列表分片流式生成”？
+
+* **归属档案**：[[QA_01_Architecture_And_DIP]]（粗粒度）
+* **核心疑惑**：内网网关在结构化输出触及 max_tokens 上限时直接返回 400 BadRequestError ("Unterminated string")，掩盖了正常的 finish_reason="length" 信号，导致原地重发必然再次触发相同的物理长度截断。
+* **核心释义**：列表分片增量生成（Item-by-Item Chunking）是指将单次超长结构化输出拆解为“1 次轻量骨架大纲提取 + N 次小批量并发流式详情填充”，再在本地合并校验为完整强类型对象的降级架构。
+* **核心答案**：当输出体积受限于模型单次最大输出窗口（max_tokens）这一物理边界时，任何不改变输入载荷与响应粒度的重试（原地重试或直接切备用模型）都会命中同样的截断死循环。必须在恢复管线中通过动态 Schema 拆解把大列表降维为小批量流式拉取，并剥离服务端 response_format 强制校验参数改用提示词约束 + 本地 L1 自愈解析，才能在保证上层 generate_structured 调用完全透明的前提下彻底突破单次输出上限。
+* **真实正反例对比**：
+* ❌ **反例（Anti-Pattern）**：在 ResilientChatModel 中仅依赖 TransientGateway400RetryStrategy 对 BadRequestError("Unterminated string") 进行原样重发，或直接透传 response_format 让网关在整包生成完毕前做严格 JSON 校验。（死穴：物理输出长度超过 max_tokens 是确定性上限而非瞬态网络抖动，重发只会白白浪费长文本推理耗时并 100% 再次报 400）。
+* ✅ **正例（Best Practice）**：在 ChunkedStructuredFallbackStrategy 中动态构建精简版 OutlineSchema（将 List[ProtocolSpec] 替换为 List[str]）先获取全部条目唯一标识，再按 chunk_size=3 并发通过 primary_model.astream 剥离 response_format 拉取分片，最后用 try_heal_structured_output 解析并组装回原始 Pydantic 模型。（核心收益：业务层调用方零改动，单次响应体积缩小 70% 以上，彻底规避网关校验拦截与长连接超时）。
+
+---
