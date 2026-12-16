@@ -341,4 +341,16 @@ Q_22：在 LangChain 适配器与本地正则清洗切面中，如何规避列�
 - **真实正反例对比**：
   - ❌ **反例（Anti-Pattern）**：仅在主智能体的 `system_prompt` 里口头强调路径规范，既不注入给子智能体（Subagent），也不在 `awrap_tool_call` 进入后端前做路径归一化（死穴：子智能体收到物理路径后直接传给虚拟模式 `FilesystemBackend`，将 `D:\...` 当作相对路径拼接到 `cwd` 下，瞬间制造双层 `workspace\workspace` 目录）。
   - ✅ **正例（Best Practice）**：通过 `normalize_to_virtual_path(raw_path, resolved_ws)` 在工具调用前将 `D:\...\workspace\ds-build\a.md`、`/workspace/ds-build/a.md` 和 `workspace/ds-build/a.md` 统一静默归一化为标准虚拟根路径 `/ds-build/a.md`（核心收益：磁盘目录 100% 干净零嵌套，彻底消除路径格式导致的工具报错与无效重试）。
+
 ---
+### Q_NEW：在 Pydantic 动态拆解（create_model）与底层流式聚合过程中，如何避免消息列表原地污染及参数透传导致的网关校验报错？
+* **归属档案**：[[QA_04_Micro_Tricks_And_Storage]]（精细粒度）
+* **核心疑惑**：降级并发请求多个分片时，若直接修改 ctx.messages 或原样透传 response_format、include_raw 等参数给 primary_model.astream，会导致各并发分片提示词互相污染或触发网关层二次校验拦截。
+* **核心释义**：不可变载荷克隆与参数白名单清洗（Immutable Payload Cloning & Kwargs Sanitization）是指在并发子任务构造前深拷贝消息序列，并显式剔除服务端严格校验参数后再发起流式调用的防御性编码技巧。
+* **核心答案**：在异步并发分片（asyncio.gather）场景下，所有批次共享同一个 ctx.messages 引用，必须在追加分片指令前执行深拷贝并兼容 LangChain BaseMessage、dict 与 PromptValue 三种载体；同时在降级走 astream 文本流式拉取时，必须过滤掉 response_format、method 和 include_raw 参数，防止内网网关在流式模式下依然启用服务端严格 JSON Schema 校验而提前拦截。
+* **真实正反例对比**：
+  * ❌ **反例（Anti-Pattern）**：在 _generate_chunk_items 中直接对 ctx.messages[-1]["content"] += instruction 进行原地修改，且直接将 **ctx.kwargs 透传给 ctx.primary_model.astream(final_msgs, **ctx.kwargs)。（死穴：并发协程间提示词相互串扰导致后一批次看到前一批次的指令，且 response_format 透传给 astream 会导致网关直接拒绝或触发不支持的参数报错）。
+  * ✅ **正例（Best Practice）**：通过 append_instruction_to_messages 对 messages 进行深拷贝并使用 model_copy(update=...) 安全追加指令；在 _stream_and_parse 中通过集合排除 ("response_format", "method", "include_raw") 构造 safe_kwargs 后再调用 astream，最后交由 try_heal_structured_output 完成本地剥离与反序列化。（核心收益：并发批次间完全隔离无副作用，彻底绕过网关层服务端校验阻断）。
+ 
+---
+
