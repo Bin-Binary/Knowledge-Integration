@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Any, Awaitable, Callable, Dict, Optional, Protocol, runtime_checkable
+from typing import Any, Type, Awaitable, Callable, Dict, Optional, Protocol, runtime_checkable
 
 
 @dataclass
@@ -16,7 +16,10 @@ class ModelRecoveryContext:
     primary_call: Callable[[Any, Dict[str, Any]], Awaitable[Any]]
     backup_call: Optional[Callable[[Any, Dict[str, Any]], Awaitable[Any]]] = None
     attempt: int = 0
-
+    # 新增：供结构化分片降级策略动态构建子 Schema Chain
+    schema: Optional[Type[Any]] = None
+    primary_model: Optional[Any] = None
+    structured_kwargs: Optional[Dict[str, Any]] = None
 
 @runtime_checkable
 class InputSanitizerProtocol(Protocol):
