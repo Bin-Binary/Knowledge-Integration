@@ -184,13 +184,18 @@ class DeepAgentContextWindowMiddleware(AgentMiddleware):
             offload_nudge = HumanMessage(
                 content=(
                     f"[SYSTEM CHECKPOINT] 这是倒数第 2 轮（第 {current_round}/{max_rounds} 轮），下一轮将禁用所有工具并退场！"
-                    "严禁继续扫描探索！请根据当前剩余工作量二选一收口：\n"
+                    "严禁继续扫描探索！已读取过的文件（含源码、skill 定义、registry.yaml、references 等）"
+                    "严禁重复读取，请用 `memory__read_refs` 取已缓存结论。\n"
+                    "请根据当前剩余工作量二选一收口：\n"
                     "【情况 A：剩余文件/动作本轮能全部写完】\n"
                     "  1. 立即调用 `write_file` 完成落盘，并通过内置 `ls` 或 `glob` 确认目标文件已生成；\n"
-                    "  2. 调用 `memory__store_note` 保存核心结论，下一轮直接交卷。\n"
+                    "  2. 立即调用 `cybernetics__culminate_process(trigger='TARGET_ACHIEVED', "
+                    "imprint_legacy={'verified_files': [...], 'key_findings': ...})`，"
+                    "声明目标已达成，触发系统收卷归档，无需等待下一轮硬熔断！\n"
                     "【情况 B：任务过于庞大，本轮绝对写不完】\n"
                     "  1. 若本轮已写入部分文件，先调用内置 `ls` / `glob` 核实实际已落盘文件清单（严禁凭记忆编造）；\n"
-                    "  2. 立即调用 `cybernetics__culminate_process(trigger='TEMPORAL_TIMEOUT', imprint_legacy={'verified_files': [...], 'remaining_todos': [...], 'key_findings': ...})`，"
+                    "  2. 立即调用 `cybernetics__culminate_process(trigger='TEMPORAL_TIMEOUT', "
+                    "imprint_legacy={'verified_files': [...], 'remaining_todos': [...], 'key_findings': ...})`，"
                     "触发系统自动开启下一棒全新上下文接力完成剩余工作！"
                 )
             )
