@@ -1,0 +1,49 @@
+"""Self-contained incident triage domain package (zero coupling with host systems)."""
+
+from .contracts import (
+    ClassificationOutcome,
+    DownstreamActionDirective,
+    KnowledgeBridgeProtocol,
+    KnowledgeSolution,
+    RepairSuggestion,
+    RootCauseCandidate,
+    RoutePath,
+    TriageEnvelope,
+    TriageImmutableModel,
+    TriageLLMProtocol,
+)
+from .engine import TriageEngine, default_config_dir
+from .pipeline_config import ActionRule, PipelineConfig, load_pipeline, load_taxonomy
+from .registry import ClassifierStrategyRegistry, PluginRegistry, TriageStageRegistry
+from .taxonomy import (
+    CooccurrenceRoute,
+    ConvergenceRule,
+    FaultTaxonomyConfig,
+    ProblemTypeDefinition,
+)
+
+__all__ = [
+    "ActionRule",
+    "ClassificationOutcome",
+    "ClassifierStrategyRegistry",
+    "CooccurrenceRoute",
+    "ConvergenceRule",
+    "DownstreamActionDirective",
+    "FaultTaxonomyConfig",
+    "KnowledgeBridgeProtocol",
+    "KnowledgeSolution",
+    "PipelineConfig",
+    "PluginRegistry",
+    "ProblemTypeDefinition",
+    "RepairSuggestion",
+    "RootCauseCandidate",
+    "RoutePath",
+    "TriageEngine",
+    "TriageEnvelope",
+    "TriageImmutableModel",
+    "TriageLLMProtocol",
+    "TriageStageRegistry",
+    "default_config_dir",
+    "load_pipeline",
+    "load_taxonomy",
+]

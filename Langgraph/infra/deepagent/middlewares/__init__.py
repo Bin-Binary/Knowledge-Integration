@@ -53,6 +53,8 @@ def _build_context_window(ctx: MiddlewareBuildContext) -> Optional[AgentMiddlewa
         tool_msg_threshold=ctx.spec.tool_msg_threshold,
         max_rounds=ctx.max_rounds,
         disable_subagents=not bool(ctx.spec.internal_subagents),
+        max_context_bytes=ctx.spec.max_context_bytes,
+        baseline_ttl_seconds=dict(ctx.spec.baseline_ttl_seconds),
     )
 
 

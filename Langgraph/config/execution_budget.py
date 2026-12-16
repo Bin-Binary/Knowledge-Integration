@@ -44,6 +44,17 @@ class WorkerBudgetDefaults(BaseModel):
     )
     in_task_keep_recent: int = Field(default=16, ge=2, le=200, description="任务内工具消息保留条数")
     tool_msg_threshold: int = Field(default=500, ge=100, le=100000, description="单条工具消息压缩阈值（字符）")
+    max_context_bytes: int = Field(
+        default=32768, ge=4096, le=262144, description="单轮上下文控熵字节阈值"
+    )
+    baseline_ttl_seconds: Dict[str, int] = Field(
+        default_factory=lambda: {
+            "HIGHLY_COMPRESSED": 300,
+            "PARAMETRIC_DYNAMIC": 1800,
+            "IMMUNE_OR_STATIC": 86400,
+        },
+        description="运行期控制环基线防反噬时效墙（秒），独立于磁盘 GC 的 ttl_by_risk_profile",
+    )
 
     def spec_overrides(self) -> Dict[str, Any]:
         """输出可直接注入 DeepWorkerSpec 的预算字段映射。
@@ -57,6 +68,8 @@ class WorkerBudgetDefaults(BaseModel):
             "recursion_per_round": self.recursion_per_round,
             "in_task_keep_recent": self.in_task_keep_recent,
             "tool_msg_threshold": self.tool_msg_threshold,
+            "max_context_bytes": self.max_context_bytes,
+            "baseline_ttl_seconds": dict(self.baseline_ttl_seconds),
         }
 
 

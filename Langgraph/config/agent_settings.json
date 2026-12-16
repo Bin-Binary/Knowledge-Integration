@@ -8,7 +8,7 @@
     "cors_origins": [
       "*"
     ],
-    "request_timeout_seconds": 600.0,
+    "request_timeout_seconds": 10800.0,
     "enable_verbose_error_logs": true
   },
   "llm_profiles": {
@@ -142,7 +142,13 @@
       "recursion_limit": 120,
       "recursion_per_round": 4,
       "in_task_keep_recent": 16,
-      "tool_msg_threshold": 500
+      "tool_msg_threshold": 500,
+      "max_context_bytes": 32768,
+      "baseline_ttl_seconds": {
+        "HIGHLY_COMPRESSED": 300,
+        "PARAMETRIC_DYNAMIC": 1800,
+        "IMMUNE_OR_STATIC": 86400
+      }
     },
     "policy_path": "./config/budget_policy.json",
     "complexity_policy_path": "./config/complexity_policy.json",

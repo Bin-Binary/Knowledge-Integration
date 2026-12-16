@@ -25,7 +25,11 @@ from infra.registry_exception_mapper import RegistryExceptionMapper
 from infra.sanitization_pipeline import InputSanitizationPipeline
 from protocols.integration import SkillCatalogProtocol, ToolRegistryProtocol
 from schemas import AgentResponse, AgentStatus, AgentStep, RouteContext
-from infra.deepagent.middlewares.context_window import ROUND_BOX_VAR, ROUND_BUDGET_VAR
+from infra.deepagent.middlewares.context_window import (
+    LAST_EVENT_VAR,
+    ROUND_BOX_VAR,
+    ROUND_BUDGET_VAR,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -225,6 +229,7 @@ class DeepAgentWorkerRunner:
 
         try:
             round_token = ROUND_BOX_VAR.set([0])
+            event_token = LAST_EVENT_VAR.set(None)
             budget_token = (
                 ROUND_BUDGET_VAR.set(self._budget_max_rounds)
                 if self._budget_max_rounds is not None
@@ -280,4 +285,5 @@ class DeepAgentWorkerRunner:
         finally:
             if budget_token is not None:
                 ROUND_BUDGET_VAR.reset(budget_token)
+            LAST_EVENT_VAR.reset(event_token)
             ROUND_BOX_VAR.reset(round_token)

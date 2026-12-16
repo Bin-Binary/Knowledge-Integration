@@ -100,4 +100,11 @@ class DeepWorkerSpec(BaseModel):
     enable_in_task_compaction: bool = True
     in_task_keep_recent: int = 12
     tool_msg_threshold: int = 500
-
+    max_context_bytes: int = 32768
+    baseline_ttl_seconds: Dict[str, int] = Field(
+        default_factory=lambda: {
+            "HIGHLY_COMPRESSED": 300,
+            "PARAMETRIC_DYNAMIC": 1800,
+            "IMMUNE_OR_STATIC": 86400,
+        }
+    )

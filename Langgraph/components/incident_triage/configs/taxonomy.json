@@ -1,0 +1,204 @@
+{
+  "problem_types": [
+    {
+      "problem_type": "artifact_missing",
+      "category": "build",
+      "description": "制品/依赖包缺失（制品库无对应版本或架构产物）",
+      "patterns": [
+        "artget error.*source file not exist: (?P<artifact_path>[^\\n]+)",
+        "decompress (?P<package>\\S+) package failed",
+        "Could not find artifact (?P<artifact>\\S+)",
+        "cannot find -l(?P<lib_name>\\S+)"
+      ]
+    },
+    {
+      "problem_type": "dependency_resolution",
+      "category": "build",
+      "description": "依赖版本解析失败（pip 源无匹配发行包）",
+      "patterns": [
+        "Could not find a version that satisfies the requirement (?P<package>[A-Za-z0-9_.\\-]+)",
+        "No matching distribution found for (?P<package>[A-Za-z0-9_.\\-]+)"
+      ]
+    },
+    {
+      "problem_type": "version_conflict",
+      "category": "build",
+      "description": "依赖树版本冲突",
+      "patterns": [
+        "unable to resolve dependency"
+      ]
+    },
+    {
+      "problem_type": "arch_mismatch",
+      "category": "build",
+      "description": "目标架构不匹配（x86/aarch64 产物错配）",
+      "patterns": [
+        "incompatible target",
+        "file in wrong format",
+        "skipping incompatible (?P<target>\\S+) when searching for -l(?P<lib_name>\\S+)",
+        "GLIBC_(?P<glibc_version>[0-9.]+) not found"
+      ]
+    },
+    {
+      "problem_type": "compile_error",
+      "category": "build",
+      "description": "编译期头文件缺失或符号未声明",
+      "patterns": [
+        "fatal error: (?P<header>.*\\.(?:h|hpp)): No such file or directory",
+        "error: (?P<identifier>[A-Za-z0-9_]+) was not declared in this scope"
+      ]
+    },
+    {
+      "problem_type": "link_error",
+      "category": "build",
+      "description": "链接期符号未定义或重复定义",
+      "patterns": [
+        "undefined reference to `?(?P<symbol>[A-Za-z0-9_:]+)",
+        "multiple definition of `?(?P<symbol>[A-Za-z0-9_:]+)"
+      ]
+    },
+    {
+      "problem_type": "test_failure",
+      "category": "test",
+      "description": "单元测试断言失败",
+      "patterns": [
+        "FAILED (?P<test_case>[A-Za-z0-9_./:]+) - ",
+        "AssertionError(?P<detail>.*)"
+      ]
+    }
+  ],
+  "low_discriminative_pool": [
+    "exit 1",
+    "exit 2",
+    "exit 127",
+    "exit 137",
+    "exit 143",
+    "Killed",
+    "Aborted",
+    "Segmentation fault",
+    "script returned exit code",
+    "Timeout",
+    "Timed out",
+    "timed out after",
+    "Operation timed out",
+    "Watchdog",
+    "No output received",
+    "Build failed",
+    "Job failed",
+    "Step failed",
+    "Failed to complete this step",
+    "make: *** [all] Error",
+    "ninja: build stopped",
+    "Finished: FAILURE",
+    "AddressSanitizer: heap-use-after-free",
+    "AddressSanitizer: SEGV",
+    "AddressSanitizer: stack-buffer-overflow",
+    "No such file or directory",
+    "Permission denied",
+    "Connection refused",
+    "cannot open shared object file",
+    "404 Not Found",
+    "undefined symbol:",
+    "tool_links",
+    "glog",
+    "open source",
+    "3rd",
+    "cmpt",
+    "x86",
+    "aarch64",
+    "64-bit",
+    "build/",
+    ".so",
+    ".a",
+    ".dll",
+    "lib",
+    "CMakeFiles",
+    "ldd",
+    "dlopen",
+    "LLT",
+    "gtest",
+    "pytest",
+    "futex",
+    "Out of memory",
+    "oom-killer",
+    "cgroup",
+    "artifactory",
+    "nexus",
+    "pip",
+    "mvn",
+    "npm",
+    "artget",
+    ".tar.gz",
+    ".whl",
+    ".jar",
+    "version",
+    "conflict",
+    "network",
+    "connection",
+    "disk",
+    "memory",
+    "retry",
+    "flaky",
+    "lock",
+    "docker",
+    "kubernetes",
+    "permission"
+  ],
+  "noise_drop_patterns": [
+    "修复超时",
+    "已自动处理",
+    "机器人已回复"
+  ],
+  "cooccurrence_routes": [
+    {
+      "problem_type": "artifact_missing",
+      "ambiguous_tokens": ["cannot open shared object file"],
+      "context_tokens": ["LLT", "build/", "ldd", ".so"],
+      "window_lines": 3
+    },
+    {
+      "problem_type": "artifact_missing",
+      "ambiguous_tokens": ["No such file or directory"],
+      "context_tokens": [".so", ".a", "lib", "CMakeFiles"],
+      "window_lines": 3
+    },
+    {
+      "problem_type": "artifact_missing",
+      "ambiguous_tokens": ["404 Not Found"],
+      "context_tokens": ["artifactory", "nexus", ".tar.gz", ".whl", ".jar"],
+      "window_lines": 3
+    },
+    {
+      "problem_type": "link_error",
+      "ambiguous_tokens": ["undefined symbol:"],
+      "context_tokens": ["dlopen", ".so", "ldd"],
+      "window_lines": 3
+    },
+    {
+      "problem_type": "dependency_resolution",
+      "ambiguous_tokens": ["Timeout", "exit 137"],
+      "context_tokens": ["artifactory", "nexus", "pip", "mvn", "npm", "artget"],
+      "window_lines": 5
+    }
+  ],
+  "convergence_rules": [
+    {"problem_type": "artifact_missing", "low_token_patterns": [], "core_fields": {"conflict_type": "Artifact_Missing", "target_component": "系统动态库(.so/.dll)", "blocked_stage": "Link"}},
+    {"problem_type": "artifact_missing", "low_token_patterns": ["tool_links"], "core_fields": {"target_component": "3rd_Party", "blocked_stage": "Fetch/Download"}},
+    {"problem_type": "artifact_missing", "low_token_patterns": ["glog"], "core_fields": {"target_component": "3rd_Party", "blocked_stage": "Fetch/Download"}},
+    {"problem_type": "artifact_missing", "low_token_patterns": ["open source"], "core_fields": {"target_component": "3rd_Party", "blocked_stage": "Fetch/Download"}},
+    {"problem_type": "artifact_missing", "low_token_patterns": ["artifactory"], "core_fields": {"target_component": "3rd_Party", "blocked_stage": "Fetch/Download"}},
+    {"problem_type": "artifact_missing", "low_token_patterns": ["nexus"], "core_fields": {"target_component": "3rd_Party", "blocked_stage": "Fetch/Download"}},
+    {"problem_type": "artifact_missing", "low_token_patterns": ["x86"], "core_fields": {"conflict_type": "Arch_Mismatch"}},
+    {"problem_type": "artifact_missing", "low_token_patterns": ["aarch64"], "core_fields": {"conflict_type": "Arch_Mismatch"}},
+    {"problem_type": "artifact_missing", "low_token_patterns": ["64-bit"], "core_fields": {"conflict_type": "Arch_Mismatch"}},
+    {"problem_type": "dependency_resolution", "low_token_patterns": [], "core_fields": {"conflict_type": "Artifact_Missing", "target_component": "3rd_Party", "blocked_stage": "Fetch/Download"}},
+    {"problem_type": "version_conflict", "low_token_patterns": [], "core_fields": {"conflict_type": "Version_Conflict", "target_component": "3rd_Party", "blocked_stage": "Fetch/Download"}},
+    {"problem_type": "arch_mismatch", "low_token_patterns": [], "core_fields": {"conflict_type": "Arch_Mismatch", "target_component": "系统动态库(.so/.dll)", "blocked_stage": "Link"}},
+    {"problem_type": "compile_error", "low_token_patterns": [], "core_fields": {"conflict_type": "ABI_API_Incompatible", "target_component": "基础工具链/编译器(Toolchain)", "blocked_stage": "Compile"}},
+    {"problem_type": "compile_error", "low_token_patterns": ["glog"], "core_fields": {"target_component": "3rd_Party"}},
+    {"problem_type": "compile_error", "low_token_patterns": ["3rd"], "core_fields": {"target_component": "3rd_Party"}},
+    {"problem_type": "compile_error", "low_token_patterns": ["cmpt"], "core_fields": {"target_component": "3rd_Party"}},
+    {"problem_type": "link_error", "low_token_patterns": [], "core_fields": {"conflict_type": "ABI_API_Incompatible", "target_component": "系统动态库(.so/.dll)", "blocked_stage": "Link"}},
+    {"problem_type": "test_failure", "low_token_patterns": [], "core_fields": {"conflict_type": "Assertion_Failure", "target_component": "内部二方库/子模块", "blocked_stage": "构件测试(LLT/UT)"}}
+  ]
+}

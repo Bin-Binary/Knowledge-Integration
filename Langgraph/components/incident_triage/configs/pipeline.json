@@ -1,0 +1,38 @@
+{
+  "stages": ["coarse_classify", "kb_advisor", "post_route_action"],
+  "classifier_chain": ["deterministic_rule", "llm_clustering"],
+  "kb_query_template": "{problem_type} {category} {entities} {evidence}",
+  "kb_limit": 3,
+  "default_directive": "manual_review",
+  "post_classification_actions": [
+    {
+      "action_id": "dispatch_repair_task",
+      "directive": "dispatch_repair_task",
+      "route_paths": ["DIRECT_LOCKED"],
+      "requires_human_review": false,
+      "notes": "单类锁定，自动派发修复任务"
+    },
+    {
+      "action_id": "emit_human_review_card",
+      "directive": "emit_human_review_card",
+      "route_paths": ["CASCADE_CANDIDATES"],
+      "requires_human_review": true,
+      "emit_human_review_card": true,
+      "notes": "多类扁平候选，写人工待审卡"
+    },
+    {
+      "action_id": "soft_diagnosis",
+      "directive": "request_human_confirmation",
+      "route_paths": ["COOCCURRENCE_FALLBACK"],
+      "requires_human_review": true,
+      "notes": "弱证据共现，需人工确认"
+    },
+    {
+      "action_id": "escalate_ai_clustering",
+      "directive": "escalate_ai_clustering",
+      "route_paths": ["UNKNOWN_NEEDS_AI"],
+      "requires_human_review": true,
+      "notes": "升级 AI 聚类反哺指纹"
+    }
+  ]
+}
