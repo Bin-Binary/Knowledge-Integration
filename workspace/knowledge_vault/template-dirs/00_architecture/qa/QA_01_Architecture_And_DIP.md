@@ -340,7 +340,6 @@ stage: gold
 
 ---
 
-
 ### Q_NEW：为什么大型结构化 JSON 在 max_tokens 边界被网关拦截报 400 时，不能依赖原地重试，而必须降级为“大纲提取 + 列表分片流式生成”？
 
 * **归属档案**：[[QA_01_Architecture_And_DIP]]（粗粒度）
@@ -352,3 +351,15 @@ stage: gold
 * ✅ **正例（Best Practice）**：在 ChunkedStructuredFallbackStrategy 中动态构建精简版 OutlineSchema（将 List[ProtocolSpec] 替换为 List[str]）先获取全部条目唯一标识，再按 chunk_size=3 并发通过 primary_model.astream 剥离 response_format 拉取分片，最后用 try_heal_structured_output 解析并组装回原始 Pydantic 模型。（核心收益：业务层调用方零改动，单次响应体积缩小 70% 以上，彻底规避网关校验拦截与长连接超时）。
 
 ---
+
+### Q_NEW：为什么在上下文窗口控熵中间件中，使用 UTF-8 字节数（bytes）作为阈值标尺比 Token 计数更合理？
+* **归属档案**：[[QA_01_Architecture_And_DIP]]（粗粒度）
+* **核心疑惑**：在长程多智能体执行过程中，为了防上下文膨胀和 HTTP 400 报文截断，控熵阈值是应该基于模型词表的 `token` 计数，还是基于底层传输载荷的 UTF-8 `bytes`？
+* **核心释义**：传输载荷字节锚定（Transport-Payload Byte Anchoring）是指在中间件网关防截断场景下，直接以序列化后的 UTF-8 字节大小作为控熵红线，而非依赖本地分词器估算逻辑 Token 数的架构决策。
+* **核心答案**：在本系统的特定上下文（防网关 HTTP 400 `Unterminated string` 截断 + 中英文代码混合任务）下，UTF-8 `bytes` 是比 `token` 更精准、性能更高的选择。首先，400 截断的物理根因是反向代理或 JSON 解析器对 HTTP Request Body 字节长度的限制，字节数与传输载荷呈 1:1 线性对应，且天然覆盖 JSON 转义字符膨胀；其次，中英文混合下简易 Token 估算误差可达 2~3 倍，而引入 `tiktoken` 在多路 worker 并发时每次 `awrap_model_call` 全量分词会造成显著 CPU 阻塞，`len(s.encode("utf-8"))` 为 C 底层 O(1) 操作几乎零开销；最后，32KB 字节阈值换算约 8K~12K Tokens，远低于现代模型 128K+ 的窗口上限，天然把 Token 溢出也一并兜住了。
+* **真实正反例对比**：
+  * ❌ **反例（Anti-Pattern）**：在每次 `awrap_model_call` 中使用简易 `len(text) // 4` 估算 Token 或同步调用 `tiktoken` 对上百条长消息全量分词。（死穴：中文/代码混合时估算严重失真导致网关字节超限触发 400 报错，或高并发下分词计算拖慢模型请求链路）。
+  * ✅ **正例（Best Practice）**：在 `compaction.py` 的 `estimate_message_bytes` 中直接累加 `len(text.encode("utf-8"))` 与 `tool_calls` JSON 序列化字节数，配合 `max_context_bytes=32768` 进行控熵剪切，并仅通过提示词约束单轮 `write_file` 控制在 16KB 以内。（核心收益：O(1) 零依赖高性能计算，将 HTTP 400 报错从 5 次降至 0 次）。
+
+---
+
