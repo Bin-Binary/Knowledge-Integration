@@ -353,4 +353,13 @@ Q_22：在 LangChain 适配器与本地正则清洗切面中，如何规避列�
   * ✅ **正例（Best Practice）**：通过 append_instruction_to_messages 对 messages 进行深拷贝并使用 model_copy(update=...) 安全追加指令；在 _stream_and_parse 中通过集合排除 ("response_format", "method", "include_raw") 构造 safe_kwargs 后再调用 astream，最后交由 try_heal_structured_output 完成本地剥离与反序列化。（核心收益：并发批次间完全隔离无副作用，彻底绕过网关层服务端校验阻断）。
  
 ---
+### Q_NEW：DAG 并发调度与滚动接力循环中，如何彻底消除“重规划假完成”、“abort 信号未穿透”与“硬熔断交接清单丢失”三类边界漏洞？
+* **归属档案**：[[QA_04_Micro_Tricks_And_Storage]]（精细粒度）
+* **核心疑惑**：为什么重规划产出新计划后会零执行直接判定为 `COMPLETED`？为什么某一步失败置位 `abort_event` 后，同一波次在飞的其它步骤仍会空转跑满全部接力预算？为什么未触发 32KB 剪切的硬熔断会导致下一棒丢失已写/已读文件清单？
+* **核心释义**：并发波次全链路防御（DAG Wave Full-Lifecycle Defense）是指通过空批次前置断言阻断重号静默成功、将中止事件穿透至内层接力 `while` 循环、并在硬熔断时对全量消息执行印记提取的协同防呆机制。
+* **核心答案**：1）**防假完成**：在 `_run_dag_batch` 计算出 `pending` 后立即执行卫语句 `if plan.steps and not pending: raise PlanPendingEmptyError(...)`，将因 `step_id` 冲突导致的空待办批次转化为 `err_reason` 触发重规划或失败降级，杜绝静默返回 `COMPLETED`；2）**防接力空转**：将 `abort_event` 透传进 `DagStepRunner._run_until_converged`，在 `while True` 循环开头及捕获接力信号准备下一棒前检查 `abort_event.is_set()` 并立即抛出 `asyncio.CancelledError`，省去无效接力耗时；3）**防交接单丢失**：`LAST_EVENT_VAR` 仅在触发 32KB 控熵剪切时更新，因此在 `awrap_model_call` 最后一轮硬熔断时，必须直接对完整 `raw_msgs` 调用 `extract_imprint_from_messages(raw_msgs)` 并与 `LAST_EVENT_VAR` 去重合并，确保本棒已落盘与已读文件清单完整传递给下一棒。
+* **真实正反例对比**：
+  * ❌ **反例（Anti-Pattern）**：`_run_dag_batch` 在 `pending` 为空时直接跳过 `while` 循环返回 `error_reason=None`；`abort_event` 仅在获取 `semaphore` 前检查而不传入 `_run_until_converged`；硬熔断时仅从可能为 `None` 的 `LAST_EVENT_VAR.get()` 读取 `claimed_written_files`。（死穴：重规划重号直接假完成吞掉收口步骤；单步失败后其余在飞步骤白跑 25 分钟；硬熔断换棒后新棒盲扫工作区导致 28 次重复覆写）。
+  * ✅ **正例（Best Practice）**：空批次显式抛出 `PlanPendingEmptyError`；`_run_until_converged` 每棒前卫语句校验 `abort_event.is_set()` 立即取消；硬熔断时合并 `extract_imprint_from_messages(raw_msgs)` 与历史快照生成完整防重读/防覆写交接单。（核心收益：消除假完成与 50% 无效空转时间，大幅降低重复读与重写税）。
 
+---
