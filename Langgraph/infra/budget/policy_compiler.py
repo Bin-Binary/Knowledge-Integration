@@ -18,25 +18,15 @@ from pathlib import Path
 from typing import Any, Dict, Iterable, List, Optional, Sequence
 
 from infra.budget.keys import COMPLEXITY_ORDER, budget_card_artifact_id
-from infra.budget.sources.wiki_card import DEFAULT_LAYER, DEFAULT_STAGES, parse_budget_card
+from infra.budget.resolution import sanitize_allocations
+from infra.budget.sources.wiki_card import (
+    DEFAULT_LAYER,
+    DEFAULT_STAGES,
+    parse_budget_card,
+    parse_budget_number,
+)
 
 logger = logging.getLogger(__name__)
-
-_BUDGET_FIELDS: tuple[str, ...] = ("max_rounds", "max_step_relays", "max_replans", "max_concurrency")
-
-
-def _int_or_none(value: Any) -> Optional[int]:
-    try:
-        return int(value) if value not in (None, "") else None
-    except (TypeError, ValueError):
-        return None
-
-
-def _float_or(value: Any, default: float) -> float:
-    try:
-        return float(value) if value not in (None, "") else default
-    except (TypeError, ValueError):
-        return default
 
 
 def _read_entry(
@@ -48,6 +38,7 @@ def _read_entry(
     layer: str,
     min_confidence: float,
     min_sample_size: int,
+    allowed_keys: Optional[Sequence[str]] = None,
 ) -> Optional[Dict[str, Any]]:
     """按成熟度优先级取首张过门禁的卡，折算为一条种子条目"""
     artifact_id = budget_card_artifact_id(task_type, complexity)
@@ -61,12 +52,16 @@ def _read_entry(
             logger.warning("[PolicyCompiler] 读取预算卡失败 %s: %s", path, exc)
             continue
 
-        values = {name: _int_or_none(fields.get(name)) for name in _BUDGET_FIELDS}
-        if all(value is None for value in values.values()):
+        values = sanitize_allocations(
+            {key: parse_budget_number(value) for key, value in fields.items()},
+            allowed_keys,
+            origin=artifact_id,
+        )
+        if not values:
             continue
 
-        confidence = _float_or(fields.get("confidence"), 0.0)
-        sample_size = _int_or_none(fields.get("sample_size")) or 0
+        confidence = float(parse_budget_number(fields.get("confidence")) or 0.0)
+        sample_size = int(parse_budget_number(fields.get("sample_size")) or 0)
         if confidence < min_confidence or sample_size < min_sample_size:
             logger.info(
                 "[PolicyCompiler] 卡 %s/%s 未过门禁 (confidence=%.2f, sample_size=%d)，跳过",
@@ -78,7 +73,7 @@ def _read_entry(
             continue
 
         entry: Dict[str, Any] = {"task_type": task_type, "complexity": complexity}
-        entry.update({name: value for name, value in values.items() if value is not None})
+        entry.update(values)
         entry.update(
             {
                 "confidence": round(confidence, 2),
@@ -103,6 +98,7 @@ def compile_policy(
     min_confidence: float = 0.7,
     min_sample_size: int = 20,
     policy_version: str = "v1",
+    allowed_keys: Optional[Sequence[str]] = None,
 ) -> Dict[str, Any]:
     """把 wiki 预算卡回编译为种子载荷（entries 与 level_2 读取契约完全同构）"""
     root = Path(vault_root).expanduser()
@@ -117,6 +113,7 @@ def compile_policy(
                 layer=layer,
                 min_confidence=min_confidence,
                 min_sample_size=min_sample_size,
+                allowed_keys=allowed_keys,
             )
             if entry is not None:
                 entries.append(entry)

@@ -9,6 +9,14 @@ from components.recovery.composite_recovery import CompositeRecoveryManager
 from components.recovery.registry import RecoveryPluginRegistry
 from components.routing import CatalogRouter
 from infra.registry_exception_mapper import RegistryExceptionMapper
+from schemas import RouteCatalog
+
+def _route_catalog(ctx: AssemblyContext) -> RouteCatalog:
+    """路由阈值单一来源：以 execution_budget 兜底默认值覆盖业务目录同名字段"""
+    return ctx.biz_cfg.route_catalog.model_copy(
+        update={"min_confidence_threshold": ctx.sys_cfg.execution_budget.defaults.router_min_confidence_threshold}
+    )
+
 
 @ContainerAssemblyRegistry.register_stage("core_infra", priority=10)
 def assemble_core_infra(ctx: AssemblyContext) -> None:
@@ -44,6 +52,6 @@ def assemble_core_infra(ctx: AssemblyContext) -> None:
                 context_window_turns=ctx.sys_cfg.intent_recognition.context_window_turns,
                 min_confidence=ctx.sys_cfg.intent_recognition.confidence_threshold,
             ),
-            "router": CatalogRouter(catalog=ctx.biz_cfg.route_catalog),
+            "router": CatalogRouter(catalog=_route_catalog(ctx)),
         }
     )

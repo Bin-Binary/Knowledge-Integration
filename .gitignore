@@ -1,6 +1,8 @@
-﻿venv/
+venv/
 __pycache__/
 .env
+.env.*
+!.env.example
 .venv/
 node_modules/
 
@@ -8,3 +10,4 @@ node_modules/
 Langgraph/data/
 _baseline_archive/
 *.log
+*.log.*

@@ -1,27 +1,20 @@
 # /infra/budget/resolution.py
-"""四级层级键预算解析（D11 / D14 / D15 / D16）。
+"""四级层级键预算解析（D11 / D14 / D15 / D16）：动态资源袋值对象与来源注册中心。
 
-契约（依赖倒置）：
-- 本层只认识 BudgetCardSource（卡片来源）抽象，不认识 wiki / json / 静态表的具体形态；
-- 来源由注册中心自发现并按 level 升序逐层回退，新增来源不改解析器；
-- 门禁（confidence / sample_size）由解析器统一裁决，来源只负责"有卡就交卡"。
+契约（依赖倒置）：解析器只认识 BudgetCardSource 抽象，不认识 wiki / json 的具体形态；
+来源由注册中心自发现并按 level 升序回退，新增来源不改解析器。
 """
 from __future__ import annotations
 
 import importlib
 import logging
 import pkgutil
-from dataclasses import dataclass, replace
-from typing import Any, Callable, Dict, List, Optional, Protocol, Sequence, Tuple, runtime_checkable
+from dataclasses import dataclass
+from typing import Any, Callable, Dict, List, Mapping, Optional, Protocol, Sequence, Tuple, runtime_checkable
 
 from infra.budget.keys import (
-    ComplexityPolicyProtocol,
-    TaskTypeCatalogProtocol,
-    derive_coarse_task_type,
-    derive_complexity,
-    derive_task_type,
-    effective_complexity,
-    has_drift,
+    ComplexityPolicyProtocol, TaskTypeCatalogProtocol, derive_coarse_task_type,
+    derive_complexity, derive_task_type, effective_complexity, has_drift,
 )
 from infra.param_binding import bind_kwargs
 
@@ -35,12 +28,38 @@ LEVEL_STATIC = 3
 PHASE_COARSE = "coarse"
 PHASE_FINE = "fine"
 
-_BUDGET_FIELDS: Tuple[str, ...] = (
-    "max_rounds",
-    "max_step_relays",
-    "max_replans",
-    "max_concurrency",
+_METADATA_KEYS: Tuple[str, ...] = (
+    "task_type", "complexity", "confidence", "sample_size", "policy_version", "card_id", "source_stage",
 )
+_LEGACY_KEYS: Tuple[str, ...] = ("max_rounds", "max_step_relays", "max_replans", "max_concurrency")
+
+
+def sanitize_allocations(
+    raw: Optional[Mapping[str, Any]],
+    allowed_keys: Optional[Sequence[str]] = None,
+    *,
+    origin: str = "",
+) -> Dict[str, Any]:
+    """资源袋净化：剥离元数据键与非数值项；allowed_keys 非空时丢弃未知键并告警"""
+    allowed = set(allowed_keys) if allowed_keys else None
+    result: Dict[str, Any] = {}
+    for key, value in dict(raw or {}).items():
+        if key in _METADATA_KEYS or value is None or isinstance(value, bool):
+            continue
+        if not isinstance(value, (int, float)):
+            continue
+        if allowed is not None and key not in allowed:
+            logger.warning("[BudgetAllocations] %s 出现未知预算键 '%s'，已丢弃", origin or "allocations", key)
+            continue
+        result[key] = value
+    return result
+
+
+def _fold(allocations: Optional[Mapping[str, Any]], legacy: Mapping[str, Any]) -> Dict[str, Any]:
+    """兼容旧式固定字段入参：显式关键字优先于资源袋同名字段"""
+    merged = dict(allocations or {})
+    merged.update({key: value for key, value in legacy.items() if value is not None})
+    return merged
 
 
 @dataclass(frozen=True)
@@ -56,54 +75,120 @@ class BudgetKey:
         return "/" in self.task_type
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, init=False)
 class BudgetCard:
-    """来源交付的预算卡；None 字段表示"该来源不裁决此项"，交由前层或静态表兜底"""
+    """来源交付的预算卡：只携带本层裁决的数值键，缺省键交由前层或静态表兜底"""
 
     card_id: str
-    max_rounds: Optional[int] = None
-    max_step_relays: Optional[int] = None
-    max_replans: Optional[int] = None
-    max_concurrency: Optional[int] = None
-    confidence: float = 1.0
-    sample_size: int = 0
-    policy_version: Optional[str] = None
+    allocations: Dict[str, Any]
+    confidence: float
+    sample_size: int
+    policy_version: Optional[str]
+
+    def __init__(
+        self,
+        card_id: str,
+        allocations: Optional[Mapping[str, Any]] = None,
+        confidence: float = 1.0,
+        sample_size: int = 0,
+        policy_version: Optional[str] = None,
+        **legacy: Any,
+    ) -> None:
+        object.__setattr__(self, "card_id", card_id)
+        object.__setattr__(self, "allocations", _fold(allocations, legacy))
+        object.__setattr__(self, "confidence", confidence)
+        object.__setattr__(self, "sample_size", sample_size)
+        object.__setattr__(self, "policy_version", policy_version)
+
+    def __getattr__(self, name: str) -> Any:
+        """向后兼容只读属性：max_rounds / max_step_relays / max_replans / max_concurrency"""
+        if name in _LEGACY_KEYS:
+            value = object.__getattribute__(self, "allocations").get(name)
+            return None if value is None else int(value)
+        raise AttributeError(name)
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, init=False)
 class BudgetPayload:
-    """逐层累加的预算载荷（卡片非空字段覆盖前值，空字段保持前值）"""
+    """逐层累加的预算载荷：卡片非空键覆盖前值，缺省键保持前值"""
 
-    max_rounds: Optional[int] = None
-    max_step_relays: Optional[int] = None
-    max_replans: Optional[int] = None
-    max_concurrency: Optional[int] = None
+    allocations: Dict[str, Any]
 
-    def merged(self, card: BudgetCard) -> "BudgetPayload":
-        updates = {
-            field: getattr(card, field)
-            for field in _BUDGET_FIELDS
-            if getattr(card, field) is not None
-        }
-        return replace(self, **updates)
+    def __init__(self, allocations: Optional[Mapping[str, Any]] = None, **legacy: Any) -> None:
+        object.__setattr__(self, "allocations", _fold(allocations, legacy))
 
+    def merged(self, card: BudgetCard, allowed_keys: Optional[Sequence[str]] = None) -> "BudgetPayload":
+        updates = sanitize_allocations(card.allocations, allowed_keys, origin=card.card_id)
+        return BudgetPayload({**self.allocations, **updates})
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, init=False)
 class BudgetResolution:
-    """解析结果（D14.3）：数值 + 来源溯源三元组（source / card_id / policy_version）"""
+    """解析结果（D14.3）：动态资源袋 + 来源溯源三元组（source / card_id / policy_version）"""
 
-    max_rounds: int
-    max_step_relays: int
-    max_replans: int
-    max_concurrency: int
+    allocations: Dict[str, Any]
     source: str
     task_type: str
     intent: str
     effective_complexity: str
-    card_id: Optional[str] = None
-    policy_version: Optional[str] = None
-    declared_complexity: Optional[str] = None
-    derived_complexity: Optional[str] = None
+    card_id: Optional[str]
+    policy_version: Optional[str]
+    declared_complexity: Optional[str]
+    derived_complexity: Optional[str]
+    static_rounds: int
+
+    def __init__(
+        self,
+        allocations: Optional[Mapping[str, Any]] = None,
+        *,
+        source: str = "",
+        task_type: str = "",
+        intent: str = "",
+        effective_complexity: str = "medium",
+        card_id: Optional[str] = None,
+        policy_version: Optional[str] = None,
+        declared_complexity: Optional[str] = None,
+        derived_complexity: Optional[str] = None,
+        static_rounds: int = 0,
+        allowed_keys: Optional[Sequence[str]] = None,
+        **legacy: Any,
+    ) -> None:
+        bag = sanitize_allocations(_fold(allocations, legacy), allowed_keys, origin="resolution")
+        object.__setattr__(self, "allocations", bag)
+        object.__setattr__(self, "source", source)
+        object.__setattr__(self, "task_type", task_type)
+        object.__setattr__(self, "intent", intent)
+        object.__setattr__(self, "effective_complexity", effective_complexity)
+        object.__setattr__(self, "card_id", card_id)
+        object.__setattr__(self, "policy_version", policy_version)
+        object.__setattr__(self, "declared_complexity", declared_complexity)
+        object.__setattr__(self, "derived_complexity", derived_complexity)
+        object.__setattr__(self, "static_rounds", int(static_rounds))
+
+    def value(self, key: str, default: Any = None) -> Any:
+        """按业务键取值：未裁决项返回 default，调用方自带零配置兜底"""
+        return self.allocations.get(key, default)
+
+    @property
+    def max_rounds(self) -> int:
+        """兼容只读视图：资源袋缺 max_rounds 时回退静态复杂度表"""
+        raw = self.allocations.get("max_rounds")
+        return int(self.static_rounds if raw is None else raw)
+
+    @property
+    def max_step_relays(self) -> int:
+        return int(self.allocations.get("max_step_relays", 0))
+
+    @property
+    def max_replans(self) -> int:
+        return int(self.allocations.get("max_replans", 0))
+
+    @property
+    def max_concurrency(self) -> int:
+        return max(1, int(self.allocations.get("max_concurrency", 1)))
+
+    def bind_to(self, target_fn: Callable[..., Any]) -> Dict[str, Any]:
+        """签名自发现注入：只把目标函数声明过的键交出去，其余静默裁剪"""
+        return bind_kwargs(target_fn, self.allocations)
 
 
 @runtime_checkable
@@ -114,9 +199,6 @@ class BudgetCardSource(Protocol):
     requires_gate: bool
 
     def lookup(self, key: BudgetKey) -> Optional[BudgetCard]: ...
-
-
-SourceFactory = Callable[..., Any]
 
 
 @dataclass(frozen=True)
@@ -134,19 +216,18 @@ class _RegisteredSource:
 class BudgetCardSourceRegistry:
     """预算卡来源注册中心（自发现）：新增来源只加注册工厂，解析器与装配层零改动"""
 
-    _FACTORIES: Dict[str, Tuple[int, bool, SourceFactory]] = {}
+    _FACTORIES: Dict[str, Tuple[int, bool, Callable[..., Any]]] = {}
     _DISCOVERED: set[str] = set()
 
     @classmethod
-    def register(
-        cls, name: str, *, level: int, requires_gate: bool = True
-    ) -> Callable[[SourceFactory], SourceFactory]:
+    def register(cls, name: str, *, level: int, requires_gate: bool = True
+                 ) -> Callable[[Callable[..., Any]], Callable[..., Any]]:
         if not LEVEL_FINE <= level <= LEVEL_POLICY:
             raise ValueError(
                 f"卡片来源层级必须在 {LEVEL_FINE}~{LEVEL_POLICY} 之间（level_3 为静态表兜底，不可注册）"
             )
 
-        def _decorator(factory: SourceFactory) -> SourceFactory:
+        def _decorator(factory: Callable[..., Any]) -> Callable[..., Any]:
             cls._FACTORIES[name] = (level, requires_gate, factory)
             return factory
 
@@ -186,171 +267,7 @@ class BudgetCardSourceRegistry:
         return sorted(built, key=lambda source: source.level)
 
 
-class BudgetResolver:
-    """四级层级键解析器：level_0 细键卡 → level_1 粗键卡 → level_2 policy 种子 → level_3 静态表"""
-
-    def __init__(
-        self,
-        *,
-        catalog: TaskTypeCatalogProtocol,
-        complexity_policy: ComplexityPolicyProtocol,
-        defaults: BudgetPayload,
-        static_rounds: Callable[[str], int],
-        min_confidence: float = 0.7,
-        min_sample_size: int = 20,
-        sources: Sequence[BudgetCardSource] = (),
-    ) -> None:
-        if (
-            defaults.max_step_relays is None
-            or defaults.max_replans is None
-            or defaults.max_concurrency is None
-        ):
-            raise ValueError(
-                "BudgetResolver 初始化失败：defaults 必须提供 max_step_relays / max_replans / max_concurrency"
-            )
-        self._catalog = catalog
-        self._complexity_policy = complexity_policy
-        self._defaults = defaults
-        self._static_rounds = static_rounds
-        self._min_confidence = min_confidence
-        self._min_sample_size = min_sample_size
-        self._sources: List[BudgetCardSource] = sorted(list(sources), key=lambda source: source.level)
-
-    def resolve_for_intent(self, intent: Any) -> BudgetResolution:
-        """相位 1：plan 尚不存在，只能吃粗键；level_0 细键卡物理跳过"""
-        key = BudgetKey(
-            task_type=derive_coarse_task_type(intent, self._catalog),
-            intent=derive_coarse_task_type(intent, self._catalog),
-            complexity=effective_complexity(None, None),
-        )
-        return self._resolve(key, phase=PHASE_COARSE)
-
-    def resolve_for_plan(self, *, intent: Any, plan: Any) -> BudgetResolution:
-        """相位 2：细键（intent + worker_sig）+ 结构派生复杂度，供 dispatcher / worker 消费"""
-        steps = list(getattr(plan, "steps", []) or [])
-        declared = getattr(plan, "declared_complexity", None)
-        derived = derive_complexity(steps, self._complexity_policy)
-        if has_drift(declared, derived):
-            logger.warning(
-                "[BudgetKey] complexity drift：declared=%s derived=%s（生效值取高，drift 供反思 agent 重算）",
-                declared,
-                derived,
-            )
-        key = BudgetKey(
-            task_type=derive_task_type(intent, steps, self._catalog),
-            intent=derive_coarse_task_type(intent, self._catalog),
-            complexity=effective_complexity(declared, derived),
-        )
-        return self._resolve(key, phase=PHASE_FINE, declared=declared, derived=derived)
-
-    def _resolve(
-        self,
-        key: BudgetKey,
-        *,
-        phase: str,
-        declared: Optional[str] = None,
-        derived: Optional[str] = None,
-    ) -> BudgetResolution:
-        payload = self._defaults
-        source = f"level_{LEVEL_STATIC}"
-        card_id: Optional[str] = None
-        policy_version: Optional[str] = None
-
-        for item in self._sources:
-            if phase == PHASE_COARSE and item.level == LEVEL_FINE:
-                continue
-            lookup_key = replace(key, task_type=key.intent) if item.level == LEVEL_COARSE else key
-            card = item.lookup(lookup_key)
-            if card is None:
-                continue
-            if item.requires_gate and (
-                card.confidence < self._min_confidence
-                or card.sample_size < self._min_sample_size
-            ):
-                logger.debug(
-                    "[BudgetResolve] level_%d 卡 '%s' 未过门禁，继续回退 (confidence=%.2f, sample=%d)",
-                    item.level,
-                    card.card_id,
-                    card.confidence,
-                    card.sample_size,
-                )
-                continue
-            payload = payload.merged(card)
-            source = f"level_{item.level}"
-            card_id = card.card_id
-            policy_version = card.policy_version
-            break
-
-        resolution = BudgetResolution(
-            max_rounds=int(
-                payload.max_rounds
-                if payload.max_rounds is not None
-                else self._static_rounds(key.complexity)
-            ),
-            max_step_relays=int(payload.max_step_relays),
-            max_replans=int(payload.max_replans),
-            max_concurrency=max(1, int(payload.max_concurrency)),
-            source=source,
-            task_type=key.task_type,
-            intent=key.intent,
-            effective_complexity=key.complexity,
-            card_id=card_id,
-            policy_version=policy_version,
-            declared_complexity=declared,
-            derived_complexity=derived,
-        )
-        self._warn_policy_drift(key, resolution)
-        logger.info(
-            "[BudgetResolve] task_type=%s complexity=%s source=%s card=%s policy_version=%s rounds=%d relays=%d replans=%d concurrency=%d",
-            key.task_type,
-            key.complexity,
-            resolution.source,
-            resolution.card_id,
-            resolution.policy_version,
-            resolution.max_rounds,
-            resolution.max_step_relays,
-            resolution.max_replans,
-            resolution.max_concurrency,
-        )
-        return resolution
-
-    def _warn_policy_drift(self, key: BudgetKey, resolution: BudgetResolution) -> None:
-        """RAG 卡与 policy 种子冲突时以卡为准，同时记 drift 供反思 agent 重算"""
-        if resolution.source != f"level_{LEVEL_FINE}" and resolution.source != f"level_{LEVEL_COARSE}":
-            return
-        for item in self._sources:
-            if item.level != LEVEL_POLICY:
-                continue
-            card = item.lookup(key)
-            if card is None:
-                return
-            conflicts = [
-                field
-                for field in _BUDGET_FIELDS
-                if getattr(card, field) is not None
-                and getattr(resolution, field) != getattr(card, field)
-            ]
-            if conflicts:
-                logger.warning(
-                    "[BudgetResolve] 卡片与 policy 种子冲突，以卡片为准并记 drift：fields=%s card=%s",
-                    conflicts,
-                    card.card_id,
-                )
-            return
-
-
 __all__ = [
-    "LEVEL_COARSE",
-    "LEVEL_FINE",
-    "LEVEL_POLICY",
-    "LEVEL_STATIC",
-    "PHASE_COARSE",
-    "PHASE_FINE",
-    "BudgetCard",
-    "BudgetCardSource",
-    "BudgetCardSourceRegistry",
-    "BudgetKey",
-    "BudgetPayload",
-    "BudgetResolution",
-    "BudgetResolver",
-]
+    "LEVEL_COARSE", "LEVEL_FINE", "LEVEL_POLICY", "LEVEL_STATIC", "PHASE_COARSE", "PHASE_FINE",
+    "BudgetCard", "BudgetCardSource", "BudgetCardSourceRegistry", "BudgetKey", "BudgetPayload",
+    "BudgetResolution", "sanitize_allocations",]

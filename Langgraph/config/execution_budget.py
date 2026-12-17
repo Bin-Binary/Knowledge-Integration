@@ -1,4 +1,4 @@
-﻿# /config/execution_budget.py
+# /config/execution_budget.py
 """执行预算与持久化治理配置（D1 ~ D16 对齐规范的配置载体）。
 
 本模块只承载"一次任务该花多少预算"与"状态该存多久"两类参数，保持单一职责：
@@ -11,9 +11,14 @@ from pathlib import Path
 from typing import Any, Dict, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
+from config.persistence_budget import (
+    CheckpointBackendKind,
+    CheckpointConfig,
+    GcConfig,
+    L3MemoryConfig,
+)
 
 ComplexityLevel = Literal["low", "medium", "high"]
-CheckpointBackendKind = Literal["memory", "sqlite"]
 
 _COMPLEXITY_LEVELS: tuple[str, ...] = ("low", "medium", "high")
 
@@ -25,8 +30,14 @@ class BudgetDefaults(BaseModel):
 
     max_concurrency: int = Field(default=4, ge=1, le=32, description="DAG 并发派发上限")
     max_replans: int = Field(default=3, ge=0, le=20, description="重规划次数上限")
-    max_step_relays: int = Field(default=8, ge=0, le=64, description="单步滚动接力上限")
-    max_probe_rounds: int = Field(default=5, ge=1, le=32, description="planner 勘探轮次上限")
+    max_step_relays: int = Field(default=3, ge=0, le=64, description="单步滚动接力上限")
+    max_probe_rounds: int = Field(default=3, ge=1, le=32, description="planner 勘探轮次上限")
+    max_probe_obs_chars: int = Field(default=3000, ge=500, le=65536, description="单次探测观测字符上限")
+    max_recovery_attempts: int = Field(default=3, ge=0, le=20, description="图节点异常恢复重试上限")
+    memory_recall_top_k: int = Field(default=5, ge=1, le=20, description="记忆召回返回条数上限")
+    router_min_confidence_threshold: float = Field(
+        default=0.7, ge=0.0, le=1.0, description="意图路由最低置信度准入阈值"
+    )
 
 
 class WorkerBudgetDefaults(BaseModel):
@@ -99,80 +110,6 @@ class MemoryGovernanceConfig(BaseModel):
 
     index_cache_max: int = Field(default=512, ge=32, le=8192, description="单会话文档索引 LRU 上界")
     pool_max_cached: int = Field(default=128, ge=8, le=1024, description="SessionVaultPool 池内 storage 上限")
-
-
-class GcConfig(BaseModel):
-    """会话级磁盘回收调度（D4）"""
-
-    model_config = ConfigDict(frozen=True, extra="forbid")
-
-    on_startup: bool = Field(default=True, description="启动时是否先扫一遍")
-    cron: str = Field(default="03:00", pattern=r"^\d{2}:\d{2}$", description="每日 GC 触发时刻 HH:MM")
-    default_risk_profile: str = Field(
-        default="PARAMETRIC_DYNAMIC",
-        description="会话未声明 risk_profile 时落用的默认档",
-    )
-    archive_path: str = Field(
-        default="./data/gc_archive/sessions.jsonl",
-        min_length=1,
-        description="会话回收前指标归档落盘路径（JSONL）",
-    )
-
-
-class CheckpointConfig(BaseModel):
-    """线程级检查点后端选择（D3）"""
-
-    model_config = ConfigDict(frozen=True, extra="forbid")
-
-    backend: CheckpointBackendKind = Field(default="sqlite", description="检查点后端类型，注册表按此键自发现")
-    sqlite_path: str = Field(
-        default="./data/checkpoints/agent_threads.sqlite",
-        min_length=1,
-        description="SQLite 检查点文件路径（相对项目根目录或绝对路径，由 opener_params 归一化）",
-    )
-
-    def resolved_sqlite_path(self) -> str:
-        """归一化为绝对路径：相对路径以项目根目录为基准（config/ 的上级目录）"""
-        path = Path(self.sqlite_path).expanduser()
-        if path.is_absolute():
-            return str(path)
-        return str((Path(__file__).resolve().parent.parent / path).resolve())
-
-    def opener_params(self) -> Dict[str, Any]:
-        """检查点打开器候选参数：新增后端专属旋钮时只在此追加一行，注册表按签名自适应取用"""
-        return {"sqlite_path": self.resolved_sqlite_path()}
-
-
-class L3MemoryConfig(BaseModel):
-    """L3 用户级记忆存储（D10）：复合身份键 + 事件溯源 + 每日折叠"""
-
-    model_config = ConfigDict(frozen=True, extra="forbid")
-
-    enabled: bool = Field(default=True, description="L3 总开关；请求未传 user_id 时仍自动降级关闭")
-    root: str = Field(
-        default="./data/user_memory",
-        min_length=1,
-        description="用户级记忆根目录（相对项目根目录或绝对路径）",
-    )
-    salt: str = Field(
-        default="isomorphic-l3",
-        min_length=1,
-        description="user_key 哈希盐：换盐即换命名空间，明文 PII 永不落目录名",
-    )
-    retention_days: int = Field(
-        default=180, ge=1, le=3650, description="事件流保留天数，超期按月归档、不参与折叠"
-    )
-    fold_cron: str = Field(
-        default="03:00", pattern=r"^\d{2}:\d{2}$", description="每日画像折叠触发时刻 HH:MM"
-    )
-    fold_on_startup: bool = Field(default=True, description="启动时是否先折叠一遍")
-
-    def resolved_root(self) -> str:
-        """归一化为绝对路径：相对路径以项目根目录为基准（config/ 的上级目录）"""
-        path = Path(self.root).expanduser()
-        if path.is_absolute():
-            return str(path)
-        return str((Path(__file__).resolve().parent.parent / path).resolve())
 
 
 class ExecutionBudgetConfig(BaseModel):
@@ -254,9 +191,36 @@ class ExecutionBudgetConfig(BaseModel):
         """D12 任务类型白名单文件绝对路径"""
         return self._resolve_project_path(self.task_type_catalog_path)
 
+    def default_allocations(self) -> Dict[str, Any]:
+        """汇聚 18 项业务预算静态默认值（level_3 兜底底座 + 合法键白名单）"""
+        ttl = self.worker.baseline_ttl_seconds
+        return {
+            "max_probe_rounds": self.defaults.max_probe_rounds,
+            "max_probe_obs_chars": self.defaults.max_probe_obs_chars,
+            "max_concurrency": self.defaults.max_concurrency,
+            "max_worker_rounds": self.worker.max_rounds,
+            "max_step_relays": self.defaults.max_step_relays,
+            "max_replans": self.defaults.max_replans,
+            "max_recovery_attempts": self.defaults.max_recovery_attempts,
+            "max_context_bytes": self.worker.max_context_bytes,
+            "tool_msg_threshold": self.worker.tool_msg_threshold,
+            "in_task_keep_recent": self.worker.in_task_keep_recent,
+            "keep_recent_turns": self.thread.keep_recent_turns,
+            "memory_recall_top_k": self.defaults.memory_recall_top_k,
+            "baseline_ttl_highly_compressed": float(ttl.get("HIGHLY_COMPRESSED", 300)),
+            "baseline_ttl_parametric_dynamic": float(ttl.get("PARAMETRIC_DYNAMIC", 1800)),
+            "baseline_ttl_immune_or_static": float(ttl.get("IMMUNE_OR_STATIC", 86400)),
+            "policy_gate_min_confidence": self.policy_gate.min_confidence,
+            "policy_gate_min_sample_size": self.policy_gate.min_sample_size,
+            "router_min_confidence_threshold": self.defaults.router_min_confidence_threshold,
+        }
     def planner_params(self) -> Dict[str, Any]:
         """planner 构造候选参数：新增预算旋钮只需在此追加一行，装配层按签名自适应绑定"""
-        return {"max_probe_rounds": self.defaults.max_probe_rounds}
+        return {
+            "max_probe_rounds": self.defaults.max_probe_rounds,
+            "max_probe_obs_chars": self.defaults.max_probe_obs_chars,
+            "max_context_bytes": self.worker.max_context_bytes,
+        }
 
     def dispatcher_params(self) -> Dict[str, Any]:
         """DagTaskDispatcher 构造候选参数：新增预算旋钮只需在此追加一行"""

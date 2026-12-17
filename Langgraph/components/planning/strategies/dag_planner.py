@@ -8,8 +8,9 @@ from langchain_core.messages import BaseMessage, HumanMessage, SystemMessage, To
 from langchain_core.tools import BaseTool
 
 from components.planning.prompts import (
-    build_dag_planner_system_prompt, build_linear_chain_reject_prompt,
-    build_plan_submit_protocol_prompt, build_probe_exhausted_prompt, build_replan_user_prompt,
+    build_dag_planner_system_prompt, build_early_submit_prompt,
+    build_linear_chain_reject_prompt, build_plan_submit_protocol_prompt,
+    build_probe_exhausted_prompt, build_replan_user_prompt,
 )
 from components.planning.registry import PlannerStrategyRegistry
 from protocols import PlannerProtocol
@@ -18,13 +19,17 @@ from schemas.plan import ExecutionPlan
 
 logger = logging.getLogger(__name__)
 
+_FOLD_STUB_CHARS = 160
+_KEEP_RECENT_OBS = 2
+
 
 @PlannerStrategyRegistry.register("cybernetic_dag", description="高并发DAG规划策略", priority=10)
 class CyberneticDagPlanner(PlannerProtocol):
     """纯粹的 PlannerProtocol 策略实现：支持前置扁平展开 Skill SOP 与轻量思考，最终强约束输出 ExecutionPlan"""
     def __init__(self, *, llm_client: Any, available_workers: Dict[str, str],
                  available_skills: Optional[Dict[str, str]] = None, tools: Sequence[BaseTool] = (),
-                 max_probe_rounds: int = 3) -> None:
+                 max_probe_rounds: int = 3, max_probe_obs_chars: int = 3000,
+                 max_context_bytes: int = 49152, max_concurrency: int = 4) -> None:
         if not available_workers:
             raise ValueError("CyberneticDagPlanner 初始化失败：available_workers 不能为空。")
         self._llm = llm_client
@@ -32,41 +37,74 @@ class CyberneticDagPlanner(PlannerProtocol):
         self._skills = dict(available_skills) if available_skills else {}
         self._tools = list(tools)
         self._structured_output = ExecutionPlan.to_prompt_guide()
-        self._max_probe_rounds = max(0, min(max_probe_rounds, 4))
-        self._max_concurrency: int = 4
+        self._max_probe_rounds = max(0, min(int(max_probe_rounds), 4))
+        self._max_probe_obs_chars = max(200, int(max_probe_obs_chars))
+        self._max_context_bytes = max(1024, int(max_context_bytes))
+        self._max_concurrency = max(1, int(max_concurrency))
     @staticmethod
     def _compute_parallel_width(plan: ExecutionPlan) -> int:
         """计算 DAG 的最大并行宽度（同一深度层最多可并行执行的步骤数）。宽度=1 表示纯线性链。"""
+        depth_map: Dict[int, int] = {}
         if not plan.steps:
             return 0
-        depth_map: Dict[int, int] = {}
         for step in sorted(plan.steps, key=lambda s: s.step_id):
             deps = [depth_map[d] for d in step.depends_on if d in depth_map]
             depth_map[step.step_id] = (max(deps) + 1) if deps else 0
         layer_counts: Dict[int, int] = {}
-        for depth in depth_map.values():
-            layer_counts[depth] = layer_counts.get(depth, 0) + 1
+        for depth in depth_map.values(): layer_counts[depth] = layer_counts.get(depth, 0) + 1
         return max(layer_counts.values()) if layer_counts else 1
-    def apply_budget(self, *, max_rounds: int, max_concurrency: Optional[int] = None) -> None:
-        """相位 1 粗键预算：收紧探测轮次上界并同步并发槽位容量（D14）"""
+    def apply_budget(self, *, max_rounds: int, max_concurrency: Optional[int] = None,
+                     max_probe_obs_chars: Optional[int] = None,
+                     max_context_bytes: Optional[int] = None) -> None:
+        """相位 1 粗键预算：收紧探测轮次上界并同步观测限流与上下文预算（D14）"""
         self._max_probe_rounds = max(0, min(self._max_probe_rounds, int(max_rounds), 4))
-        if max_concurrency is not None:
-            self._max_concurrency = max(1, int(max_concurrency))
+        if max_concurrency is not None: self._max_concurrency = max(1, int(max_concurrency))
+        if max_probe_obs_chars is not None: self._max_probe_obs_chars = max(200, int(max_probe_obs_chars))
+        if max_context_bytes is not None: self._max_context_bytes = max(1024, int(max_context_bytes))
     def _build_system_prompt(self, *, active_tools: Sequence[BaseTool]) -> str:
         return build_dag_planner_system_prompt(
             structured_output=self._structured_output, workers=self._workers, skills=self._skills,
             tool_names=[t.name for t in active_tools], max_probe_rounds=self._max_probe_rounds,
             max_concurrency=self._max_concurrency,
         )
-    @staticmethod
-    async def _invoke_probe_tool(tool_obj: BaseTool, t_name: str, args: Dict[str, Any]) -> str:
+    async def _invoke_probe_tool(self, tool_obj: BaseTool, t_name: str, args: Dict[str, Any]) -> str:
         """执行单个探针工具（优先协程），异常统一降级为可喂回模型的观察文本"""
         try:
             obs = (await tool_obj.ainvoke(args) if getattr(tool_obj, "coroutine", None) is not None
                    else tool_obj.invoke(args))
         except Exception as exc:
             return f"Tool '{t_name}' execution failed: {exc}"
-        return str(obs)[:8000]
+        return str(obs)[:self._max_probe_obs_chars]
+    def _fold_probe_observations(self, messages: List[BaseMessage]) -> int:
+        """原位折叠：观察总量超上下文预算时，把旧观察替换为摘要占位（保留 tool_call_id 配对不变量）"""
+        total = sum(len(str(m.content)) for m in messages if isinstance(m, ToolMessage))
+        if total <= self._max_context_bytes:
+            return total
+        indices = [i for i, m in enumerate(messages) if isinstance(m, ToolMessage)]
+        for index in indices[:-_KEEP_RECENT_OBS]:
+            old = messages[index]
+            messages[index] = ToolMessage(
+                content=f"[已折叠的探针观察·{old.name}] " + str(old.content)[:_FOLD_STUB_CHARS],
+                tool_call_id=old.tool_call_id, name=old.name,
+            )
+        folded = sum(len(str(m.content)) for m in messages if isinstance(m, ToolMessage))
+        logger.info("[CyberneticDagPlanner] 探针观察原位折叠：%d -> %d 字节", total, folded)
+        return folded
+    @staticmethod
+    def _sanitize_messages(messages: List[BaseMessage]) -> List[BaseMessage]:
+        """兜底净化：剔除无应答的 tool_calls 及其孤立的 ToolMessage，保证消息配对结构合法"""
+        paired = {m.tool_call_id for m in messages if isinstance(m, ToolMessage)}
+        live_ids: set[str] = set()
+        kept: List[BaseMessage] = []
+        for msg in messages:
+            calls = getattr(msg, "tool_calls", None) or []
+            if calls:
+                call_ids = {c.get("id") for c in calls}
+                if not call_ids <= paired:
+                    continue
+                live_ids |= call_ids
+            kept.append(msg)
+        return [m for m in kept if not isinstance(m, ToolMessage) or m.tool_call_id in live_ids]
     def _accept_or_reject(self, plan: ExecutionPlan, *, turn: int, total_turns: int, tc_id: str,
                           messages: List[BaseMessage], plan_tool_name: str) -> Optional[ExecutionPlan]:
         """校验交卷计划：纯线性链打回重规划，否则记录宽度日志并返回计划"""
@@ -103,10 +141,17 @@ class CyberneticDagPlanner(PlannerProtocol):
             SystemMessage(content=sys_prompt + build_plan_submit_protocol_prompt(plan_tool_name)),
             HumanMessage(content=user_prompt + skill_nudge),
         ]
-        # 探测轮次 + 2 轮强制交卷/自愈缓冲轮次
+        # 探测轮次 + 2 轮强制交卷/自愈缓冲轮次；观察字节预算超限时提前交卷
         total_turns = probe_rounds + 2
+        obs_bytes = 0
+        early_submitted = False
         for turn in range(1, total_turns + 1):
-            is_force_submit = turn > probe_rounds
+            if not early_submitted and obs_bytes >= self._max_context_bytes:
+                early_submitted = True
+                logger.warning("[CyberneticDagPlanner] 探针观察累计 %d 字节已达预算 %d，触发提前交卷",
+                               obs_bytes, self._max_context_bytes)
+                messages.append(HumanMessage(content=build_early_submit_prompt(plan_tool_name)))
+            is_force_submit = early_submitted or turn > probe_rounds
             if is_force_submit and turn == probe_rounds + 1:
                 messages.append(HumanMessage(content=build_probe_exhausted_prompt(plan_tool_name)))
             bound_llm = (raw_model.bind_tools([ExecutionPlan], tool_choice="required")
@@ -118,11 +163,12 @@ class CyberneticDagPlanner(PlannerProtocol):
                 method = getattr(self._llm, "method", None)
                 build_kw = {"method": method} if method is not None else {}
                 return await raw_model.with_structured_output(ExecutionPlan, **build_kw).ainvoke(
-                    [*messages, ai_msg, HumanMessage(content=f"请立即输出合法的 {plan_tool_name} JSON。")])
+                    [*self._sanitize_messages(messages),
+                     HumanMessage(content=f"请立即输出合法的 {plan_tool_name} JSON。")])
             logger.info("[CyberneticDagPlanner] Turn #%d 调用工具: %s", turn,
                         [tc.get("name") for tc in tool_calls])
             messages.append(ai_msg)
-            # 1. 先执行本轮所有普通探针工具
+            # 1. 先执行本轮所有普通探针工具（观察文本按 max_probe_obs_chars 限流）
             plan_calls = []
             for idx, tc in enumerate(tool_calls):
                 t_name = tc.get("name", "")
@@ -134,7 +180,10 @@ class CyberneticDagPlanner(PlannerProtocol):
                 obs = (await self._invoke_probe_tool(tool_obj, t_name, tc.get("args") or {})
                        if tool_obj is not None else f"Tool '{t_name}' not available")
                 messages.append(ToolMessage(content=obs, tool_call_id=tc_id, name=t_name))
-            # 2. 再校验交卷工具 ExecutionPlan，失败时记录详细日志并喂回模型自愈修正
+                obs_bytes += len(obs)
+            # 2. 原位折叠历史观察，控制规划期上下文体积（不破坏消息配对）
+            self._fold_probe_observations(messages)
+            # 3. 再校验交卷工具 ExecutionPlan，失败时记录详细日志并喂回模型自愈修正
             for tc_id, t_args in plan_calls:
                 try:
                     accepted = self._accept_or_reject(

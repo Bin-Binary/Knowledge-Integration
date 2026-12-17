@@ -96,6 +96,14 @@ def build_probe_exhausted_prompt(plan_tool_name: str) -> str:
     )
 
 
+def build_early_submit_prompt(plan_tool_name: str) -> str:
+    """探针观察已达上下文预算时的提前交卷提示"""
+    return (
+        f"【系统提示】已收集的规程与目录观察总量已达规划期上下文预算上限，"
+        f"请立即停止继续探测，直接调用 `{plan_tool_name}` 提交基于现有信息的完整执行计划。"
+    )
+
+
 def build_linear_chain_reject_prompt(*, width: int, step_count: int, max_concurrency: int) -> str:
     """纯线性链打回提示：要求重新提交包含并行分支的 DAG"""
     return (
@@ -170,6 +178,7 @@ __all__ = [
     "build_dag_planner_system_prompt",
     "build_replan_user_prompt",
     "build_plan_submit_protocol_prompt",
+    "build_early_submit_prompt",
     "build_probe_exhausted_prompt",
     "build_linear_chain_reject_prompt",
     "build_relay_handover_prompt",

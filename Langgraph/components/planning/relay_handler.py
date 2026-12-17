@@ -28,7 +28,7 @@ class StepRelayGovernor:
     def __init__(
         self,
         *,
-        max_step_relays: int = 8,
+        max_step_relays: int = 3,
         ttl_by_risk: Optional[Mapping[str, float]] = None,
     ) -> None:
         self._max_step_relays = max(0, int(max_step_relays))

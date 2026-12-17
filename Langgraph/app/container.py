@@ -29,6 +29,7 @@ def _build_graph_middlewares(
     context_guard: Optional[ContextWindowGuardProtocol],
     approval_gate: Optional[HumanApprovalGateProtocol],
     memory_committer: Optional[MemoryCommitterProtocol],
+    memory_recall_top_k: int = 6,
 ) -> Tuple[list[GraphMiddlewareProtocol], list[GraphMiddlewareProtocol]]:
     entry_mws: list[GraphMiddlewareProtocol] = (
         [ContextGuardMiddleware(guard=context_guard)] if context_guard is not None else []
@@ -44,6 +45,7 @@ def _build_graph_middlewares(
                 engine=services["knowledge_engine"],
                 max_iterations=services.get("knowledge_max_iterations", 1),
                 runtime_memory=services.get("runtime_memory"),
+                working_top_k=memory_recall_top_k,
             )
         )
     return entry_mws, exec_mws
@@ -72,12 +74,20 @@ def assemble_master_graph(
     memory_committer: Optional[MemoryCommitterProtocol] = None,
 ) -> CompiledStateGraph:
     services = ContainerAssemblyRegistry.run_all(sys_cfg, biz_cfg).services
-    entry_mws, exec_mws = _build_graph_middlewares(services, context_guard, approval_gate, memory_committer)
+    budget = sys_cfg.execution_budget
+    entry_mws, exec_mws = _build_graph_middlewares(
+        services,
+        context_guard,
+        approval_gate,
+        memory_committer,
+        memory_recall_top_k=budget.defaults.memory_recall_top_k,
+    )
     return build_master_agent_graph(
         **services["base_graph_deps"],
         entry_middlewares=entry_mws,
         execution_middlewares=exec_mws,
         checkpointer=checkpointer,
+        max_recovery_attempts=budget.defaults.max_recovery_attempts,
     )
 
 def assemble_dual_graphs(
@@ -90,8 +100,16 @@ def assemble_dual_graphs(
     memory_committer: Optional[MemoryCommitterProtocol] = None,
 ) -> Tuple[CompiledStateGraph, CompiledStateGraph, Optional[McpClientManager]]:
     services = ContainerAssemblyRegistry.run_all(sys_cfg, biz_cfg).services
-    entry_mws, exec_mws = _build_graph_middlewares(services, context_guard, approval_gate, memory_committer)
+    budget = sys_cfg.execution_budget
+    entry_mws, exec_mws = _build_graph_middlewares(
+        services,
+        context_guard,
+        approval_gate,
+        memory_committer,
+        memory_recall_top_k=budget.defaults.memory_recall_top_k,
+    )
     shared = dict(
+        max_recovery_attempts=budget.defaults.max_recovery_attempts,
         **services["base_graph_deps"],
         entry_middlewares=entry_mws,
         execution_middlewares=exec_mws,

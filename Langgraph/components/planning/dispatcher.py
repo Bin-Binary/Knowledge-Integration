@@ -1,206 +1,201 @@
-# components/planning/step_runner.py
+# components/planning/dispatcher.py
+# 宏观编排中枢：拓扑派发 / 检查点恢复 / 重规划；单步执行已下沉至 step_runner.py
 from __future__ import annotations
-
 import asyncio
 import logging
-import time
-from typing import Any, Dict, List, Optional
-
+from typing import Dict, List, Optional
 from components.planning.relay_handler import StepRelayGovernor
 from components.planning.step_payload import StepPayloadManager
-from components.planning.telemetry import emit_step_progress
-from infra.exceptions import ProcessCulminationRelaySignal
-from protocols import AgentResolverProtocol, BudgetAwareWorkerProtocol
-from schemas import AgentResponse, AgentStatus, RouteContext, RouteDecision
+from components.planning.step_runner import DagStepRunner
+from components.planning.telemetry import emit_plan_created, emit_planning_started, emit_replanning_started
+from infra.budget import BudgetResolution, BudgetResolver
+from infra.event_bus import AsyncEventBus
+from protocols import (
+    AgentResolverProtocol, BudgetAwarePlannerProtocol, PlannerProtocol, RuntimeMemoryProtocol,
+)
+from schemas import AgentResponse, AgentStatus, AgentStep, RouteContext, RouteDecision
 from schemas.plan import ExecutionPlan, PlanStep, StepExecutionRecord
+from schemas.planning_events import BudgetUsageTrace, TaskVerifiedSuccessEvent
 
 logger = logging.getLogger(__name__)
-_WORKER_FALLBACKS = ("local_sandbox_agent", "general_chat_agent")
 
-
-class DagStepRunner:
-    """单步执行器：封装 Worker 调用、崩溃转接力熔断、滚动重试与产物封存（不含宏观编排职责）"""
-    def __init__(
-        self,
-        *,
-        resolver: AgentResolverProtocol,
-        payload_manager: StepPayloadManager,
-        relay_governor: StepRelayGovernor,
-        max_worker_rounds: Optional[int] = None,
-    ) -> None:
+class DagTaskDispatcher:
+    """DAG 并发调度中枢：确定性拓扑派发、增量状态封存、局部重规划（单步细节交给 DagStepRunner）"""
+    def __init__(self, *, planner: PlannerProtocol, resolver: AgentResolverProtocol,
+                 runtime_memory: Optional[RuntimeMemoryProtocol] = None,
+                 event_bus: Optional[AsyncEventBus] = None, max_concurrency: int = 4,
+                 max_replans: int = 3, max_step_relays: int = 3,
+                 budget_resolver: Optional[BudgetResolver] = None) -> None:
+        self._planner = planner
         self._resolver = resolver
-        self._payload = payload_manager
-        self._relay_governor = relay_governor
-        self._max_worker_rounds = max_worker_rounds
-        self.relay_events: int = 0
-    def update_runtime(
-        self, *, relay_governor: StepRelayGovernor, max_worker_rounds: Optional[int]
-    ) -> None:
-        """相位 2 动态预算热更新：替换接力治理者并刷新单 worker 轮次上限"""
-        self._relay_governor = relay_governor
-        self._max_worker_rounds = max_worker_rounds
+        self._memory = runtime_memory
+        self._payload = StepPayloadManager(runtime_memory)
+        self._bus = event_bus
+        self._semaphore = asyncio.Semaphore(max(1, max_concurrency))
+        self._max_replans = max(0, max_replans)
+        self._max_step_relays = max(0, max_step_relays)
+        self._relay_governor = StepRelayGovernor(max_step_relays=self._max_step_relays)
+        self._step_runner = DagStepRunner(resolver=resolver, payload_manager=self._payload,
+                                          relay_governor=self._relay_governor)
+        self._budget = budget_resolver
+        self._active_budget: Optional[BudgetResolution] = None
     @staticmethod
-    def resolve_worker_id(requested_id: str, active_ids: List[str]) -> str:
-        """执行器 ID 兜底解析：本地沙箱 -> 通用对话 -> 首个可用"""
-        if requested_id in active_ids:
-            return requested_id
-        for fallback in _WORKER_FALLBACKS:
-            if fallback in active_ids:
-                return fallback
-        return active_ids[0]
-    def apply_worker_budget(self, worker: Any) -> None:
-        """D14 相位 2：把本轮解析出的轮次预算注入支持该协议的执行器（不支持的静默跳过）"""
-        if self._max_worker_rounds is None or not isinstance(worker, BudgetAwareWorkerProtocol):
+    def _synthesize_answer(goal: str, steps: List[AgentStep]) -> str:
+        if len(steps) == 1:
+            return steps[0].observation
+        body = "\n".join(f"- **{s.thought}** (`{s.action}`): {s.observation}" for s in steps)
+        return f"已完成目标「{goal}」的全部子任务：\n\n{body}"
+    def _intent_of(self, decision: RouteDecision) -> str:
+        """粗键信号唯一来源（D12 相位 1）：RouteDecision.params['intent']"""
+        return str(decision.params.get("intent", "") or "")
+    def _apply_phase_one_budget(self, intent: str) -> Optional[BudgetResolution]:
+        """相位 1：plan 尚不存在，只解析粗键，用于收紧 planner 探测轮次并告知并发容量（D14）"""
+        if self._budget is None:
+            return None
+        resolution = self._budget.resolve_for_intent(intent)
+        if isinstance(self._planner, BudgetAwarePlannerProtocol):
+            self._planner.apply_budget(
+                max_rounds=int(resolution.value("max_probe_rounds", resolution.max_rounds)),
+                max_concurrency=resolution.max_concurrency,
+                max_probe_obs_chars=int(resolution.allocations.get("max_probe_obs_chars", 0) or 0) or None,
+                max_context_bytes=int(resolution.allocations.get("max_context_bytes", 0) or 0) or None,
+            )
+        return resolution
+    def _apply_phase_two_budget(self, intent: str,
+                                plan: ExecutionPlan) -> Optional[BudgetResolution]:
+        """相位 2：细键 + 结构派生复杂度，并发/接力/重规划按解析结果即时生效（D14 / D16）"""
+        if self._budget is None:
+            return None
+        resolution = self._budget.resolve_for_plan(intent=intent, plan=plan)
+        self._active_budget = resolution
+        self._semaphore = asyncio.Semaphore(max(1, resolution.max_concurrency))
+        self._max_replans, self._max_step_relays = max(0, resolution.max_replans), max(0, resolution.max_step_relays)
+        self._relay_governor = StepRelayGovernor(max_step_relays=self._max_step_relays)
+        self._step_runner.update_runtime(relay_governor=self._relay_governor,
+                                         max_worker_rounds=self._worker_rounds(resolution))
+        return resolution
+    def _worker_rounds(self, resolution: BudgetResolution) -> int:
+        """18 项业务键优先：max_worker_rounds 缺省回退 legacy max_rounds 与静态复杂度表"""
+        return int(resolution.value("max_worker_rounds", resolution.max_rounds))
+    def _apply_worker_budget(self, worker) -> None:
+        """向后兼容入口：相位 2 预算注入（单步执行内部已自动注入，此处仅保留旧调用路径）"""
+        if self._active_budget is None:
             return
-        try:
-            worker.apply_budget(max_rounds=self._max_worker_rounds)
-        except Exception as exc:
-            logger.warning(
-                "[DagStepRunner] 执行器 %s 注入轮次预算失败（保持静态档位）: %s",
-                getattr(worker, "agent_id", "unknown"),
-                exc,
-            )
-    @staticmethod
-    async def _run_with_crash_relay(
-        worker: Any, current_ctx: RouteContext, step_dec: RouteDecision, worker_id: str
-    ) -> AgentResponse:
-        """执行 worker 并将崩溃/失败统一转为接力熔断信号，确保 culminate_process 路径永不丢失"""
-        try:
-            resp = await worker.run(current_ctx, step_dec)
-            if resp.status == AgentStatus.FAILED:
-                raise ProcessCulminationRelaySignal(
-                    branch_name=worker_id,
-                    trigger="ENTROPIC_FRICTION",
-                    culminated_at=time.time(),
-                    imprint_legacy={
-                        "forced_handover_summary": resp.error_message or "执行异常崩溃"
-                    },
-                    risk_profile="PARAMETRIC_DYNAMIC",
-                )
-            return resp
-        except ProcessCulminationRelaySignal:
-            raise
-        except Exception as exc:
-            if type(exc).__name__ in ("GraphInterrupt", "Interrupt"):
-                raise
-            raise ProcessCulminationRelaySignal(
-                branch_name=worker_id,
-                trigger="ENTROPIC_FRICTION",
-                culminated_at=time.time(),
-                imprint_legacy={"forced_handover_summary": str(exc)},
-                risk_profile="PARAMETRIC_DYNAMIC",
-            ) from exc
-    async def _run_until_converged(
-        self,
-        *,
-        plan: ExecutionPlan,
-        step: PlanStep,
-        status_map: Dict[int, str],
-        base_step_ctx: RouteContext,
-        base_session_id: str,
-        worker: Any,
-        worker_id: str,
-        step_dec: RouteDecision,
-        abort_event: asyncio.Event,
-    ) -> str:
-        """滚动接力循环：捕获接力熔断信号后换干净上下文继续，直至某一棒正常收敛"""
-        relay_count = 0
-        current_ctx = base_step_ctx
-        relay_history: List[str] = []
-        while True:
-            if abort_event.is_set():
-                logger.info("[DagStepRunner] 收到批次中止信号，终止 Step #%d 后续接力 (已跑 %d 棒)",
-                            step.step_id, relay_count)
-                raise asyncio.CancelledError(f"Step #{step.step_id} 因批次 abort 信号提前终止")
+        self._step_runner.update_runtime(relay_governor=self._relay_governor,
+                                         max_worker_rounds=self._worker_rounds(self._active_budget))
+        self._step_runner.apply_worker_budget(worker)
+    def _budget_trace(self, resolution: Optional[BudgetResolution],
+                      replan_count: int) -> Optional[BudgetUsageTrace]:
+        """打包本次任务的预算快照与实际消耗（D5 反思输入：纯数值，可离线确定性聚合）"""
+        if resolution is None:
+            return None
+        return BudgetUsageTrace(
+            task_type=resolution.task_type, intent=resolution.intent,
+            complexity=resolution.effective_complexity, max_rounds=self._worker_rounds(resolution),
+            max_step_relays=resolution.max_step_relays, max_replans=resolution.max_replans,
+            max_concurrency=resolution.max_concurrency, replans_used=replan_count,
+            relays_used=self._step_runner.relay_events, source=resolution.source,
+            card_id=resolution.card_id, policy_version=resolution.policy_version)
+    async def _run_dag_batch(self, plan: ExecutionPlan, status_map: Dict[int, str],
+                             base_context: RouteContext, base_decision: RouteDecision,
+                             active_ids: List[str], prior_completed: Optional[Dict[int, StepExecutionRecord]] = None,
+                             ) -> tuple[Dict[int, StepExecutionRecord], Optional[str], List[str]]:
+        # 继承前置批次已成功的步骤，实现重规划断点续传
+        completed, golden_refs = dict(prior_completed or {}), []
+        pending = {s.step_id: s for s in plan.steps if s.step_id not in completed}
+        error_reason: Optional[str] = None
+        abort_event = asyncio.Event()
+        for sid in completed:
+            status_map[sid] = "completed"
+        async def _dispatch(step: PlanStep) -> None:
+            nonlocal error_reason
             try:
-                resp = await self._run_with_crash_relay(worker, current_ctx, step_dec, worker_id)
-                final_text = resp.final_answer or ""
-                if relay_history:
-                    final_text = (
-                        f"【经过 {relay_count} 次滚动接力最终收敛】\n"
-                        + "\n".join(relay_history)
-                        + f"\n\n【最终棒次产出】\n{final_text}"
-                    )
-                return final_text
-            except ProcessCulminationRelaySignal as relay_sig:
-                relay_count += 1
-                if abort_event.is_set():
-                    logger.info("[DagStepRunner] 收到批次中止信号，终止 Step #%d 后续接力 (已跑 %d 棒)",
-                                step.step_id, relay_count)
-                    raise asyncio.CancelledError(f"Step #{step.step_id} 因批次 abort 信号提前终止")
-                current_ctx = self._relay_governor.prepare_next_relay(
-                    base_step_ctx=base_step_ctx,
-                    base_session_id=base_session_id,
-                    plan_version=plan.plan_version,
-                    step_id=step.step_id,
-                    relay_count=relay_count,
-                    relay_sig=relay_sig,
-                    relay_history=relay_history,
+                record = await self._step_runner.execute_step(
+                    plan=plan, step=step, status_map=status_map, base_context=base_context,
+                    base_decision=base_decision, active_ids=active_ids, completed=completed,
+                    semaphore=self._semaphore, abort_event=abort_event,
                 )
-                self.relay_events += 1
-                logger.info(
-                    "[DagStepRunner] 捕获接力熔断信号 Step #%d (%d/%d) | branch=%s | trigger=%s",
-                    step.step_id, relay_count, self._relay_governor.max_step_relays,
-                    relay_sig.branch_name, relay_sig.trigger,
-                )
-                emit_step_progress(
-                    plan, status_map, step, phase="plan_step_running",
-                    message=f"🔁 **[Step #{step.step_id}]** 触发主动止损熔断，"
-                    f"开启第 {relay_count} 棒干净上下文接力...\n",
-                )
-    async def execute_step(
-        self,
-        *,
-        plan: ExecutionPlan,
-        step: PlanStep,
-        status_map: Dict[int, str],
-        base_context: RouteContext,
-        base_decision: RouteDecision,
-        active_ids: List[str],
-        completed: Dict[int, StepExecutionRecord],
-        semaphore: asyncio.Semaphore,
-        abort_event: asyncio.Event,
-    ) -> StepExecutionRecord:
-        """在并发槽位内执行单步：抢占中止事件 -> 滚动接力 -> 封存产物 -> 落盘检查点"""
-        if abort_event.is_set():
-            raise asyncio.CancelledError()
-        worker_id = self.resolve_worker_id(step.assigned_node, active_ids)
-        worker = self._resolver.get(worker_id)
-        self.apply_worker_budget(worker)
-        base_step_ctx = self._payload.build_step_context(base_context, plan, step, completed)
-        step_dec = base_decision.model_copy(update={"target_node": worker_id})
-        async with semaphore:
-            if abort_event.is_set():
-                raise asyncio.CancelledError()
-            status_map[step.step_id] = "running"
-            emit_step_progress(
-                plan, status_map, step, phase="plan_step_running",
-                message=f"🔄 **[Step #{step.step_id}]** 派发至 `{worker_id}` 执行中...\n",
-            )
-            try:
-                final_text = await self._run_until_converged(
-                    plan=plan, step=step, status_map=status_map,
-                    base_step_ctx=base_step_ctx, base_session_id=base_context.session_id,
-                    worker=worker, worker_id=worker_id, step_dec=step_dec,
-                    abort_event=abort_event,
-                )
-                sealed = await self._payload.offload_and_seal(
-                    base_context.session_id, step, worker_id, final_text
-                )
-                # 单步完成即刻落盘检查点，支持中断/重启后断点续作
-                await self._payload.save_checkpoint(base_context.session_id, sealed)
+            except asyncio.CancelledError:
+                return
             except Exception as exc:
                 if type(exc).__name__ == "GraphInterrupt":
                     raise
-                status_map[step.step_id] = "failed"
-                emit_step_progress(
-                    plan, status_map, step, phase="plan_step_failed",
-                    message=f"❌ **[Step #{step.step_id}]** 异常: {str(exc)[:120]}\n",
-                )
-                raise
-            status_map[step.step_id] = "completed"
-            emit_step_progress(
-                plan, status_map, step, phase="plan_step_completed",
-                message=f"✅ **[Step #{step.step_id}]** 完成: {sealed.brief_summary}\n",
-            )
-            return sealed
+                if error_reason is None:
+                    error_reason = f"Step #{step.step_id} ({step.assigned_node}) 失败: {exc}"
+                abort_event.set()
+                return
+            completed[step.step_id] = record
+            golden_refs.extend(record.output_memory_refs)
+            pending.pop(step.step_id, None)
+        while pending and error_reason is None:
+            ready = [s for s in pending.values() if all(d in completed for d in s.depends_on)]
+            if not ready:
+                error_reason = "DAG 存在未满足依赖或死锁"
+                break
+            await asyncio.gather(*(_dispatch(s) for s in ready))
+        return completed, error_reason, golden_refs
+    async def _restore_state(self, context: RouteContext,
+                             plan: ExecutionPlan) -> tuple[Dict[int, StepExecutionRecord], List[AgentStep], List[str]]:
+        persisted = await self._payload.load_checkpoints(context.session_id,
+                                                        [s.step_id for s in plan.steps])
+        if persisted:
+            logger.info("[DagDispatcher] 会话 %s 恢复 %d 个检查点: %s", context.session_id,
+                        len(persisted), sorted(persisted.keys()))
+        steps = [AgentStep(step_index=i + 1, thought=f"Step #{sid} (检查点恢复)",
+                           action=rec.assigned_node, observation=rec.inline_output or rec.brief_summary)
+                 for i, (sid, rec) in enumerate(sorted(persisted.items()))]
+        refs = [ref for rec in persisted.values() for ref in rec.output_memory_refs]
+        return dict(persisted), steps, refs
+    async def execute(self, context: RouteContext, decision: RouteDecision) -> AgentResponse:
+        active_ids = [aid for aid in self._resolver.list_active_ids() if aid != "plan_solve_agent"]
+        if not active_ids:
+            return AgentResponse(status=AgentStatus.FAILED, final_answer="",
+                                 error_message="运行时无可用执行器")
+        intent = self._intent_of(decision)
+        self._step_runner.relay_events = 0
+        self._apply_phase_one_budget(intent)
+        emit_planning_started()
+        plan: ExecutionPlan = await self._planner.create_plan(context)
+        resolution = self._apply_phase_two_budget(intent, plan)
+        status_map = {s.step_id: "pending" for s in plan.steps}
+        await emit_plan_created(plan, status_map, session_id=context.session_id, runtime_memory=self._memory)
+        completed, all_steps, golden_refs = await self._restore_state(context, plan)
+        replan_count = 0
+        while True:
+            if not plan.steps:
+                return AgentResponse(status=AgentStatus.COMPLETED,
+                                     final_answer=self._synthesize_answer(context.current_input, all_steps),
+                                     steps=all_steps)
+            batch, err_reason, batch_refs = await self._run_dag_batch(
+                plan, status_map, context, decision, active_ids, prior_completed=completed)
+            golden_refs.extend(batch_refs)
+            # 仅将本批次新增完成的步骤追加到轨迹中
+            for sid in sorted(batch.keys()):
+                if sid not in completed:
+                    rec = batch[sid]
+                    completed[sid] = rec
+                    all_steps.append(AgentStep(step_index=len(all_steps) + 1, thought=f"Step #{sid}",
+                                               action=rec.assigned_node,
+                                               observation=rec.inline_output or rec.brief_summary))
+            if err_reason is None:
+                if golden_refs and self._bus is not None:
+                    await self._bus.publish(TaskVerifiedSuccessEvent(
+                        session_id=context.session_id, plan_version=plan.plan_version,
+                        task_summary=context.current_input[:160],
+                        golden_info_ids=list(dict.fromkeys(golden_refs)),
+                        budget_usage=self._budget_trace(resolution, replan_count)))
+                return AgentResponse(status=AgentStatus.COMPLETED,
+                                     final_answer=self._synthesize_answer(context.current_input, all_steps),
+                                     steps=all_steps,
+                                     metadata={"plan_version": plan.plan_version,
+                                               "golden_refs": golden_refs})
+            if replan_count >= self._max_replans:
+                return AgentResponse(status=AgentStatus.FAILED, final_answer="",
+                                     error_message=f"超出最大重规划上限 ({self._max_replans} 次): {err_reason}",
+                                     steps=all_steps)
+            replan_count += 1
+            emit_replanning_started(plan.plan_version + 1)
+            plan = await self._planner.replan(context, plan, all_steps, err_reason)
+            resolution = self._apply_phase_two_budget(intent, plan)
+            status_map = {s.step_id: "pending" for s in plan.steps}
+            await emit_plan_created(plan, status_map, session_id=context.session_id, runtime_memory=self._memory)

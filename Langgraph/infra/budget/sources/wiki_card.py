@@ -3,12 +3,13 @@
 
 纯代码取数：按确定性 artifact_id 拼路径 + 解析 front-matter 的 `key: value` 行，
 不调 LLM、不进 prompt，因此卡片数值不会成为模型的自由变量。
+预算键自动发现：除元数据外的一切数值字段都进资源袋，未知键由白名单护栏告警丢弃。
 """
 from __future__ import annotations
 
 import logging
 from pathlib import Path
-from typing import Any, Dict, Optional, Sequence
+from typing import Any, Dict, Optional, Sequence, Union
 
 from infra.budget.keys import budget_card_artifact_id
 from infra.budget.resolution import (
@@ -17,19 +18,13 @@ from infra.budget.resolution import (
     BudgetCard,
     BudgetCardSourceRegistry,
     BudgetKey,
+    sanitize_allocations,
 )
 
 logger = logging.getLogger(__name__)
 
 DEFAULT_STAGES: tuple[str, ...] = ("gold", "release", "debug")
 DEFAULT_LAYER = "information"
-
-_BUDGET_FIELD_NAMES: tuple[str, ...] = (
-    "max_rounds",
-    "max_step_relays",
-    "max_replans",
-    "max_concurrency",
-)
 
 
 def _frontmatter_lines(text: str) -> list[str]:
@@ -57,32 +52,38 @@ def parse_budget_card(text: str) -> Dict[str, str]:
     return fields
 
 
-def _int_or_none(value: Optional[str]) -> Optional[int]:
+def parse_budget_number(value: Any) -> Optional[Union[int, float]]:
+    """标量转数值：整型优先，其次浮点，非法值返回 None"""
+    if value is None or value == "":
+        return None
     try:
-        return int(value) if value not in (None, "") else None
+        return int(str(value).strip())
+    except ValueError:
+        pass
+    try:
+        return float(str(value).strip())
     except ValueError:
         return None
 
 
-def _float_or(value: Optional[str], default: float) -> float:
-    try:
-        return float(value) if value not in (None, "") else default
-    except ValueError:
-        return default
-
-
-def _to_card(artifact_id: str, stage: str, fields: Dict[str, str]) -> Optional[BudgetCard]:
-    if not any(name in fields for name in _BUDGET_FIELD_NAMES):
-        logger.debug("[BudgetWikiCard] 卡 '%s' 无预算数值字段，视为无效卡", artifact_id)
+def _to_card(
+    artifact_id: str,
+    fields: Dict[str, str],
+    allowed_keys: Optional[Sequence[str]] = None,
+) -> Optional[BudgetCard]:
+    allocations = sanitize_allocations(
+        {key: parse_budget_number(value) for key, value in fields.items()},
+        allowed_keys,
+        origin=artifact_id,
+    )
+    if not allocations:
+        logger.debug("[BudgetWikiCard] 卡 '%s' 无可用预算数值字段，视为无效卡", artifact_id)
         return None
     return BudgetCard(
         card_id=artifact_id,
-        max_rounds=_int_or_none(fields.get("max_rounds")),
-        max_step_relays=_int_or_none(fields.get("max_step_relays")),
-        max_replans=_int_or_none(fields.get("max_replans")),
-        max_concurrency=_int_or_none(fields.get("max_concurrency")),
-        confidence=_float_or(fields.get("confidence"), 0.0),
-        sample_size=_int_or_none(fields.get("sample_size")) or 0,
+        allocations=allocations,
+        confidence=float(parse_budget_number(fields.get("confidence")) or 0.0),
+        sample_size=int(parse_budget_number(fields.get("sample_size")) or 0),
         policy_version=fields.get("policy_version") or None,
     )
 
@@ -90,16 +91,21 @@ def _to_card(artifact_id: str, stage: str, fields: Dict[str, str]) -> Optional[B
 class WikiBudgetCardSource:
     """按成熟度优先级（gold > release > debug）命中首张有效卡"""
 
+    level = LEVEL_FINE
+    requires_gate = True
+
     def __init__(
         self,
         vault_root: Optional[str] = None,
         *,
         stages: Sequence[str] = DEFAULT_STAGES,
         layer: str = DEFAULT_LAYER,
+        allowed_keys: Optional[Sequence[str]] = None,
     ) -> None:
         self._vault_root = Path(vault_root).expanduser() if vault_root else None
         self._stages = tuple(stages)
         self._layer = layer
+        self._allowed_keys = list(allowed_keys) if allowed_keys else None
 
     def lookup(self, key: BudgetKey) -> Optional[BudgetCard]:
         if self._vault_root is None:
@@ -114,7 +120,7 @@ class WikiBudgetCardSource:
             except OSError as exc:
                 logger.warning("[BudgetWikiCard] 读取卡片失败 %s: %s", path, exc)
                 continue
-            card = _to_card(artifact_id, stage, parse_budget_card(text))
+            card = _to_card(artifact_id, parse_budget_card(text), self._allowed_keys)
             if card is not None:
                 logger.debug("[BudgetWikiCard] 命中 %s/%s", stage, artifact_id)
                 return card
@@ -126,8 +132,11 @@ def _build_wiki_fine(
     vault_root: Optional[str] = None,
     stages: Optional[Sequence[str]] = None,
     layer: str = DEFAULT_LAYER,
+    allowed_keys: Optional[Sequence[str]] = None,
 ) -> WikiBudgetCardSource:
-    return WikiBudgetCardSource(vault_root, stages=stages or DEFAULT_STAGES, layer=layer)
+    return WikiBudgetCardSource(
+        vault_root, stages=stages or DEFAULT_STAGES, layer=layer, allowed_keys=allowed_keys
+    )
 
 
 @BudgetCardSourceRegistry.register("wiki_coarse", level=LEVEL_COARSE)
@@ -135,8 +144,11 @@ def _build_wiki_coarse(
     vault_root: Optional[str] = None,
     stages: Optional[Sequence[str]] = None,
     layer: str = DEFAULT_LAYER,
+    allowed_keys: Optional[Sequence[str]] = None,
 ) -> WikiBudgetCardSource:
-    return WikiBudgetCardSource(vault_root, stages=stages or DEFAULT_STAGES, layer=layer)
+    return WikiBudgetCardSource(
+        vault_root, stages=stages or DEFAULT_STAGES, layer=layer, allowed_keys=allowed_keys
+    )
 
 
-__all__ = ["WikiBudgetCardSource", "parse_budget_card"]
+__all__ = ["WikiBudgetCardSource", "parse_budget_card", "parse_budget_number"]

@@ -8,7 +8,14 @@ from schemas.plan import ExecutionPlan
 class BudgetAwarePlannerProtocol(Protocol):
     """可选能力协议（D14 相位 1）：接受粗键预算，只收紧不放开"""
 
-    def apply_budget(self, *, max_rounds: int, max_concurrency: Optional[int] = None) -> None:
+    def apply_budget(
+        self,
+        *,
+        max_rounds: int,
+        max_concurrency: Optional[int] = None,
+        max_probe_obs_chars: Optional[int] = None,
+        max_context_bytes: Optional[int] = None,
+    ) -> None:
         ...
 
 @runtime_checkable
