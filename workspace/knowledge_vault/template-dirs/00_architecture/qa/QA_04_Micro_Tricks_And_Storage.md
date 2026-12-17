@@ -363,3 +363,16 @@ Q_22：在 LangChain 适配器与本地正则清洗切面中，如何规避列�
   * ✅ **正例（Best Practice）**：空批次显式抛出 `PlanPendingEmptyError`；`_run_until_converged` 每棒前卫语句校验 `abort_event.is_set()` 立即取消；硬熔断时合并 `extract_imprint_from_messages(raw_msgs)` 与历史快照生成完整防重读/防覆写交接单。（核心收益：消除假完成与 50% 无效空转时间，大幅降低重复读与重写税）。
 
 ---
+### Q_NEW：在日志前置清洗与声明式规则配置加载中，如何防止重叠报错窗口重复扫描、多规则属性覆盖丢失以及人为改坏正则词典？
+* **归属档案**：[[QA_04_Micro_Tricks_And_Storage]]（精细粒度）
+* **核心疑惑**：超长日志中密集报错会导致相邻上下文窗口大量重叠；单条日志同时命中多个上下文修饰词时 `Core` 属性容易互相覆盖丢失；人工维护多文件 YAML 词典极易引入跨类正则冲突或死循环依赖。
+* **核心释义**：锚点滑窗区间合并与构造期形式化约束校验（Anchor-Window Interval Merging & Load-Time Formal Invariant Enforcement）是指通过区间合并去重、按条件特异性升序累加覆盖，以及在配置构造期执行正交性与 DAG 环路检测的防御性编码技巧。
+* **核心答案**：1）**防重叠重复扫描**：以 `(ERROR|FAILED|Exception)` 为锚点截取 `±10` 行闭区间后，按起始行排序执行**区间合并（Interval Merging）**，按自然时序输出去重行并保留原始 1-based 行号（无锚点时回退全量扫描防漏报）；2）**防 Core 属性丢失**：匹配 `ConvergenceRule` 时，先加载默认兜底规则，再将所有命中的特化规则按 `len(low_token_patterns)` **升序逐条执行 `merged.update(...)`**，而非仅取单条最长规则；3）**防配置腐化**：在 `FaultTaxonomyConfig` 构造期执行 C1–C12 静态校验（跨类指纹单射唯一性、强弱词与噪声集互斥、预编译正则合法性、DFS 三色标记检测 `relations` DAG 无环），非法配置启动即 Fail-Fast 拦截。
+* **真实正反例对比**：
+  * ❌ **反例（Anti-Pattern）**：对每个 `ERROR` 独立截取上下 10 行直接拼接导致密集报错时文本膨胀十倍；`ConvergenceRule` 只取 `max(len)` 单条规则导致同时命中 `x86` 和 `tool_links` 时丢失其一；加载配置时不校验正则重叠与因果环路。（死穴：正则匹配重复空转、根因画像字段残缺、运行时陷入死循环或歧义冲突）。
+  * ✅ **正例（Best Practice）**：先执行闭区间排序合并再做预编译正则扫描；`Core` 填槽按特异性升序逐条 `update` 叠加；配置模型构造期强制执行 C1–C12 形式化不变量校验。（核心收益：输入窗口紧凑无冗余、多维属性完整保留、配置错误 100% 拦截在上线前）。
+* **压缩词**：
+  * 问题描述：`重叠错误窗口冗余扫描 (Overlapping Window Redundancy)` 、 `多规则单条覆盖丢失 (Single-Best Rule Override Loss)` 、 `词典配置隐式腐化 (Taxonomy Config Drift)`
+  * 核心答案：`错误锚点滑窗区间合并 (Anchor-Window Interval Merging)` 、 `特异性升序累加覆盖 (Specificity-Ordered Incremental Update)` 、 `构造期形式化不变量校验 (Load-Time Formal Invariant Check)`
+
+---
