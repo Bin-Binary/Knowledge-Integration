@@ -54,7 +54,10 @@ def build_dag_planner_system_prompt(
         "  ✅ **正确模式**：1→2，然后 3/4/5 并行（共享 depends_on=[2]），再 6/7 并行（depends_on=[3,4,5]），8 汇总（depends_on=[6,7]）\n"
         "4. **落盘闭环完整性**：凡是要求生成/构建/更新代码、配置或知识库文档的目标，必须在调研步骤之后规划对应的 "
         "`workspace_builder` 并行落盘步骤执行物理落盘，严禁只规划只读步骤就结束（仅在需要生成全局总览索引时，才在最后加 1 个轻量汇总步骤）；\n"
-        "5. **零重复调研**：每个只读步骤负责明确的独立模块边界，一次性核验准确并写入工作记忆，严禁规划“初探”+“复核”两轮重复全量扫描。"
+        "5. **零重复调研**：每个只读步骤负责明确的独立模块边界，一次性核验准确并写入工作记忆，严禁规划“初探”+“复核”两轮重复全量扫描。\n"
+        "6. **收口原子性**：全局索引更新、覆盖率统计、链接一致性终检（backlink audit）与最终汇总报告，"
+        "必须收敛在末尾的串行终检收口步骤（显式依赖所有前置生成步骤）中原子完成，"
+        "严禁在并行中间步骤输出中途快照作为最终状态。"
     )
 
 
@@ -64,12 +67,14 @@ def build_replan_user_prompt(
     completed_lines: Sequence[str],
     error_reason: str,
     rag_context: Optional[str] = None,
+    next_step_id: int = 1,
 ) -> str:
     """构造重规划用户提示词（纯函数，保持原有段落顺序与措辞）"""
     prompt_parts = [
         f"【用户总体目标】\n{goal}",
         f"【已完成步骤基线】\n{chr(10).join(list(completed_lines)) or '无'}",
         f"【异常反馈（请塑性校准，仅生成剩余未完成步骤的新 DAG，注意保留最终 `workspace_builder` 落盘汇聚节点）】\n{error_reason}",
+        f"【step_id 约束】新生成计划的 `step_id` 必须从 {next_step_id} 开始连续递增，严禁复用任何历史已分配的步骤编号。",
     ]
     if rag_context:
         prompt_parts.append(f"【前置知识库与规程参考】\n{rag_context}")
@@ -101,10 +106,71 @@ def build_linear_chain_reject_prompt(*, width: int, step_count: int, max_concurr
     )
 
 
+_EXPIRED_IMPRINT_WARNING = "[印记时效已过期，禁止采信旧记忆，必须重新核验工作区实际文件]"
+
+
+def build_relay_handover_prompt(
+    *,
+    base_input: str,
+    relay_count: int,
+    max_relays: int,
+    branch_name: str,
+    trigger: str,
+    imprint_json: str,
+    is_expired: bool,
+    written_files: Sequence[str] = (),
+    read_files: Sequence[str] = (),
+    remaining_todos: Sequence[str] = (),
+) -> str:
+    """构造单步滚动接力交接单提示词（纯函数模板，含防重读/防覆写三区块）"""
+    if is_expired:
+        return (
+            f"{base_input}\n\n"
+            f"【单步滚动接力通知 (第 {relay_count}/{max_relays} 棒)】\n"
+            f"前置执行分支 `{branch_name}` 因 `{trigger}` 已主动阶段性交卷，"
+            f"但其阶段印记已超出时效墙（仅供定位线索，严禁直接采信）：\n"
+            f"```json\n{imprint_json}\n```\n"
+            f"**强制指令：**\n"
+            f"1. {_EXPIRED_IMPRINT_WARNING}\n"
+            f"2. 请立即通过 `ls` / `glob` / `read_file` 重新核验工作区实际文件后，"
+            f"再继续完成剩余未竟工作。"
+        )
+    written_section = (
+        "\n".join(f"  - {f}" for f in written_files)
+        if written_files
+        else "（前置印记未列明已落盘文件，请从印记 JSON 中提取）"
+    )
+    read_section = (
+        "\n".join(f"  - {f}" for f in read_files)
+        if read_files
+        else "（前置印记未列明已读取文件，请从印记 JSON 中提取，严禁重复读取已分析过的文件）"
+    )
+    todo_section = (
+        "\n".join(f"  - {t}" for t in remaining_todos)
+        if remaining_todos
+        else "（无显式待办清单，请从印记 JSON 中推断剩余工作）"
+    )
+    return (
+        f"{base_input}\n\n"
+        f"【单步滚动接力通知 (第 {relay_count}/{max_relays} 棒)】\n"
+        f"前置执行分支 `{branch_name}` 因 `{trigger}` 已主动阶段性交卷，"
+        f"以下为已通过时效校验的阶段印记（包含已完成成果与待办清单）：\n"
+        f"```json\n{imprint_json}\n```\n"
+        f"**强制指令：**\n"
+        f"1. **已落盘文件（严禁重复 `write_file` 覆写，仅必要时用 `edit_file` 增量修补）：**\n"
+        f"{written_section}\n"
+        f"2. **已读取分析文件（严禁重复 `read_file` 或 `ls` 全盘重扫）：**\n"
+        f"{read_section}\n"
+        f"3. **剩余待办清单：**\n"
+        f"{todo_section}"
+    )
+
+
 __all__ = [
     "build_dag_planner_system_prompt",
     "build_replan_user_prompt",
     "build_plan_submit_protocol_prompt",
     "build_probe_exhausted_prompt",
     "build_linear_chain_reject_prompt",
+    "build_relay_handover_prompt",
 ]
