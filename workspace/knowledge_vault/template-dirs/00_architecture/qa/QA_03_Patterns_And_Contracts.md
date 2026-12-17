@@ -396,3 +396,13 @@ stage: gold
   * ✅ **正例（Best Practice）**：在 infra/llm/protocols.py 的 ModelRecoveryContext 中定义显式可选契约字段 schema、primary_model 与 structured_kwargs，由 ResilientChatModel.with_structured_output 在构建 _ResilientRunnable 时规范传入。（核心收益：契约边界清晰类型安全，非结构化场景保持 None 零开销，结构化降级策略可直接基于 ctx.primary_model 与 ctx.schema 合法构建子链路）。
 	
 ---
+### Q_NEW：在修补调度层边界缺陷时，如何在“保持核心文件零膨胀”、“贫血模型”与“异常内聚”原则下重构代码？
+* **归属档案**：[[QA_03_Patterns_And_Contracts]]（细粒度）
+* **核心疑惑**：面对重规划 ID 冲突、接力交接单缺失等调度层缺陷，如果直接在 `dispatcher.py`、`dag_planner.py`、`relay_handler.py` 中堆积补丁函数或引入新的充血模型方法，会导致核心编排文件急剧膨胀且破坏既有契约边界，应如何克制地设计重构方案？
+* **核心释义**：零膨胀原位收敛与模板剥离（Zero-Bloat In-Place Convergence & Template Extraction）是指在维护贫血数据契约与局部异常边界的前提下，通过“源头参数约束替代图重映射算法”、“长提示词文案下沉至 `prompts.py`”以及“卫语句原位替换”来消化变更的设计模式。
+* **核心答案**：首先，`schemas/plan.py` 严格保持纯贫血数据契约，局部异常 `PlanPendingEmptyError` 直接内聚在 `components/planning/dispatcher.py` 顶部而不污染全局 `infra/exceptions.py`；其次，不编写事后图重映射算法，而是通过 `build_replan_user_prompt(..., next_step_id=max_prev_id + 1)` 从源头约束模型分配单调递增的 `step_id`；最后，将 `relay_handler.py` 中原本臃肿的提示词拼装逻辑剥离至 `components/planning/prompts.py` 的 `build_relay_handover_prompt` 纯模板函数中，使 `relay_handler.py` 仅保留时效校验与状态流转，实现代码行数净减。
+* **真实正反例对比**：
+  * ❌ **反例（Anti-Pattern）**：在 `ExecutionPlan` Schema 中添加业务方法变成充血模型、把局部调度异常丢进全局 `infra/exceptions.py`、在 `dag_planner.py` 里写几十行图节点 ID 偏移算法，或在 `relay_handler.py` 中堆砌大段 f-string 拼装交接单。（死穴：契约边界混杂、全局异常空间污染、核心调度类膨胀为大泥球）。
+  * ✅ **正例（Best Practice）**：局部异常就地内聚、Prompt 模板统一收口 `prompts.py`、重规划 ID 通过提示词参数源头约束，调度文件仅增加 3~8 行原位卫语句。（核心收益：核心文件零膨胀，完整保留单文件 200 行以内的高内聚架构美感）。
+
+---
