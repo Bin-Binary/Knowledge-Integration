@@ -5,6 +5,7 @@ from __future__ import annotations
 
 TRUNCATION_NUDGE_PROMPT = (
     "[SYSTEM] 上一轮输出因长度上限被截断，请精简单次参数后继续调用工具完成剩余动作。"
+    "单轮累计写入请控制在 16KB（约 1~2 个文件）以内，超长文件请先写骨架再用 `edit_file` 分段追加。"
 )
 
 
