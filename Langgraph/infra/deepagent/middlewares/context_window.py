@@ -148,9 +148,15 @@ class DeepAgentContextWindowMiddleware(AgentMiddleware):
             hard_stop = HumanMessage(content=build_hard_stop_prompt(current_round, max_rounds))
             stop_resp = await handler(request.override(messages=[*compacted_msgs, hard_stop], tools=[]))
             handover_text = str(getattr(self._extract_last_ai_message(stop_resp), "content", "") or "").strip()
+            raw_imprint = extract_imprint_from_messages(raw_msgs)
+            prev_event = LAST_EVENT_VAR.get()
+            prev_written = list(getattr(prev_event, "claimed_written_files", ()) or ())
+            prev_read = list((getattr(prev_event, "imprint_legacy", None) or {}).get("read_files", []))
             imprint_legacy: Dict[str, Any] = {
                 "forced_handover_summary": handover_text or "到达轮次上限强制交接，请结合已有记忆与磁盘文件继续推进剩余任务。",
-                "verified_files": list(getattr(LAST_EVENT_VAR.get(), "claimed_written_files", ()) or ())}
+                "verified_files": list(dict.fromkeys([*prev_written, *raw_imprint["claimed_written_files"]])),
+                "read_files": list(dict.fromkeys([*prev_read, *raw_imprint["read_files"]])),
+            }
             raise ProcessCulminationRelaySignal(
                 branch_name=self._worker_name, trigger="TEMPORAL_TIMEOUT", culminated_at=time.time(),
                 imprint_legacy=imprint_legacy, risk_profile="PARAMETRIC_DYNAMIC")
