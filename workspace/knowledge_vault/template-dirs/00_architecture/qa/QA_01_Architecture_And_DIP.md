@@ -362,4 +362,16 @@ stage: gold
   * ✅ **正例（Best Practice）**：在 `compaction.py` 的 `estimate_message_bytes` 中直接累加 `len(text.encode("utf-8"))` 与 `tool_calls` JSON 序列化字节数，配合 `max_context_bytes=32768` 进行控熵剪切，并仅通过提示词约束单轮 `write_file` 控制在 16KB 以内。（核心收益：O(1) 零依赖高性能计算，将 HTTP 400 报错从 5 次降至 0 次）。
 
 ---
+### Q_NEW：在构建可演进的日志故障分诊系统时，如何划分“同步确定性内核”与“异步自演进闭环”的物理边界以防止领域包污染？
+* **归属档案**：[[QA_01_Architecture_And_DIP]]（粗粒度）
+* **核心疑惑**：日志分诊系统既需要毫秒级的确定性正则/图匹配，又需要在线 LLM 兜底和离线受控环境实战校验来自动扩充新故障大类，若把存储落盘、规划代理和沙盒执行逻辑全塞进分诊组件包中，会导致组件重度耦合主系统、丧失独立复用能力。
+* **核心释义**：无状态内核与外部委托隔离（Stateless Core & External Delegation Isolation）是指将领域执行包设计为纯内存态、零外部业务依赖的确定性推理内核，并通过依赖倒置协议将存储落盘与重型离线验证任务委托给宿主系统的架构原则。
+* **核心答案**：采用三层物理隔离架构：1）`components/incident_triage/` 保持彻底无状态（Stateless）与物理零耦合，不硬编码任何具体 `problem_type` 枚举，仅接收外部注入的只读词典并执行形式化校验与匹配；2）宿主数据目录 `corpora/` 实行读写物理隔离，`10_inbox/` 作为所有新故障类型的唯一演进入口，`20_wiki/` 作为聚合只读权威词典；3）通过 `TriageEvolutionBridgeProtocol` 将在线低置信提案落盘（生命周期 1）与离线问题驱动实战校验（生命周期 2）委托给宿主适配器与外部知识库引擎（`internal_knowledge`），使分诊内核零外部依赖即可闭环运行。
+* **真实正反例对比**：
+  * ❌ **反例（Anti-Pattern）**：在 `components/incident_triage/` 内部直接 `import` 主系统的 `internal_knowledge` 或 `plan_solve_agent`，并在内核代码中硬编码故障类型列表与文件写入路径。（死穴：领域包与宿主系统紧耦合无法独立分发，且线上分诊主链路面临配置并发写冲突风险）。
+  * ✅ **正例（Best Practice）**：在 `contracts.py` 中定义 `@runtime_checkable` 桥接协议 `TriageEvolutionBridgeProtocol`，外部未注入时插件自动 No-Op 无害跳过；离线实战校验由宿主适配器封装为 `PipelineEnvelope(problem=...)` 委托给外部知识库引擎执行。（核心收益：分诊包 100% 物理零耦合独立闭环，同时无缝复用主系统知识图谱的沉淀与晋升红利）。
+* **压缩词**：
+  * 问题描述：`领域包宿主耦合 (Host-Package Coupling)` 、 `在线读写状态污染 (Online Read-Write Contention)`
+  * 核心答案：`无状态确定性内核 (Stateless Deterministic Core)` 、 `依赖倒置桥接协议 (DIP Bridge Protocol)` 、 `异步任务委托模式 (Async Task Delegation)`
 
+---
