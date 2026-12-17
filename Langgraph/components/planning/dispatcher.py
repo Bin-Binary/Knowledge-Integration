@@ -19,6 +19,11 @@ from schemas.planning_events import BudgetUsageTrace, TaskVerifiedSuccessEvent
 
 logger = logging.getLogger(__name__)
 
+
+class PlanPendingEmptyError(RuntimeError):
+    """计划步骤非空但待执行集合为空（疑似跨版本 step_id 冲突）"""
+
+
 class DagTaskDispatcher:
     """DAG 并发调度中枢：确定性拓扑派发、增量状态封存、局部重规划（单步细节交给 DagStepRunner）"""
     def __init__(self, *, planner: PlannerProtocol, resolver: AgentResolverProtocol,
@@ -100,6 +105,9 @@ class DagTaskDispatcher:
         abort_event = asyncio.Event()
         for sid in completed:
             status_map[sid] = "completed"
+        if plan.steps and not pending:
+            raise PlanPendingEmptyError(
+                f"Plan v{plan.plan_version} 包含 {len(plan.steps)} 步但 pending 为空（疑似 step_id 冲突）")
         async def _dispatch(step: PlanStep) -> None:
             nonlocal error_reason
             try:
@@ -131,9 +139,8 @@ class DagTaskDispatcher:
                              plan: ExecutionPlan) -> tuple[Dict[int, StepExecutionRecord], List[AgentStep], List[str]]:
         persisted = await self._payload.load_checkpoints(context.session_id,
                                                         [s.step_id for s in plan.steps])
-        if persisted:
-            logger.info("[DagDispatcher] 会话 %s 恢复 %d 个检查点: %s", context.session_id,
-                        len(persisted), sorted(persisted.keys()))
+        logger.info("[DagDispatcher] 会话 %s 检查点扫描完成: 计划共 %d 步，磁盘命中恢复 %d 步 %s",
+                    context.session_id, len(plan.steps), len(persisted), sorted(persisted.keys()))
         steps = [AgentStep(step_index=i + 1, thought=f"Step #{sid} (检查点恢复)",
                            action=rec.assigned_node, observation=rec.inline_output or rec.brief_summary)
                  for i, (sid, rec) in enumerate(sorted(persisted.items()))]
@@ -159,8 +166,12 @@ class DagTaskDispatcher:
                 return AgentResponse(status=AgentStatus.COMPLETED,
                                      final_answer=self._synthesize_answer(context.current_input, all_steps),
                                      steps=all_steps)
-            batch, err_reason, batch_refs = await self._run_dag_batch(
-                plan, status_map, context, decision, active_ids, prior_completed=completed)
+            try:
+                batch, err_reason, batch_refs = await self._run_dag_batch(
+                    plan, status_map, context, decision, active_ids, prior_completed=completed)
+            except PlanPendingEmptyError as exc:
+                err_reason = str(exc)
+                batch, batch_refs = {}, []
             golden_refs.extend(batch_refs)
             # 仅将本批次新增完成的步骤追加到轨迹中
             for sid in sorted(batch.keys()):
