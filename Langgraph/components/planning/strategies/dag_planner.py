@@ -160,11 +160,13 @@ class CyberneticDagPlanner(PlannerProtocol):
         error_reason: str,
     ) -> ExecutionPlan:
         done_lines = [f"- {s.thought} ({s.action}): {s.observation}" for s in completed_steps]
+        next_step_id = max((s.step_id for s in original_plan.steps), default=0) + 1
         user_prompt = build_replan_user_prompt(
             goal=original_plan.goal,
             completed_lines=done_lines,
             error_reason=error_reason,
             rag_context=context.rag_context,
+            next_step_id=next_step_id,
         )
         new_plan = await self._generate_plan(user_prompt, allow_tools=False)
         return new_plan.model_copy(
