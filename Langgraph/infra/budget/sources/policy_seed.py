@@ -68,6 +68,11 @@ class PolicySeedSource:
         entry = self._entries.get((key.task_type, key.complexity))
         if entry is None:
             entry = self._entries.get((key.intent, key.complexity))
+        if entry is None and key.task_type == key.intent:
+            for fallback_comp in ("high", "medium", "low"):
+                entry = self._entries.get((key.intent, fallback_comp))
+                if entry is not None:
+                    break
         if entry is None:
             return None
         return BudgetCard(
