@@ -13,9 +13,9 @@
 * **[[QA_04_Micro_Tricks_And_Storage]]（精细粒度）**：微观代码技巧、特定算法（如哈希/并查集）、序列化/存储格式（Markdown/Pydantic 校验）、防呆与边界防御细节。
 
 2. QA 输出格式规范
-必须使用三级标题 `### Q<X>：<问题核心标题>` 开头（若未知当前最大编号，暂用 `Q_NEW` 占位），以下为markdown格式输出示例(禁止将示例作为答案输出)：
+必须使用三级标题 `### Q<X>：<问题核心标题>` 开头（若未知当前最大编号，暂用 `Q_NEW` 占位）；输出可直接分段复制的markdown原格式(不要网页渲染)的内容；以下为markdown格式输出示例(禁止将示例作为答案输出)：
 
-```
+```markdown
 ### Q_NEW：在 Pydantic 动态拆解（create_model）与底层流式聚合过程中，如何避免消息列表原地污染及参数透传导致的网关校验报错？
 * **归属档案**：[[QA_04_Micro_Tricks_And_Storage]]（精细粒度）
 * **核心疑惑**：降级并发请求多个分片时，若直接修改 ctx.messages 或原样透传 response_format、include_raw 等参数给 primary_model.astream，会导致各并发分片提示词互相污染或触发网关层二次校验拦截。
@@ -24,6 +24,9 @@
 * **真实正反例对比**：
   * ❌ **反例（Anti-Pattern）**：在 _generate_chunk_items 中直接对 ctx.messages[-1]["content"] += instruction 进行原地修改，且直接将 **ctx.kwargs 透传给 ctx.primary_model.astream(final_msgs, **ctx.kwargs)。（死穴：并发协程间提示词相互串扰导致后一批次看到前一批次的指令，且 response_format 透传给 astream 会导致网关直接拒绝或触发不支持的参数报错）。
   * ✅ **正例（Best Practice）**：通过 append_instruction_to_messages 对 messages 进行深拷贝并使用 model_copy(update=...) 安全追加指令；在 _stream_and_parse 中通过集合排除 ("response_format", "method", "include_raw") 构造 safe_kwargs 后再调用 astream，最后交由 try_heal_structured_output 完成本地剥离与反序列化。（核心收益：并发批次间完全隔离无副作用，彻底绕过网关层服务端校验阻断）。
- 
+* **压缩词**:
+  * 问题描述：{}
+  * 核心答案: {}
 ---
+
 ```
