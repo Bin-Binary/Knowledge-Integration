@@ -439,4 +439,17 @@ stage: gold
   * ✅ **正例（Best Practice）**：保持 `BudgetResolver` 零改动，在 `PolicySeedSource.lookup` 责任链节点内部自治实现粗键复杂度降级（当 `(intent, complexity)` 未命中且 `task_type == intent` 时，按 `("high", "medium", "low")` 顺序回退匹配该意图已有的种子卡）。（核心收益：符合责任链自治原则，规划期即可精准命中 `level_2` 策略参数）。
 
 ---
+### Q_NEW：当日志同时命中多个故障大类（级联报错）或仅命中通用噪声词时，如何设计兼顾确定性与容错性的多级路由消歧策略？
+* **归属档案**：[[QA_02_Registry_And_Routing]]（中观粒度）
+* **核心疑惑**：单条构建日志常同时包含上游根因（如 OOM 强杀、依赖缺失）与下游派生报错（如编译/链接失败），纯靠 LLM 猜测跨模块因果链极易产生幻觉；而遇到 `Timeout`、`exit 137` 等多义噪声时直接走 LLM 又会导致高昂的延迟与成本。
+* **核心释义**：双路正则激活与 DAG 拓扑剪枝路由（Dual-Track Regex Activation & DAG Topology Pruning）是指通过“高区分度指纹单射直达 → 有向无环图上游根因剪枝 → 局部滑窗共现降级 → 未知切片在线兜底”的四级确定性路由链机制。
+* **核心答案**：将轻量 FrameNet 思想落地为四级路由状态机：1）双路扫描错误切片，若仅命中单一 `problem_type` 的高区分度指纹，直接 `DIRECT_LOCKED`；2）若命中复数 `problem_type`，优先查询 `relations` 有向无环图（DAG），裁剪存在上游 `Causative`/`Precedes` 路径的下游派生类；剪枝后剩唯一根因则升级锁定，若仍剩多个无因果关联大类则放弃猜测，按首现行号升序输出扁平 `CASCADE_CANDIDATES` 待审卡；3）若无强指纹命中，在 `window_lines` 局部滑窗内执行弱词池共现组合匹配（`COOCCURRENCE_FALLBACK`）；4）均未命中时走 `UNKNOWN_NEEDS_AI` 触发在线低置信推演与提案落盘。
+* **真实正反例对比**：
+  * ❌ **反例（Anti-Pattern）**：把全量万行日志直接喂给 LLM 让其自由推理跨模块因果链，或对 `Timeout`、`No such file` 等单点多义词直接映射固定故障类别。（死穴：全量日志超上下文且 LLM 级联归因幻觉率高，单点多义词触发大量误报）。
+  * ✅ **正例（Best Practice）**：利用静态 `relations` DAG 确定性剪枝明确因果派生项，无因果边则诚实降级为扁平人工待审卡；将多义词严格隔离进 `low_discriminative_pool`，仅在局部滑窗共现成立时降级激活。（核心收益：兼具因果可解释性与零幻觉边界防御，大幅压缩 LLM 调用频次）。
+* **压缩词**：
+  * 问题描述：`级联报错因果幻觉 (Cascade Causal Hallucination)` 、 `多义噪声误路由 (Ambiguous Noise Misrouting)`
+  * 核心答案：`DAG 上游根因剪枝 (DAG Upstream Root-Cause Pruning)` 、 `级联扁平收口 (Flat Cascade Fallback)` 、 `局部滑窗共现路由 (Local-Window Co-occurrence Routing)`
+
+---
 
