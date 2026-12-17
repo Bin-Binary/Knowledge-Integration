@@ -427,5 +427,16 @@ stage: gold
 * **真实正反例对比**：
   * ❌ **反例（Anti-Pattern）**：在 DEFAULT_MODEL_RECOVERY_ORDER 中将 transient_gateway_400_retry 排在最前面，且 TransientGateway400RetryStrategy.can_handle 未检查 ctx.attempt > 0。（死穴：大型结构化输出与子代理并发多文件 write_file 每次失败都会先被通用 400 策略拦截并原样重发一次，且当后续降级策略因网络波动失败时还会退回全量请求再次死循环）。
 	* ✅ **正例（Best Practice）**：在 infra/llm/registry.py 中严格按 chunked_structured_fallback（限定 scene == "structured_output" 且含 List[BaseModel]）-> tool_call_chunking_nudge（限定 scene == "bind_tools"）-> transient_gateway_400_retry（限定 ctx.attempt == 0）-> backup_model_failover 的顺序装配管线。（核心收益：各策略职责互斥且按精准度递减接力，零冗余重试）。
+ 
+---
+### Q_NEW：四级层级键预算解析器（Level 0 ~ Level 3）的回退逻辑是什么？为什么规划期（相位 1）容易发生预算退化？
+* **归属档案**：[[QA_02_Registry_And_Routing]]（中观粒度）
+* **核心疑惑**：`BudgetResolver` 是如何按 `level_0` 到 `level_3` 逐层解析任务预算的？为什么规划期（相位 1）在无历史经验卡时没有命中 `level_2` 种子，反而退化落入了最宽松的 `level_3` 静态兜底表？
+* **核心释义**：四级层级键责任链（Four-Tier Hierarchical Budget Chain）是指按照“细键经验卡（Level 0）→ 粗键经验卡（Level 1）→ 人工策略种子（Level 2）→ 静态全局兜底（Level 3）”优先级升序查找，并结合置信度/样本量门禁进行降级回退的路由分发机制。
+* **核心答案**：`BudgetResolver._resolve` 按 `level` 升序遍历已注册的 `BudgetCardSource`：相位 1（规划前，无计划结构）跳过 `level_0`，从 `level_1` 开始查询；若查到的动态卡片未过门禁（`confidence < 0.7` 或 `sample_size < 20`）则丢弃并继续回退至 `level_2`（无需门禁的冷启动策略种子），全未命中则落入 `level_3` 静态兜底。相位 1 退化落入 `level_3` 的根因在于：无计划结构时 `effective_complexity(None, None)` 默认返回 `"medium"`，当 `PolicySeedSource`（`level_2`）中仅配置了 `("complex_plan", "high")` 而缺少 `"medium"` 条目时，查空穿底跌入了 `level_3`。
+* **真实正反例对比**：
+  * ❌ **反例（Anti-Pattern）**：规划期 `resolve_for_intent` 拿着默认 `"medium"` 去查 `PolicySeedSource`，未命中时直接放弃并穿底落入 `level_3`（24 轮 / 8 接力）；或者为了修补去修改 `BudgetResolver` 核心状态机。（死穴：破坏解析器开闭原则，且导致规划期预算过于宽松、首棒熔断偏晚）。
+  * ✅ **正例（Best Practice）**：保持 `BudgetResolver` 零改动，在 `PolicySeedSource.lookup` 责任链节点内部自治实现粗键复杂度降级（当 `(intent, complexity)` 未命中且 `task_type == intent` 时，按 `("high", "medium", "low")` 顺序回退匹配该意图已有的种子卡）。（核心收益：符合责任链自治原则，规划期即可精准命中 `level_2` 策略参数）。
+
 ---
 
