@@ -406,3 +406,16 @@ stage: gold
   * ✅ **正例（Best Practice）**：局部异常就地内聚、Prompt 模板统一收口 `prompts.py`、重规划 ID 通过提示词参数源头约束，调度文件仅增加 3~8 行原位卫语句。（核心收益：核心文件零膨胀，完整保留单文件 200 行以内的高内聚架构美感）。
 
 ---
+### Q_NEW：在线演进缓冲区（`10_inbox`）与正式权威词典库（`20_wiki`）之间，为何不能要求文件数量与文件名完全一致？应如何设计零胶水合并契约？
+* **归属档案**：[[QA_03_Patterns_And_Contracts]]（细粒度）
+* **核心疑惑**：在构建 `10_inbox/{debug, release}` 到 `20_wiki/` 的知识演进通道时，若强求两者保持相同的文件数量和文件名，会导致多个并发新规则提案互相覆盖，或使正式词典库碎裂成大量零散小文件。
+* **核心释义**：拓扑同构与多对一归并契约（Topological Isomorphism & N-to-1 Merge Contract）是指演进缓冲区与正式库保持目录层级及内部 Schema 100% 对齐，但以“独立增量补丁包（N）→ 聚合单一事实来源（1）”形态流转，并通过双下划线命名实现确定性寻址的契约设计。
+* **核心答案**：`10_inbox/debug` 与 `10_inbox/release` 之间保持严格 1:1 文件级一致（晋升即元数据刷新 + 原子移动 `mv`）；而 `10_inbox` 与 `20_wiki` 之间是**增量补丁（Delta Patches）与聚合权威表（Aggregated Master State）**的关系，呈多对一（N → 1）归并：1）每条 AI 提案以 `<target_stem>__<6位哈希>.yaml` 独立落盘，支持单条独立审核或驳回；2）文件内部去除 `evolution_meta` 后的业务字段与 `20_wiki` 目标文件保持 1:1 Schema 同构；3）合入工具直接解析双下划线 `__` 前缀定位目标文件，执行按唯一键去重追加，并在执行 C1–C12 全量形式化校验失败时自动回滚。
+* **真实正反例对比**：
+  * ❌ **反例（Anti-Pattern）**：在线生成规则草案时直接以正式文件名（如 `compile_error.yaml`）写入 `10_inbox/debug/`，或在 `20_wiki/` 中直接平铺存放几百个带随机哈希的提案碎片文件。（死穴：并发提案相互覆盖丢失，或正式词典目录碎片化难以人工维护）。
+  * ✅ **正例（Best Practice）**：采用 `<target_stem>__<sig>.yaml` 双下划线确定性寻址，伴随存证 `evidence/*.json` 仅流转于 `10_inbox` 内部不进入 `20_wiki`；合入时按唯一键去重追加并执行事务级校验回滚。（核心收益：支持并发提案隔离审核、零格式转换胶水与事务级安全合入）。
+* **压缩词**：
+  * 问题描述：`增量提案覆盖冲突 (Delta Proposal Overwrite)` 、 `正式词典碎片化 (Master Taxonomy Fragmentation)`
+  * 核心答案：`多对一增量归并契约 (N-to-1 Delta Merge Contract)` 、 `双下划线确定性寻址 (Double-Underscore Prefix Routing)` 、 `事务级校验回滚 (Transactional Lint Rollback)`
+
+---
