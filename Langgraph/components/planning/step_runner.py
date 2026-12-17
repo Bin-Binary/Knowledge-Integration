@@ -101,12 +101,17 @@ class DagStepRunner:
         worker: Any,
         worker_id: str,
         step_dec: RouteDecision,
+        abort_event: asyncio.Event,
     ) -> str:
         """滚动接力循环：捕获接力熔断信号后换干净上下文继续，直至某一棒正常收敛"""
         relay_count = 0
         current_ctx = base_step_ctx
         relay_history: List[str] = []
         while True:
+            if abort_event.is_set():
+                logger.info("[DagStepRunner] 收到批次中止信号，终止 Step #%d 后续接力 (已跑 %d 棒)",
+                            step.step_id, relay_count)
+                raise asyncio.CancelledError(f"Step #{step.step_id} 因批次 abort 信号提前终止")
             try:
                 resp = await self._run_with_crash_relay(worker, current_ctx, step_dec, worker_id)
                 final_text = resp.final_answer or ""
@@ -119,6 +124,10 @@ class DagStepRunner:
                 return final_text
             except ProcessCulminationRelaySignal as relay_sig:
                 relay_count += 1
+                if abort_event.is_set():
+                    logger.info("[DagStepRunner] 收到批次中止信号，终止 Step #%d 后续接力 (已跑 %d 棒)",
+                                step.step_id, relay_count)
+                    raise asyncio.CancelledError(f"Step #{step.step_id} 因批次 abort 信号提前终止")
                 current_ctx = self._relay_governor.prepare_next_relay(
                     base_step_ctx=base_step_ctx,
                     base_session_id=base_session_id,
@@ -173,6 +182,7 @@ class DagStepRunner:
                     plan=plan, step=step, status_map=status_map,
                     base_step_ctx=base_step_ctx, base_session_id=base_context.session_id,
                     worker=worker, worker_id=worker_id, step_dec=step_dec,
+                    abort_event=abort_event,
                 )
                 sealed = await self._payload.offload_and_seal(
                     base_context.session_id, step, worker_id, final_text
