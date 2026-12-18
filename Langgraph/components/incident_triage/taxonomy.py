@@ -30,12 +30,20 @@ class CooccurrenceRoute(TriageImmutableModel):
     window_lines: int = Field(default=3, ge=1)
 
 
+class RelationEdge(TriageImmutableModel):
+    source: str = Field(min_length=1)
+    target: str = Field(min_length=1)
+    relation_type: str = "Causative"
+    weight: float = 1.0
+
+
 class FaultTaxonomyConfig(TriageImmutableModel):
     problem_types: List[ProblemTypeDefinition] = Field(min_length=1)
     low_discriminative_pool: List[str] = Field(default_factory=list)
     noise_drop_patterns: List[str] = Field(default_factory=list)
     cooccurrence_routes: List[CooccurrenceRoute] = Field(default_factory=list)
     convergence_rules: List[ConvergenceRule] = Field(default_factory=list)
+    relations: List[RelationEdge] = Field(default_factory=list)
 
     @model_validator(mode="after")
     def _enforce_constraints(self) -> "FaultTaxonomyConfig":
@@ -93,4 +101,38 @@ class FaultTaxonomyConfig(TriageImmutableModel):
             missing_ctx = set(route.context_tokens) - low
             if missing_ctx:
                 raise ValueError(f"C10 违约: 上下文词不在弱词池 {sorted(missing_ctx)}")
+        for token in self.low_discriminative_pool:
+            try:
+                re.compile(token)
+            except re.error as exc:
+                raise ValueError(f"弱词正则非法: {token!r} ({exc})") from exc
+        if self.relations:
+            for edge in self.relations:
+                if edge.source not in known:
+                    raise ValueError(f"C12 违约: 边 source {edge.source!r} 未定义")
+                if edge.target not in known:
+                    raise ValueError(f"C12 违约: 边 target {edge.target!r} 未定义")
+            self._check_dag_acyclic()
         return self
+
+    def _check_dag_acyclic(self) -> None:
+        adj: Dict[str, List[str]] = {}
+        for edge in self.relations:
+            adj.setdefault(edge.source, []).append(edge.target)
+            adj.setdefault(edge.target, [])
+        WHITE, GRAY, BLACK = 0, 1, 2
+        color: Dict[str, int] = {node: WHITE for node in adj}
+
+        def _dfs(node: str) -> None:
+            color[node] = GRAY
+            for child in adj.get(node, []):
+                if color.get(child, WHITE) == GRAY:
+                    raise ValueError("C12 违约: relations 存在循环依赖")
+                if color.get(child, WHITE) == WHITE:
+                    _dfs(child)
+            color[node] = BLACK
+
+        for node in adj:
+            if color[node] == WHITE:
+                _dfs(node)
+                
