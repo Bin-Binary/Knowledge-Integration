@@ -95,6 +95,11 @@ class KnowledgeBridgeProtocol(Protocol):
 
 
 @runtime_checkable
-class TriageLLMProtocol(Protocol):
-    def generate_structured_json(self, system_prompt: str, user_content: str) -> Dict[str, Any]:
+class TriageEvolutionBridgeProtocol(Protocol):
+    def emit_debug_proposal(self, payload: Dict[str, Any]) -> str:
+        """生命周期 1：将在线兜底产出的规则草案与错误切片落盘 10_inbox/debug/，返回 proposal_id"""
+        ...
+
+    def delegate_verification(self, proposal_id: str, problem_context: Dict[str, Any]) -> str:
+        """生命周期 2（委托模式）：向下游知识库/规划代理派发问题驱动实战校验任务，返回 task_id"""
         ...
