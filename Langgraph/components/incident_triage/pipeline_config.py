@@ -61,3 +61,4 @@ def load_taxonomy(path: Path) -> FaultTaxonomyConfig:
 
 def load_pipeline(path: Path) -> PipelineConfig:
     return PipelineConfig.model_validate(_read_json(path))
+    
