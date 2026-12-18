@@ -48,3 +48,4 @@ class KnowledgeAdvisorStage:
             evidence=evidence,
         )
         return " ".join(text.split())
+        
