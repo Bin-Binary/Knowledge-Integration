@@ -1,5 +1,5 @@
 {
-  "stages": ["coarse_classify", "kb_advisor", "post_route_action"],
+  "stages": ["coarse_classify", "kb_advisor", "post_route_action", "evolution_emitter"],
   "classifier_chain": ["deterministic_rule", "llm_clustering"],
   "kb_query_template": "{problem_type} {category} {entities} {evidence}",
   "kb_limit": 3,
