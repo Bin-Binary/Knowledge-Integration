@@ -36,3 +36,4 @@ class CoarseClassifyStage:
         for strategy in self._strategies:
             current = strategy.classify(current)
         return current.with_stage(self.stage_id)
+        
