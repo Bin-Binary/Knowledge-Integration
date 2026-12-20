@@ -1233,3 +1233,10 @@
 |Work|Agent为实现目标付出努力。或者，目标中涉及的Salient_entity可以代替目标表达式来表示。此外，我们的组织将致力于改进每个部门的问责制。如果有人在你家的管道上工作，而你用力打开水龙头，你就会得到沙子，垃圾。你可以看到几个学生在研究这个问题。所有年轻的医护人员都在水泡掩体不知疲倦地工作着。所有年轻的医护人员都在水泡掩体不知疲倦地工作着。|Inherits from(Attempt); Is Inherited by(Seeking_to_achieve)|❌|
 |Working_a_post|代理被分配到一个帖子，在那里他或她执行与该帖子相关联的任务。或者，代理被表示为相对于与任务相关联的Salient_entity而行事。在大多数情况下，Salient_entity位于Post。志愿者们正在为电话服务。各就各位! CNI|Inherits from(Intentionally_act)|❌|
 
+## 领域新增框架（非 FN v17 原生，本仓新增）
+
+> 说明：以下条目非 nltk_data.framenet_v17 原生内容，为本仓新增的领域框架；字段口径与上表一致（框架名称｜说明｜框架关系｜完成构建）。FE 清单、LU 与 exemplar 见 `frame/<框架名称>.md`，框架关系与 FE 映射见 `frame/<框架名称>_relations.md`。
+
+|框架名称|说明|框架关系|完成构建|
+|:--|:--|:--|:--|
+|Code_refactoring|在保持外部行为语义不变的前提下，对代码内部结构进行等价转换。|Inherits from(Translating)|❌|
