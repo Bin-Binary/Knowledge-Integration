@@ -8,7 +8,7 @@ from typing import Dict, List, Optional, Protocol, Tuple, runtime_checkable
 from components.internal_knowledge.schemas.information import Information
 from components.internal_knowledge.schemas.pipeline_envelope import PipelineEnvelope
 from components.internal_knowledge.schemas.source_uri import SourceScheme, SourceURI
-from components.internal_knowledge.protocols import GapRoutingProtocol, KnowledgeAcquisitionProtocol
+from components.internal_knowledge.protocols import KnowledgeAcquisitionProtocol
 from infra import emit_component_status, KnowledgePipelineError
 from infra.exceptions import KnowledgePipelineError
 
@@ -33,13 +33,13 @@ class CompositeKnowledgeAcquirer(KnowledgeAcquisitionProtocol):
     """
     组合式知识采集调度器（实现 KnowledgeAcquisitionProtocol）：
     - 实例级复合路由表：支持 (SourceScheme, suffix) 精确匹配与 (SourceScheme, "*") 通配符兜底；
-    - 组合缺口路由器（GapRoutingProtocol）：当未显式指定 source_locators 时自动触发缺口路由定位；
+
     - 并发控制与异常隔离：支持信号量限流与单源超时控制；原生模型/网络异常直接向上透传给恢复节点。
     """
 
     def __init__(
         self,
-        gap_router: Optional[GapRoutingProtocol] = None,
+
         handlers: Optional[Dict[CompositeRouteKey, SourceHandlerProtocol]] = None,
         max_concurrency: int = 5,
         handler_timeout_seconds: Optional[float] = None,
@@ -49,7 +49,7 @@ class CompositeKnowledgeAcquirer(KnowledgeAcquisitionProtocol):
         if handler_timeout_seconds is not None and handler_timeout_seconds <= 0:
             raise ValueError("handler_timeout_seconds 必须 > 0")
 
-        self._gap_router = gap_router
+
         self._handlers: Dict[CompositeRouteKey, SourceHandlerProtocol] = dict(handlers or {})
         self._max_concurrency = max_concurrency
         self._handler_timeout_seconds = handler_timeout_seconds
@@ -189,45 +189,8 @@ class CompositeKnowledgeAcquirer(KnowledgeAcquisitionProtocol):
 
     async def _resolve_target_uris(self, envelope: PipelineEnvelope) -> List[SourceURI]:
         """确定本轮需要采集的强类型 SourceURI 列表（原生模型/网络异常直接向上透传）"""
-        if envelope.source_locators:
-            return list(envelope.source_locators)
-
-        resolution = envelope.problem_resolution
-        if not (resolution and resolution.remaining_gap):
-            msg = "知识采集失败：未指定待采集的数据源路径，且当前问题无明确的知识缺口描述。"
+        if not envelope.source_locators:
+            msg = "知识采集失败：未指定待采集的数据源路径（source_locators 为空）。"
             logger.warning("[CompositeAcquirer] %s (trace_id=%s)", msg, envelope.trace_id)
-            raise KnowledgePipelineError(message=msg, stage="gap_routing")
-
-        if self._gap_router is None:
-            msg = "知识采集失败：系统未配置缺口数据源路由器，无法自动检索待学习文件。"
-            logger.warning("[CompositeAcquirer] %s (trace_id=%s)", msg, envelope.trace_id)
-            raise KnowledgePipelineError(message=msg, stage="gap_routing")
-
-        t0 = time.perf_counter()
-        # 不在此处捕获原生模型/网络异常，直接透传给 DEFAULT_EXCEPTION_SPECS 对应的恢复节点
-        routed_uris = await self._gap_router.route(
-            gap_description=resolution.remaining_gap,
-            problem_context=resolution.problem,
-        )
-        logger.info(
-            "[CompositeAcquirer] 缺口路由完成 (trace_id=%s): 耗时=%.2fs, 命中数据源=%d",
-            envelope.trace_id,
-            time.perf_counter() - t0,
-            len(routed_uris),
-        )
-
-        if not routed_uris:
-            msg = f"未能在当前工作区找到与「{resolution.remaining_gap}」匹配的文档或代码文件，请直接指定文件路径。"
-            emit_component_status(f"【采集阶段】{msg}\n")
-            logger.warning(
-                "[CompositeAcquirer] 缺口路由返回空列表 (trace_id=%s, gap='%s')",
-                envelope.trace_id,
-                resolution.remaining_gap,
-            )
-            raise KnowledgePipelineError(
-                message=msg,
-                stage="gap_routing",
-                metadata={"trace_id": envelope.trace_id, "remaining_gap": resolution.remaining_gap},
-            )
-
-        return routed_uris
+            raise KnowledgePipelineError(message=msg, stage="acquisition")
+        return list(envelope.source_locators)

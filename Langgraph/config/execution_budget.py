@@ -35,9 +35,7 @@ class BudgetDefaults(BaseModel):
     max_probe_obs_chars: int = Field(default=3000, ge=500, le=65536, description="单次探测观测字符上限")
     max_recovery_attempts: int = Field(default=3, ge=0, le=20, description="图节点异常恢复重试上限")
     memory_recall_top_k: int = Field(default=5, ge=1, le=20, description="记忆召回返回条数上限")
-    router_min_confidence_threshold: float = Field(
-        default=0.7, ge=0.0, le=1.0, description="意图路由最低置信度准入阈值"
-    )
+    router_min_confidence_threshold: float = Field(default=0.7, ge=0.0, le=1.0, description="意图路由最低置信度准入阈值")
 
 
 class WorkerBudgetDefaults(BaseModel):
@@ -48,31 +46,23 @@ class WorkerBudgetDefaults(BaseModel):
     max_rounds: int = Field(default=24, ge=1, le=200, description="子代理 ReAct 轮次预算")
     recursion_limit: int = Field(default=120, ge=10, le=2000, description="LangGraph 递归硬上限（静态兜底）")
     recursion_per_round: int = Field(
-        default=4,
-        ge=2,
-        le=20,
-        description="单轮 ReAct 折合 superstep 数，用于把动态 max_rounds 折算为递归硬上限，保证软熔断先于硬递归触发",
+        default=4, ge=2, le=20, description="单轮 ReAct 折合 superstep 数，保证软熔断先于硬递归触发"
     )
     in_task_keep_recent: int = Field(default=16, ge=2, le=200, description="任务内工具消息保留条数")
     tool_msg_threshold: int = Field(default=500, ge=100, le=100000, description="单条工具消息压缩阈值（字符）")
-    max_context_bytes: int = Field(
-        default=32768, ge=4096, le=262144, description="单轮上下文控熵字节阈值"
-    )
+    max_context_bytes: int = Field(default=32768, ge=4096, le=262144, description="单轮上下文控熵字节阈值")
+    max_read_file_chars: int = Field(default=6000, ge=500, le=65536,
+                                     description="单次只读工具输出字符上限（落消息前截断）")
+    max_parallel_reads: int = Field(default=4, ge=1, le=32, description="同轮只读工具并发上限")
+    enable_read_cache: bool = Field(default=True, description="只读工具结果缓存开关")
     baseline_ttl_seconds: Dict[str, int] = Field(
-        default_factory=lambda: {
-            "HIGHLY_COMPRESSED": 300,
-            "PARAMETRIC_DYNAMIC": 1800,
-            "IMMUNE_OR_STATIC": 86400,
-        },
+        default_factory=lambda: {"HIGHLY_COMPRESSED": 300, "PARAMETRIC_DYNAMIC": 1800,
+                                 "IMMUNE_OR_STATIC": 86400},
         description="运行期控制环基线防反噬时效墙（秒），独立于磁盘 GC 的 ttl_by_risk_profile",
     )
 
     def spec_overrides(self) -> Dict[str, Any]:
-        """输出可直接注入 DeepWorkerSpec 的预算字段映射。
-
-        约定：键名必须与 DeepWorkerSpec 字段同名。新增预算字段时只在此处追加一行，
-        装配层（DeepAgentPool）按字段名自动透传，无需修改任何调用方签名。
-        """
+        """输出可直接注入 DeepWorkerSpec 的预算字段映射（键名必须与 spec 字段同名，装配层自适应透传）"""
         return {
             "max_rounds": self.max_rounds,
             "recursion_limit": self.recursion_limit,
@@ -80,6 +70,9 @@ class WorkerBudgetDefaults(BaseModel):
             "in_task_keep_recent": self.in_task_keep_recent,
             "tool_msg_threshold": self.tool_msg_threshold,
             "max_context_bytes": self.max_context_bytes,
+            "max_read_file_chars": self.max_read_file_chars,
+            "max_parallel_reads": self.max_parallel_reads,
+            "enable_read_cache": self.enable_read_cache,
             "baseline_ttl_seconds": dict(self.baseline_ttl_seconds),
         }
 
@@ -117,10 +110,8 @@ class ExecutionBudgetConfig(BaseModel):
 
     model_config = ConfigDict(frozen=True, extra="forbid")
 
-    static_table: Dict[str, int] = Field(
-        default_factory=lambda: {"low": 8, "medium": 24, "high": 48},
-        description="level_3 兜底轮次表（按 effective_complexity 查表）",
-    )
+    static_table: Dict[str, int] = Field(default_factory=lambda: {"low": 8, "medium": 24, "high": 48},
+                                        description="level_3 兜底轮次表（按 effective_complexity 查表）")
     defaults: BudgetDefaults = Field(default_factory=BudgetDefaults)
     worker: WorkerBudgetDefaults = Field(default_factory=WorkerBudgetDefaults)
     policy_path: str = Field(default="config/budget_policy.json", min_length=1)
@@ -130,12 +121,8 @@ class ExecutionBudgetConfig(BaseModel):
     )
     policy_gate: PolicyGateConfig = Field(default_factory=PolicyGateConfig)
     ttl_by_risk_profile: Dict[str, int] = Field(
-        default_factory=lambda: {
-            "HIGHLY_COMPRESSED": 86400,
-            "PARAMETRIC_DYNAMIC": 1209600,
-            "IMMUNE_OR_STATIC": 7776000,
-            "dag_checkpoint_step": 604800,
-        },
+        default_factory=lambda: {"HIGHLY_COMPRESSED": 86400, "PARAMETRIC_DYNAMIC": 1209600,
+                                 "IMMUNE_OR_STATIC": 7776000, "dag_checkpoint_step": 604800},
         description="会话级 TTL（秒）：risk_profile 三档 + dag 检查点档",
     )
     gc: GcConfig = Field(default_factory=GcConfig)
@@ -192,7 +179,7 @@ class ExecutionBudgetConfig(BaseModel):
         return self._resolve_project_path(self.task_type_catalog_path)
 
     def default_allocations(self) -> Dict[str, Any]:
-        """汇聚 18 项业务预算静态默认值（level_3 兜底底座 + 合法键白名单）"""
+        """汇聚 20 项业务预算静态默认值（level_3 兜底底座 + 合法键白名单）"""
         ttl = self.worker.baseline_ttl_seconds
         return {
             "max_probe_rounds": self.defaults.max_probe_rounds,
@@ -203,6 +190,8 @@ class ExecutionBudgetConfig(BaseModel):
             "max_replans": self.defaults.max_replans,
             "max_recovery_attempts": self.defaults.max_recovery_attempts,
             "max_context_bytes": self.worker.max_context_bytes,
+            "max_read_file_chars": self.worker.max_read_file_chars,
+            "max_parallel_reads": self.worker.max_parallel_reads,
             "tool_msg_threshold": self.worker.tool_msg_threshold,
             "in_task_keep_recent": self.worker.in_task_keep_recent,
             "keep_recent_turns": self.thread.keep_recent_turns,

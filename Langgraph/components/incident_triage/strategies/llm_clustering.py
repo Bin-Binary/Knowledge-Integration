@@ -64,6 +64,19 @@ class LLMClusteringStrategy:
         self._llm = llm_client
         self._taxonomy = taxonomy
 
+    def _invoke(self, messages: List[Dict[str, str]], user_content: str) -> Any:
+        """三态适配：仓库统一 StructuredLLM 协议 -> 轻量结构化 JSON 桩 -> LangChain 原生模型"""
+        structured = getattr(self._llm, "generate_structured", None)
+        if callable(structured):
+            return _run_async(structured(messages, _LLMProposalSchema))
+        legacy = getattr(self._llm, "generate_structured_json", None)
+        if callable(legacy):
+            return legacy(_SYSTEM_PROMPT, user_content)
+        raw_model = getattr(self._llm, "chat_model", self._llm)
+        method = getattr(self._llm, "method", None)
+        build_kw: Dict[str, Any] = {"method": method} if method is not None else {}
+        return _run_async(raw_model.with_structured_output(_LLMProposalSchema, **build_kw).ainvoke(messages))
+
     def classify(self, envelope: TriageEnvelope) -> TriageEnvelope:
         outcome = envelope.classification
         if outcome is None or outcome.route_path is not RoutePath.UNKNOWN_NEEDS_AI:
@@ -78,12 +91,8 @@ class LLMClusteringStrategy:
             {"role": "system", "content": _SYSTEM_PROMPT},
             {"role": "user", "content": user_content},
         ]
-        raw_model = getattr(self._llm, "chat_model", self._llm)
-        method = getattr(self._llm, "method", None)
-        build_kw: Dict[str, Any] = {"method": method} if method is not None else {}
         try:
-            structured_llm = raw_model.with_structured_output(_LLMProposalSchema, **build_kw)
-            result = _run_async(structured_llm.ainvoke(messages))
+            result = self._invoke(messages, user_content)
         except Exception as exc:
             return envelope.with_diagnostic("llm_clustering", f"error: {exc}")
         proposal = result.model_dump() if isinstance(result, BaseModel) else result if isinstance(result, dict) else {}

@@ -184,7 +184,12 @@
     },
     "checkpoint": {
       "backend": "sqlite",
-      "sqlite_path": "./data/checkpoints/agent_threads.sqlite"
+      "sqlite_path": "./data/checkpoints/agent_threads.sqlite",
+      "max_checkpoints_per_thread": 24,
+      "keep_last_checkpoints": 6,
+      "max_thread_bytes": 16777216,
+      "vacuum_threshold_mb": 200,
+      "warn_size_mb": 200
     },
     "l3": {
       "enabled": true,

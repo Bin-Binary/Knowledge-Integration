@@ -33,6 +33,11 @@ class DagStepRunner:
         self._relay_governor = relay_governor
         self._max_worker_rounds = max_worker_rounds
         self.relay_events: int = 0
+        self.max_step_relay_per_step: int = 0
+    def reset_counters(self) -> None:
+        """任务开始时清零接力计数器：relay_events 为会话累计，max_step_relay_per_step 为单步峰值"""
+        self.relay_events = 0
+        self.max_step_relay_per_step = 0
     def update_runtime(
         self, *, relay_governor: StepRelayGovernor, max_worker_rounds: Optional[int]
     ) -> None:
@@ -124,6 +129,7 @@ class DagStepRunner:
                 return final_text
             except ProcessCulminationRelaySignal as relay_sig:
                 relay_count += 1
+                self.max_step_relay_per_step = max(self.max_step_relay_per_step, relay_count)
                 if abort_event.is_set():
                     logger.info("[DagStepRunner] 收到批次中止信号，终止 Step #%d 后续接力 (已跑 %d 棒)",
                                 step.step_id, relay_count)

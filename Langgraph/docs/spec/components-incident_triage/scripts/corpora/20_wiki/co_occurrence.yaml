@@ -1,0 +1,135 @@
+# ==============================================================================
+# [正式权威词典] 共现降级路由表 (co_occurrence.yaml)
+# 维护方式: 人工冷启动 + 接收 10_inbox/release/co_occurrence/ 自动合入
+# 运行时用途: 仅当日志未命中任何高区分度 LU 时，在阶段2执行多义词与上下文词的组合降级匹配
+# 形式化约束 (约束2 & 约束10): ambiguous_patterns 与 context_any_patterns 中的所有词元必须已在 noise_pool.yaml 中注册
+# ==============================================================================
+
+schema_version: "1.0.0"
+description: "共现降级路由表：仅当高区分度 LU 未命中时激活；所有词元必须严格属于 noise_pool.yaml"
+
+# [list[dict]] 共现路由规则列表
+co_occurrence_routes:
+  - # [str] 共现规则全局唯一 ID
+    id: co_so_not_open
+    # [list[regex str]] 核心多义低区分度词元列表 (命中任一即可)
+    ambiguous_patterns:
+      - "cannot open shared object file"
+    # [list[regex str]] 伴随上下文低区分度词元列表 (命中任一即可，与 ambiguous_patterns 构成逻辑 AND)
+    context_any_patterns:
+      - "LLT"
+      - "build/"
+      - "ldd"
+      - "\\.so"
+    # [str] 组合命中后跳转激活的目标 Frame ID
+    target_frame: BUILD_DEPENDENCY_CONFLICT
+    # [dict] 激活目标大类后，默认填充的 Core 必填根因画像槽位
+    default_core_fill:
+      Conflict_Type: Artifact_Missing
+      Target_Component: System_Shared_Lib
+    # [str] 该共现组合对应的物理故障场景说明
+    description: "构建产物验证阶段动态库未就位"
+
+  - id: co_lib_no_such_file
+    ambiguous_patterns:
+      - "No such file or directory"
+    context_any_patterns:
+      - "\\.so"
+      - "\\.a"
+      - "lib"
+      - "CMakeFiles"
+    target_frame: BUILD_DEPENDENCY_CONFLICT
+    default_core_fill:
+      Conflict_Type: Artifact_Missing
+      Target_Component: System_Shared_Lib
+    description: "链接期或打包期依赖库文件缺失"
+
+  - id: co_repo_404
+    ambiguous_patterns:
+      - "404 Not Found"
+    context_any_patterns:
+      - "artifactory"
+      - "nexus"
+      - "\\.tar\\.gz"
+      - "\\.whl"
+      - "\\.jar"
+      - "\\d+\\.\\d+\\.\\d+"
+    target_frame: BUILD_DEPENDENCY_CONFLICT
+    default_core_fill:
+      Conflict_Type: Artifact_Missing
+      Target_Component: 3rd_Party
+    description: "制品仓库无对应版本产物"
+
+  - id: co_dlopen_undef_symbol
+    ambiguous_patterns:
+      - "undefined symbol: .*"
+    context_any_patterns:
+      - "dlopen"
+      - "\\.so"
+      - "ldd"
+    target_frame: BUILD_DEPENDENCY_CONFLICT
+    default_core_fill:
+      Conflict_Type: ABI_API_Incompatible
+      Target_Component: System_Shared_Lib
+    description: "运行期动态库符号缺失"
+
+  - id: co_fetch_timeout
+    ambiguous_patterns:
+      - "Timeout"
+      - "exit 137"
+    context_any_patterns:
+      - "artifactory"
+      - "nexus"
+      - "pip"
+      - "mvn"
+      - "npm"
+      - "artget"
+    target_frame: BUILD_DEPENDENCY_CONFLICT
+    default_core_fill:
+      Conflict_Type: Artifact_Missing
+      Target_Component: 3rd_Party
+    description: "外部依赖源拉取超时卡死"
+
+  - id: co_test_deadlock_timeout
+    ambiguous_patterns:
+      - "Timeout"
+      - "timed out after \\d+s"
+    context_any_patterns:
+      - "LLT"
+      - "gtest"
+      - "pytest"
+      - "futex"
+    target_frame: CODE_LOGIC_CONCURRENCY_DEFECT
+    default_core_fill:
+      Defect_Type: Deadlock_Or_Hang
+      Execution_Phase: Unit_Test
+    description: "测试用例死循环或锁竞争卡死"
+
+  - id: co_asan_memory_defect
+    ambiguous_patterns:
+      - "AddressSanitizer: heap-use-after-free"
+      - "AddressSanitizer: SEGV"
+      - "AddressSanitizer: stack-buffer-overflow"
+    context_any_patterns:
+      - "LLT"
+      - "gtest"
+      - "mockcpp"
+    target_frame: CODE_LOGIC_CONCURRENCY_DEFECT
+    default_core_fill:
+      Defect_Type: Memory_Corruption
+      Execution_Phase: Unit_Test
+    description: "测试用例内存安全缺陷"
+
+  - id: co_oom_killed
+    ambiguous_patterns:
+      - "Killed"
+      - "exit 137"
+    context_any_patterns:
+      - "Out of memory"
+      - "oom-killer"
+      - "cgroup"
+    target_frame: COMPUTE_RESOURCE_BOTTLENECK
+    default_core_fill:
+      Resource_Type: Memory_OOM
+      Victim_Process: Compiler_Or_Test_Runner
+    description: "编译或测试内存超限触发系统强杀"

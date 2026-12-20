@@ -87,7 +87,7 @@
     "Job failed",
     "Step failed",
     "Failed to complete this step",
-    "make: *** [all] Error",
+    "make: \\*\\*\\* \\[all\\] Error",
     "ninja: build stopped",
     "Finished: FAILURE",
     "AddressSanitizer: heap-use-after-free",

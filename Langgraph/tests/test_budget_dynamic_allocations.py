@@ -23,12 +23,14 @@ from infra.budget.resolution import (
 )
 from infra.budget.sources.policy_seed import PolicySeedSource
 from infra.budget.sources.wiki_card import WikiBudgetCardSource
+from infra.deepagent.middlewares.compaction import sanitize_tool_call_pairs
 
 _CONFIG_DIR = Path(__file__).resolve().parent.parent / "config"
 
 _EXPECTED_KEYS = {
     "max_probe_rounds", "max_probe_obs_chars", "max_concurrency", "max_worker_rounds",
     "max_step_relays", "max_replans", "max_recovery_attempts", "max_context_bytes",
+    "max_read_file_chars", "max_parallel_reads",
     "tool_msg_threshold", "in_task_keep_recent", "keep_recent_turns", "memory_recall_top_k",
     "baseline_ttl_highly_compressed", "baseline_ttl_parametric_dynamic",
     "baseline_ttl_immune_or_static", "policy_gate_min_confidence",
@@ -47,14 +49,16 @@ def _planner(**overrides) -> CyberneticDagPlanner:
     return CyberneticDagPlanner(**kwargs)
 
 
-def test_default_allocations_covers_eighteen_business_keys() -> None:
-    """配置层兜底底座必须一次给全 18 项业务预算，且全部为合法数值"""
+def test_default_allocations_covers_twenty_business_keys() -> None:
+    """配置层兜底底座必须一次给全 20 项业务预算，且全部为合法数值"""
     allocations = _budget_config().default_allocations()
 
     assert set(allocations) == _EXPECTED_KEYS
     assert all(isinstance(v, (int, float)) and not isinstance(v, bool) for v in allocations.values())
     assert allocations["max_step_relays"] == 3
     assert allocations["max_probe_rounds"] == 3
+    assert allocations["max_read_file_chars"] == 6000
+    assert allocations["max_parallel_reads"] == 4
 
 
 def test_sanitize_allocations_strips_metadata_non_numeric_and_unknown() -> None:
@@ -84,11 +88,20 @@ def test_resolution_bind_to_only_yields_declared_signature() -> None:
 
 
 def test_payload_merge_keeps_previous_value_for_absent_keys() -> None:
-    """逐层累加：新卡只覆盖自身携带的键，缺省键保留前层裁决值"""
-    payload = BudgetPayload({"max_rounds": 16, "max_replans": 3})
+    """逐层累加：新卡只覆盖自身携带的键，缺省键保留前层裁决值（legacy 轮次键就地提升）"""
+    payload = BudgetPayload({"max_worker_rounds": 16, "max_replans": 3})
     merged = payload.merged(BudgetCard("card_a", allocations={"max_replans": 1}))
 
-    assert merged.allocations == {"max_rounds": 16, "max_replans": 1}
+    assert merged.allocations == {"max_worker_rounds": 16, "max_replans": 1}
+
+
+def test_payload_merge_promotes_legacy_rounds_key() -> None:
+    """R6 单轨收敛：旧卡只写 max_rounds 时合并结果统一为业务键，杜绝双轨覆盖"""
+    payload = BudgetPayload({"max_worker_rounds": 24, "max_replans": 3})
+    merged = payload.merged(BudgetCard("card_legacy", allocations={"max_rounds": 16}))
+
+    assert merged.allocations == {"max_worker_rounds": 16, "max_replans": 3}
+    assert "max_rounds" not in merged.allocations
 
 
 def test_wiki_card_source_auto_discovers_numeric_fields(tmp_path: Path) -> None:
@@ -226,7 +239,7 @@ def test_planner_sanitize_messages_drops_unanswered_tool_calls() -> None:
         ToolMessage(content="ok", tool_call_id="paired", name="t"),
     ]
 
-    sanitized = CyberneticDagPlanner._sanitize_messages(messages)
+    sanitized = sanitize_tool_call_pairs(messages)
 
     assert [type(m) for m in sanitized] == [HumanMessage, AIMessage, ToolMessage]
     assert sanitized[1].tool_calls[0]["id"] == "paired"

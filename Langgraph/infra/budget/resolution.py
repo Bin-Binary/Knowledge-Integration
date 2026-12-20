@@ -12,6 +12,10 @@ import pkgutil
 from dataclasses import dataclass
 from typing import Any, Callable, Dict, List, Mapping, Optional, Protocol, Sequence, Tuple, runtime_checkable
 
+from infra.budget.card import (
+    BudgetCard, BudgetKey, BudgetPayload,
+    fold_allocations, promote_legacy_rounds, sanitize_allocations,
+)
 from infra.budget.keys import (
     ComplexityPolicyProtocol, TaskTypeCatalogProtocol, derive_coarse_task_type,
     derive_complexity, derive_task_type, effective_complexity, has_drift,
@@ -28,98 +32,6 @@ LEVEL_STATIC = 3
 PHASE_COARSE = "coarse"
 PHASE_FINE = "fine"
 
-_METADATA_KEYS: Tuple[str, ...] = (
-    "task_type", "complexity", "confidence", "sample_size", "policy_version", "card_id", "source_stage",
-)
-_LEGACY_KEYS: Tuple[str, ...] = ("max_rounds", "max_step_relays", "max_replans", "max_concurrency")
-
-
-def sanitize_allocations(
-    raw: Optional[Mapping[str, Any]],
-    allowed_keys: Optional[Sequence[str]] = None,
-    *,
-    origin: str = "",
-) -> Dict[str, Any]:
-    """资源袋净化：剥离元数据键与非数值项；allowed_keys 非空时丢弃未知键并告警"""
-    allowed = set(allowed_keys) if allowed_keys else None
-    result: Dict[str, Any] = {}
-    for key, value in dict(raw or {}).items():
-        if key in _METADATA_KEYS or value is None or isinstance(value, bool):
-            continue
-        if not isinstance(value, (int, float)):
-            continue
-        if allowed is not None and key not in allowed:
-            logger.warning("[BudgetAllocations] %s 出现未知预算键 '%s'，已丢弃", origin or "allocations", key)
-            continue
-        result[key] = value
-    return result
-
-
-def _fold(allocations: Optional[Mapping[str, Any]], legacy: Mapping[str, Any]) -> Dict[str, Any]:
-    """兼容旧式固定字段入参：显式关键字优先于资源袋同名字段"""
-    merged = dict(allocations or {})
-    merged.update({key: value for key, value in legacy.items() if value is not None})
-    return merged
-
-
-@dataclass(frozen=True)
-class BudgetKey:
-    """层级键三元组：task_type（细/粗）+ intent（裸粗键）+ effective_complexity"""
-
-    task_type: str
-    intent: str
-    complexity: str
-
-    @property
-    def is_fine(self) -> bool:
-        return "/" in self.task_type
-
-
-@dataclass(frozen=True, init=False)
-class BudgetCard:
-    """来源交付的预算卡：只携带本层裁决的数值键，缺省键交由前层或静态表兜底"""
-
-    card_id: str
-    allocations: Dict[str, Any]
-    confidence: float
-    sample_size: int
-    policy_version: Optional[str]
-
-    def __init__(
-        self,
-        card_id: str,
-        allocations: Optional[Mapping[str, Any]] = None,
-        confidence: float = 1.0,
-        sample_size: int = 0,
-        policy_version: Optional[str] = None,
-        **legacy: Any,
-    ) -> None:
-        object.__setattr__(self, "card_id", card_id)
-        object.__setattr__(self, "allocations", _fold(allocations, legacy))
-        object.__setattr__(self, "confidence", confidence)
-        object.__setattr__(self, "sample_size", sample_size)
-        object.__setattr__(self, "policy_version", policy_version)
-
-    def __getattr__(self, name: str) -> Any:
-        """向后兼容只读属性：max_rounds / max_step_relays / max_replans / max_concurrency"""
-        if name in _LEGACY_KEYS:
-            value = object.__getattribute__(self, "allocations").get(name)
-            return None if value is None else int(value)
-        raise AttributeError(name)
-
-
-@dataclass(frozen=True, init=False)
-class BudgetPayload:
-    """逐层累加的预算载荷：卡片非空键覆盖前值，缺省键保持前值"""
-
-    allocations: Dict[str, Any]
-
-    def __init__(self, allocations: Optional[Mapping[str, Any]] = None, **legacy: Any) -> None:
-        object.__setattr__(self, "allocations", _fold(allocations, legacy))
-
-    def merged(self, card: BudgetCard, allowed_keys: Optional[Sequence[str]] = None) -> "BudgetPayload":
-        updates = sanitize_allocations(card.allocations, allowed_keys, origin=card.card_id)
-        return BudgetPayload({**self.allocations, **updates})
 
 @dataclass(frozen=True, init=False)
 class BudgetResolution:
@@ -152,7 +64,9 @@ class BudgetResolution:
         allowed_keys: Optional[Sequence[str]] = None,
         **legacy: Any,
     ) -> None:
-        bag = sanitize_allocations(_fold(allocations, legacy), allowed_keys, origin="resolution")
+        bag = promote_legacy_rounds(
+            sanitize_allocations(fold_allocations(allocations, legacy), allowed_keys, origin="resolution")
+        )
         object.__setattr__(self, "allocations", bag)
         object.__setattr__(self, "source", source)
         object.__setattr__(self, "task_type", task_type)
@@ -170,8 +84,8 @@ class BudgetResolution:
 
     @property
     def max_rounds(self) -> int:
-        """兼容只读视图：资源袋缺 max_rounds 时回退静态复杂度表"""
-        raw = self.allocations.get("max_rounds")
+        """兼容只读视图：业务键 max_worker_rounds 优先，缺省回退静态复杂度表"""
+        raw = self.allocations.get("max_worker_rounds")
         return int(self.static_rounds if raw is None else raw)
 
     @property

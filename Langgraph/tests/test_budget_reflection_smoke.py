@@ -32,12 +32,13 @@ def _trace(**overrides) -> BudgetUsageTrace:
         task_type="complex_plan/dag_worker",
         intent="complex_plan",
         complexity="high",
-        max_rounds=24,
+        max_worker_rounds=24,
         max_step_relays=6,
         max_replans=2,
         max_concurrency=4,
         replans_used=1,
         relays_used=2,
+        observed_max_step_relays=2,
         rounds_used=12,
         source="level_3",
     )
@@ -45,13 +46,13 @@ def _trace(**overrides) -> BudgetUsageTrace:
     return BudgetUsageTrace(**payload)
 
 
-def test_mine_budget_card_tightens_when_below_ceiling() -> None:
-    """未触顶：向实际用量收紧（实际 12 + 20% 余量 = 15），接力/重规划按 +1 缓冲收敛"""
+def test_mine_budget_card_never_shrinks_below_current() -> None:
+    """R6 不倒缩：候选轮次不得低于现行配额（24），接力按单步最大棒次 +1 收敛"""
     draft = mine_budget_card(_trace())
 
     assert draft is not None
     assert draft.artifact_id == budget_card_artifact_id("complex_plan/dag_worker", "high")
-    assert draft.max_rounds == 15
+    assert draft.max_worker_rounds == 24
     assert draft.max_step_relays == 3
     assert draft.max_replans == 2
     assert draft.max_concurrency == 4
@@ -64,18 +65,28 @@ def test_mine_budget_card_adds_margin_when_ceiling_hit() -> None:
     draft = mine_budget_card(_trace(rounds_used=24))
 
     assert draft is not None
-    assert draft.max_rounds == 29
+    assert draft.max_worker_rounds == 29
 
 
 def test_mine_budget_card_blends_with_history() -> None:
     """历史样本加权：新观测不直接改写卡面，而是按样本量平滑收敛"""
-    existing = BudgetCard(card_id="budget_policy__x", max_rounds=30, sample_size=4, policy_version="v1")
-    draft = mine_budget_card(_trace(rounds_used=12), existing=existing)
+    existing = BudgetCard(card_id="budget_policy__x", max_worker_rounds=20, sample_size=4, policy_version="v1")
+    draft = mine_budget_card(_trace(rounds_used=24), existing=existing)
 
     assert draft is not None
-    assert draft.max_rounds == (30 * 4 + 15) // 5
+    assert draft.max_worker_rounds == round((20 * 4 + 29) / 5)
     assert draft.sample_size == 5
     assert draft.policy_version == "v1.5"
+
+
+def test_mine_budget_card_keeps_fine_key_signature() -> None:
+    """R4 不变量：细键仅归一化 intent 段，执行器签名段原样保留，解析侧可达"""
+    task_type = "complex_plan/write|2-3"
+    draft = mine_budget_card(_trace(task_type=task_type))
+
+    assert draft is not None
+    assert draft.artifact_id == budget_card_artifact_id(task_type, "high")
+    assert f"task_type: {task_type}" in render_budget_card(draft, session_id="s1", source="level_3")
 
 
 def test_mine_budget_card_skips_unregistered_or_empty_task_type() -> None:
@@ -94,12 +105,12 @@ async def test_reflection_agent_writes_debug_and_is_readable(tmp_path: Path) -> 
     written = tmp_path / "debug" / "information" / f"{artifact_id}.md"
     assert written.is_file()
     fields = parse_budget_card(written.read_text(encoding="utf-8"))
-    assert fields["max_rounds"] == "15"
+    assert fields["max_worker_rounds"] == "24"
 
     source = WikiBudgetCardSource(str(tmp_path))
     card = source.lookup(BudgetKey(task_type="complex_plan/dag_worker", intent="complex_plan", complexity="high"))
     assert card is not None
-    assert card.max_rounds == 15
+    assert card.max_worker_rounds == 24
 
 
 @pytest.mark.asyncio
@@ -128,7 +139,8 @@ def test_render_budget_card_frontmatter_is_parseable() -> None:
     text = render_budget_card(draft, session_id="s1", source="level_3")
     fields = parse_budget_card(text)
     assert fields["artifact_id"] == draft.artifact_id
-    assert fields["max_rounds"] == str(draft.max_rounds)
+    assert fields["max_worker_rounds"] == str(draft.max_worker_rounds)
+    assert "max_rounds" not in fields
     assert fields["sample_size"] == str(draft.sample_size)
 
 
@@ -140,7 +152,7 @@ def test_policy_compiler_only_promotes_gated_cards(tmp_path: Path) -> None:
         artifact_id = budget_card_artifact_id("complex_plan", "high")
         (target / f"{artifact_id}.md").write_text(
             "---\n"
-            f"max_rounds: 48\nmax_step_relays: 6\nmax_replans: 3\nmax_concurrency: 6\n"
+            f"max_worker_rounds: 48\nmax_step_relays: 6\nmax_replans: 3\nmax_concurrency: 6\n"
             f"confidence: {confidence}\nsample_size: {sample_size}\npolicy_version: v2\n"
             "---\n\n# card\n",
             encoding="utf-8",
@@ -155,7 +167,7 @@ def test_policy_compiler_only_promotes_gated_cards(tmp_path: Path) -> None:
     entry = payload["entries"][0]
     assert entry["task_type"] == "complex_plan"
     assert entry["source_stage"] == "gold"
-    assert entry["max_rounds"] == 48
+    assert entry["max_worker_rounds"] == 48
     assert entry["sample_size"] == 25
 
 
@@ -188,7 +200,7 @@ async def test_dispatcher_budget_trace_snapshot() -> None:
 
     draft = mine_budget_card(trace)
     assert draft is not None
-    assert draft.max_rounds == 24
+    assert draft.max_worker_rounds == 24
 
 @pytest.mark.asyncio
 async def test_event_bus_drives_reflection_end_to_end(tmp_path: Path) -> None:

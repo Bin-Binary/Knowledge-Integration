@@ -11,3 +11,12 @@ Langgraph/data/
 _baseline_archive/
 *.log
 *.log.*
+
+# 运行期技能目录（仓库根 skills/ 的实体副本，供 DeepAgent 沙箱内解析）
+workspace/skills
+
+# workspace 下的运行期/测试/采集产物统一隔离，不入库（历史已跟踪文件不受影响）
+workspace/
+
+# Langgraph 运行期请求/响应转储，不入库
+Langgraph/logs/

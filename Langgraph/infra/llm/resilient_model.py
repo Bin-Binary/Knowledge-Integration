@@ -24,16 +24,26 @@ logger = logging.getLogger(__name__)
 T = TypeVar("T")
 
 
+def _model_label(model: Any) -> str:
+    """模型标识：优先真实模型名，其次 llm_type，最后类名，供 Token 落痕做模型归因"""
+    if model is None:
+        return ""
+    return str(getattr(model, "model_name", None) or getattr(model, "_llm_type", None)
+               or type(model).__name__)
+
+
+def _record_usage(sink: Any, payload: Any, scene: str, model: Any = None) -> None:
+    """S1 usage 自采：接收器内部已吞异常，此处仅做空值短路"""
+    if sink is not None:
+        sink.record(payload, scene=scene, model=_model_label(model))
+
+
 async def _execute_pipeline(
-    messages: Any,
-    kwargs: Dict[str, Any],
+    messages: Any, kwargs: Dict[str, Any],
     primary_fn: Callable[[Any, Dict[str, Any]], Awaitable[T]],
     backup_fn: Optional[Callable[[Any, Dict[str, Any]], Awaitable[T]]],
-    strategies: Tuple[ModelRecoveryStrategyProtocol, ...],
-    scene: str,
-    *,
-    schema: Optional[Any] = None,
-    primary_model: Optional[BaseChatModel] = None,
+    strategies: Tuple[ModelRecoveryStrategyProtocol, ...], scene: str,
+    *, schema: Optional[Any] = None, primary_model: Optional[BaseChatModel] = None,
     structured_kwargs: Optional[Dict[str, Any]] = None,
 ) -> T:
     """按注册顺序执行可拔插恢复策略管线（支持载荷改写接力）"""
@@ -41,15 +51,9 @@ async def _execute_pipeline(
         return await primary_fn(messages, kwargs)
     except Exception as initial_err:
         ctx = ModelRecoveryContext(
-            scene=scene,
-            last_error=initial_err,
-            messages=messages,
-            kwargs=dict(kwargs),
-            primary_call=primary_fn,
-            backup_call=backup_fn,
-            schema=schema,
-            primary_model=primary_model,
-            structured_kwargs=structured_kwargs,
+            scene=scene, last_error=initial_err, messages=messages, kwargs=dict(kwargs),
+            primary_call=primary_fn, backup_call=backup_fn, schema=schema,
+            primary_model=primary_model, structured_kwargs=structured_kwargs,
         )
         for strategy in strategies:
             if not strategy.can_handle(ctx):
@@ -69,24 +73,18 @@ class _ResilientRunnable(Runnable[Any, T]):
 
     def __init__(
         self,
-        primary: Runnable[Any, T],
-        backup: Optional[Runnable[Any, T]],
+        primary: Runnable[Any, T], backup: Optional[Runnable[Any, T]],
         sanitizers: Tuple[InputSanitizerProtocol, ...],
-        strategies: Tuple[ModelRecoveryStrategyProtocol, ...],
-        scene: str,
-        *,
-        schema: Optional[Any] = None,
-        primary_model: Optional[BaseChatModel] = None,
-        structured_kwargs: Optional[Dict[str, Any]] = None,
+        strategies: Tuple[ModelRecoveryStrategyProtocol, ...], scene: str,
+        *, schema: Optional[Any] = None, primary_model: Optional[BaseChatModel] = None,
+        structured_kwargs: Optional[Dict[str, Any]] = None, usage_sink: Optional[Any] = None,
     ) -> None:
-        self._primary = primary
-        self._backup = backup
-        self._sanitizers = sanitizers
-        self._strategies = strategies
-        self._scene = scene
-        self._schema = schema
+        self._primary, self._backup = primary, backup
+        self._sanitizers, self._strategies = sanitizers, strategies
+        self._scene, self._schema = scene, schema
         self._primary_model = primary_model
         self._structured_kwargs = structured_kwargs
+        self._usage_sink = usage_sink
 
     def _clean(self, data: Any) -> Any:
         for s in self._sanitizers:
@@ -94,12 +92,13 @@ class _ResilientRunnable(Runnable[Any, T]):
         return data
 
     def invoke(self, input: Any, config: Optional[RunnableConfig] = None, **kwargs: Any) -> T:
-        return self._primary.invoke(self._clean(input), config=config, **kwargs)
+        result = self._primary.invoke(self._clean(input), config=config, **kwargs)
+        _record_usage(self._usage_sink, result, self._scene, self._primary_model)
+        return result
 
     async def ainvoke(self, input: Any, config: Optional[RunnableConfig] = None, **kwargs: Any) -> T:
-        safe_in = self._clean(input)
-        return await _execute_pipeline(
-            messages=safe_in,
+        result = await _execute_pipeline(
+            messages=self._clean(input),
             kwargs=kwargs,
             primary_fn=lambda m, kw: self._primary.ainvoke(m, config=config, **kw),
             backup_fn=(lambda m, kw: self._backup.ainvoke(m, config=config, **kw)) if self._backup else None,
@@ -109,6 +108,8 @@ class _ResilientRunnable(Runnable[Any, T]):
             primary_model=self._primary_model,
             structured_kwargs=self._structured_kwargs,
         )
+        _record_usage(self._usage_sink, result, self._scene, self._primary_model)
+        return result
 
 
 class ResilientChatModel(BaseChatModel):
@@ -125,6 +126,7 @@ class ResilientChatModel(BaseChatModel):
     recovery_strategies: Tuple[ModelRecoveryStrategyProtocol, ...] = Field(
         default_factory=ModelRecoveryRegistry.build_pipeline
     )
+    usage_sink: Optional[Any] = Field(default=None, exclude=True, description="S1 usage 自采接收器（可选）")
 
     @property
     def _llm_type(self) -> str:
@@ -144,6 +146,7 @@ class ResilientChatModel(BaseChatModel):
             strategies=self.recovery_strategies,
             scene="bind_tools",
             primary_model=self.primary,
+            usage_sink=self.usage_sink,
         )
 
     def with_structured_output(self, schema: Any, **kwargs: Any) -> Runnable[Any, Any]:
@@ -165,33 +168,33 @@ class ResilientChatModel(BaseChatModel):
             schema=schema,
             primary_model=self.primary,
             structured_kwargs=kwargs,
+            usage_sink=self.usage_sink,
         )
 
     def _generate(
-        self,
-        messages: List[BaseMessage],
-        stop: Optional[List[str]] = None,
-        run_manager: Optional[CallbackManagerForLLMRun] = None,
-        **kwargs: Any,
+        self, messages: List[BaseMessage], stop: Optional[List[str]] = None,
+        run_manager: Optional[CallbackManagerForLLMRun] = None, **kwargs: Any,
     ) -> ChatResult:
-        return self.primary._generate(self._clean_messages(messages), stop=stop, run_manager=run_manager, **kwargs)
+        result = self.primary._generate(
+            self._clean_messages(messages), stop=stop, run_manager=run_manager, **kwargs
+        )
+        _record_usage(self.usage_sink, result, "chat", self.primary)
+        return result
 
     async def _agenerate(
-        self,
-        messages: List[BaseMessage],
-        stop: Optional[List[str]] = None,
-        run_manager: Optional[AsyncCallbackManagerForLLMRun] = None,
-        **kwargs: Any,
+        self, messages: List[BaseMessage], stop: Optional[List[str]] = None,
+        run_manager: Optional[AsyncCallbackManagerForLLMRun] = None, **kwargs: Any,
     ) -> ChatResult:
-        safe_msgs = self._clean_messages(messages)
-        return await _execute_pipeline(
-            messages=safe_msgs,
+        result = await _execute_pipeline(
+            messages=self._clean_messages(messages),
             kwargs=kwargs,
             primary_fn=lambda m, kw: self.primary._agenerate(m, stop=stop, run_manager=run_manager, **kw),
             backup_fn=(lambda m, kw: self.backup._agenerate(m, stop=stop, run_manager=run_manager, **kw)) if self.backup else None,
             strategies=self.recovery_strategies,
             scene="chat",
         )
+        _record_usage(self.usage_sink, result, "chat", self.primary)
+        return result
 
     async def _astream(
         self,
@@ -205,10 +208,12 @@ class ResilientChatModel(BaseChatModel):
         try:
             async for chunk in self.primary._astream(safe_msgs, stop=stop, run_manager=run_manager, **kwargs):
                 has_yielded = True
+                _record_usage(self.usage_sink, chunk.message, "chat_stream", self.primary)
                 yield chunk
         except Exception as err:
             if self.backup is None or has_yielded:
                 raise
             logger.warning("[Resilience:stream] 首 Token 前失败 (%s)，切换备用模型流式容灾...", type(err).__name__)
             async for chunk in self.backup._astream(safe_msgs, stop=stop, run_manager=run_manager, **kwargs):
+                _record_usage(self.usage_sink, chunk.message, "chat_stream", self.backup)
                 yield chunk

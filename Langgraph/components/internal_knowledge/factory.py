@@ -1,99 +1,92 @@
 # /components/internal_knowledge/factory.py
-import components.internal_knowledge.acquisition.handlers  # noqa: F401
-import components.internal_knowledge.organization.plugins  # noqa: F401
+"""默认构建工厂：系统配置覆写 + 知识引擎/运行时记忆的唯一装配入口（阈值零硬编码）。"""
+from __future__ import annotations
 
-import logging
 from pathlib import Path
-from typing import Any, Dict, Optional
+from typing import Any, Optional, Union
 
-from protocols.llm import StructuredLLMProtocol
-from components.internal_knowledge.protocols import (
-    GapRoutingProtocol,
-    InternalKnowledgeEngineProtocol,
-    KnowledgeAcquisitionProtocol,
-    KnowledgeApplicationProtocol,
-    KnowledgeStorageProtocol,
+from components.internal_knowledge.config import (
+    FrameKnowledgeConfig,
+    load_frame_knowledge_config,
+    resolve_repo_relative_path,
 )
-
-from components.internal_knowledge.acquisition.registry import AcquisitionPluginRegistry
-from components.internal_knowledge.acquisition.workspace_gap_router import WorkspaceFileGapRouter
-from components.internal_knowledge.application.guarded_applicator import GuardedKnowledgeApplicator
-from components.internal_knowledge.application.llm_applicator import LLMKnowledgeApplicator
-from components.internal_knowledge.organization.factory import build_knowledge_organizer
-from components.internal_knowledge.storage.local_markdown_storage import LocalMarkdownStorage
 from components.internal_knowledge.internal_knowledge_engine import InternalKnowledgeEngine
+from components.internal_knowledge.memory.router import IsomorphicMemoryRouter, MemoryOpContext
+from components.internal_knowledge.memory.session_pool import SessionVaultPool
+from protocols.llm import StructuredLLMProtocol
 
-logger = logging.getLogger(__name__)
+DEFAULT_POOL_MAX_CACHED = 128
+PathLike = Union[str, Path]
+
+
+def build_knowledge_config(
+    config_path: Optional[PathLike] = None,
+    vault_root: Optional[PathLike] = None,
+    quality_threshold: Optional[float] = None,
+    max_concurrency: Optional[int] = None,
+    organize_timeout_seconds: Optional[float] = None,
+) -> FrameKnowledgeConfig:
+    """以内聚 YAML 为基线叠加系统级覆写项：绝对路径统一解析到仓库根。"""
+    base = load_frame_knowledge_config(config_path)
+    storage = base.storage
+    if vault_root:
+        storage = storage.model_copy(
+            update={"vault_root": str(resolve_repo_relative_path(vault_root))}
+        )
+    overrides = {
+        "quality_threshold": quality_threshold,
+        "max_concurrency": max_concurrency,
+        "organize_timeout_seconds": organize_timeout_seconds,
+    }
+    overrides = {key: value for key, value in overrides.items() if value is not None}
+    organization = base.organization.model_copy(update=overrides) if overrides else base.organization
+    if storage is base.storage and organization is base.organization:
+        return base
+    return base.model_copy(update={"storage": storage, "organization": organization})
 
 
 def create_default_knowledge_engine(
     llm_client: StructuredLLMProtocol,
-    *,
-    vault_root: str | Path = "./data/llm_wiki",
-    workspace_root: str | Path = ".",
-    storage: Optional[KnowledgeStorageProtocol] = None,
-    application: Optional[KnowledgeApplicationProtocol] = None,
-    acquisition: Optional[KnowledgeAcquisitionProtocol] = None,
-    gap_router: Optional[GapRoutingProtocol] = None,
-    quality_threshold: float = 0.5,
-    max_concurrency: int = 5,
-    organize_timeout_seconds: Optional[float] = 150.0,
-    extra_shared_deps: Optional[Dict[str, Any]] = None,
-) -> InternalKnowledgeEngineProtocol:
-    """
-    域内知识库总控引擎装配工厂（遵循 DIP 与 OCP）：
-    - 【存储】：默认装配 LocalMarkdownStorage；
-    - 【运用】：默认装配 LLMKnowledgeApplicator 并自动包裹 GuardedKnowledgeApplicator 守卫；
-    - 【采集】：默认装配 CompositeKnowledgeAcquirer，自动从 AcquisitionPluginRegistry 挂载全部已注册处理器；
-    - 【组织】：通过 shared_deps 自动按签名注入装配四阶算子流水线。
-    """
-    shared_deps: Dict[str, Any] = {
-        "llm_client": llm_client,
-        "workspace_root": workspace_root,
-        **(extra_shared_deps or {}),
-    }
-
-    # 1. 【存储】支持外部注入覆盖，默认使用本地 Markdown 知识库
-    effective_storage = storage or LocalMarkdownStorage(vault_root=vault_root)
-    shared_deps["storage"] = effective_storage
-
-    # 2. 【运用】支持外部注入覆盖，默认包一层 GuardedKnowledgeApplicator 统一收口校验与日志
-    raw_application = application or LLMKnowledgeApplicator(
-        llm_client=llm_client,
-        storage=effective_storage,
-    )
-    effective_application = (
-        raw_application
-        if isinstance(raw_application, GuardedKnowledgeApplicator)
-        else GuardedKnowledgeApplicator(raw_application)
-    )
-
-    # 3. 【采集】自动从 AcquisitionPluginRegistry 发现并装配组合调度器
-    if acquisition is not None:
-        effective_acquisition = acquisition
-    else:
-        effective_router = gap_router or WorkspaceFileGapRouter(
-            llm_client=llm_client,
-            workspace_root=workspace_root,
-        )
-        effective_acquisition = AcquisitionPluginRegistry.build_acquirer(
-            gap_router=effective_router,
-            shared_deps=shared_deps,
-            max_concurrency=max_concurrency,
-        )
-
-    # 4. 【组织】使用共享依赖池自动按签名注入四阶算子
-    organizer = build_knowledge_organizer(
-        shared_deps=shared_deps,
+    vault_root: Optional[PathLike] = None,
+    workspace_root: Optional[PathLike] = None,
+    quality_threshold: Optional[float] = None,
+    max_concurrency: Optional[int] = None,
+    organize_timeout_seconds: Optional[float] = None,
+    config_path: Optional[PathLike] = None,
+    embedding_client: Optional[Any] = None,
+) -> InternalKnowledgeEngine:
+    """构建全局知识引擎：路径/阈值全部经配置收口，调用方不得传魔法数。"""
+    config = build_knowledge_config(
+        config_path=config_path,
+        vault_root=vault_root,
         quality_threshold=quality_threshold,
         max_concurrency=max_concurrency,
-    )
-
-    # 5. 返回纯协议接口
-    return InternalKnowledgeEngine(
-        storage=effective_storage,
-        application=effective_application,
-        acquisition=effective_acquisition,
-        organization=organizer,
         organize_timeout_seconds=organize_timeout_seconds,
     )
+    return InternalKnowledgeEngine(
+        llm_client=llm_client,
+        config=config,
+        embedding_client=embedding_client,
+        workspace_root=str(workspace_root) if workspace_root else None,
+    )
+
+
+def build_runtime_memory(
+    knowledge_engine: Optional[InternalKnowledgeEngine],
+    runtime_root: PathLike,
+    max_cached: Optional[int] = None,
+    index_cache_max: Optional[int] = None,
+    user_store: Optional[Any] = None,
+) -> IsomorphicMemoryRouter:
+    """装配会话级瞬态记忆路由：物理隔离于全局 frame_vault，晋升统一走知识引擎。"""
+    cap = max(int(max_cached or index_cache_max or DEFAULT_POOL_MAX_CACHED), 1)
+    pool = SessionVaultPool(
+        runtime_root=runtime_root, max_cached=cap, index_cache_max=index_cache_max
+    )
+    context = MemoryOpContext(
+        pool=pool,
+        global_storage=knowledge_engine.storage if knowledge_engine else None,
+        global_engine=knowledge_engine,
+        user_store=user_store,
+    )
+    return IsomorphicMemoryRouter(context)

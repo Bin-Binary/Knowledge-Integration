@@ -10,6 +10,7 @@ from components.planning.step_runner import DagStepRunner
 from components.planning.telemetry import emit_plan_created, emit_planning_started, emit_replanning_started
 from infra.budget import BudgetResolution, BudgetResolver
 from infra.event_bus import AsyncEventBus
+from infra.observability.token_usage import TokenUsageRecorder
 from protocols import (
     AgentResolverProtocol, BudgetAwarePlannerProtocol, PlannerProtocol, RuntimeMemoryProtocol,
 )
@@ -89,13 +90,17 @@ class DagTaskDispatcher:
         """打包本次任务的预算快照与实际消耗（D5 反思输入：纯数值，可离线确定性聚合）"""
         if resolution is None:
             return None
+        usage = TokenUsageRecorder.shared().snapshot()
         return BudgetUsageTrace(
             task_type=resolution.task_type, intent=resolution.intent,
-            complexity=resolution.effective_complexity, max_rounds=self._worker_rounds(resolution),
+            complexity=resolution.effective_complexity, max_worker_rounds=self._worker_rounds(resolution),
             max_step_relays=resolution.max_step_relays, max_replans=resolution.max_replans,
             max_concurrency=resolution.max_concurrency, replans_used=replan_count,
-            relays_used=self._step_runner.relay_events, source=resolution.source,
-            card_id=resolution.card_id, policy_version=resolution.policy_version)
+            relays_used=self._step_runner.relay_events,
+            observed_max_step_relays=self._step_runner.max_step_relay_per_step,
+            source=resolution.source,
+            card_id=resolution.card_id, policy_version=resolution.policy_version,
+            **{k: usage[k] for k in ("prompt_tokens", "cached_tokens", "completion_tokens")})
     async def _run_dag_batch(self, plan: ExecutionPlan, status_map: Dict[int, str],
                              base_context: RouteContext, base_decision: RouteDecision,
                              active_ids: List[str], prior_completed: Optional[Dict[int, StepExecutionRecord]] = None,
@@ -152,7 +157,7 @@ class DagTaskDispatcher:
             return AgentResponse(status=AgentStatus.FAILED, final_answer="",
                                  error_message="运行时无可用执行器")
         intent = self._intent_of(decision)
-        self._step_runner.relay_events = 0
+        self._step_runner.reset_counters()
         self._apply_phase_one_budget(intent)
         emit_planning_started()
         plan: ExecutionPlan = await self._planner.create_plan(context)

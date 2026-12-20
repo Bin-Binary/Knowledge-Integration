@@ -16,7 +16,7 @@ from components.internal_knowledge.memory import (
     SessionVaultPool,
 )
 from components.internal_knowledge.schemas.pipeline_envelope import PipelineEnvelope
-from components.internal_knowledge.storage.local_markdown_storage import LocalMarkdownStorage
+from components.internal_knowledge.storage import FrameVaultStorage
 from infra.deepagent.spec import SUBAGENT_INHERITED_READONLY_TOOLS
 from infra.observability import bind_observability_context, reset_observability_context
 from infra.tools.registry import AggregatedToolRegistry, ToolProviderCatalog
@@ -47,12 +47,12 @@ async def test_isomorphic_memory_full_smoke(tmp_path: Path) -> None:
     global_root = tmp_path / "llm_wiki"
 
     pool = SessionVaultPool(runtime_root=runtime_root, max_cached=16)
-    global_storage = LocalMarkdownStorage(vault_root=global_root, top_k=5)
+    global_storage = FrameVaultStorage(global_root)
 
     # 构造轻量 Mock Engine 验证后台异步提炼链路（不消耗真实 LLM Token）
     mock_engine = MagicMock()
     mock_engine.storage = global_storage
-    mock_engine.organization.organize = AsyncMock(side_effect=lambda env: env)
+    mock_engine.extract_and_store = AsyncMock(side_effect=lambda infos, status="draft": global_storage.save_informations(infos))
 
     ctx = MemoryOpContext(
         pool=pool,
@@ -87,7 +87,7 @@ async def test_isomorphic_memory_full_smoke(tmp_path: Path) -> None:
     assert "l2ss_dispatch_impl" in ref_handle
 
     # 验证物理隔离落盘在 sess_alpha 的 debug/information 下
-    expected_md = runtime_root / "sess_alpha" / "debug" / "information" / f"{info_id}.md"
+    expected_md = runtime_root / "sess_alpha" / "notes" / f"{info_id}.md"
     assert expected_md.is_file()
 
     # 验证 100% 无损原文水合
@@ -122,9 +122,9 @@ async def test_isomorphic_memory_full_smoke(tmp_path: Path) -> None:
 
     # 等待后台异步任务完成
     await asyncio.sleep(0.05)
-    mock_engine.organization.organize.assert_awaited_once()
-    global_card = global_root / "debug" / "information" / f"{info_id}.md"
-    assert global_card.is_file(), "验证通过的候选切片应已异步落盘至全局 llm_wiki/debug/"
+    mock_engine.extract_and_store.assert_awaited_once()
+    global_card = global_root / "information" / f"{info_id}.md"
+    assert global_card.is_file(), "验证通过的候选切片应已异步落盘至全局 frame_vault/information/"
 
     # 验证清理会话工作记忆后，read_refs 仍能自动回退从全局知识库水合读取
     pool.cleanup("sess_alpha")

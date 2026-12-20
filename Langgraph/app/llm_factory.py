@@ -10,6 +10,7 @@ from langchain_openai import ChatOpenAI
 
 from config import AgentSystemConfig, LLMProfileConfig
 from infra.llm import HybridLangChainAdapter, ModelRecoveryRegistry, ResilientChatModel
+from infra.observability.token_usage import TokenUsageRecorder
 
 logger = logging.getLogger(__name__)
 
@@ -108,6 +109,7 @@ def build_adapter_pool(sys_cfg: AgentSystemConfig) -> Dict[str, HybridLangChainA
             primary=primary,
             backup=effective_backup,
             recovery_strategies=default_strategies,
+            usage_sink=TokenUsageRecorder.shared(),
         )
         return HybridLangChainAdapter(chat_model=resilient_model)
 
@@ -124,6 +126,7 @@ def build_adapter_pool(sys_cfg: AgentSystemConfig) -> Dict[str, HybridLangChainA
                 recovery_strategies=ModelRecoveryRegistry.build_pipeline(
                     order=("transient_gateway_400_retry",)
                 ),
+                usage_sink=TokenUsageRecorder.shared(),
             )
         ),
     }

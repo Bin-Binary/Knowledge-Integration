@@ -14,6 +14,7 @@ from infra.deepagent.middlewares.context_window import (
     DeepAgentContextWindowMiddleware,
     compact_tool_messages,
 )
+from infra.deepagent.middlewares.read_cache import DeepAgentReadCacheMiddleware
 from infra.deepagent.middlewares.registry import (
     DEFAULT_DEEPAGENT_MIDDLEWARE_ORDER,
     DeepAgentMiddlewareRegistry,
@@ -65,6 +66,17 @@ def _build_tool_sanitizer(ctx: MiddlewareBuildContext) -> Optional[AgentMiddlewa
     return DeepAgentToolSanitizerMiddleware(workspace_root=ctx.effective_ws)
 
 
+@DeepAgentMiddlewareRegistry.register("read_cache")
+def _build_read_cache(ctx: MiddlewareBuildContext) -> AgentMiddleware:
+    return DeepAgentReadCacheMiddleware(
+        worker_name=ctx.scoped_name,
+        workspace_root=ctx.effective_ws,
+        max_read_file_chars=ctx.spec.max_read_file_chars,
+        max_parallel_reads=ctx.spec.max_parallel_reads,
+        enable_cache=ctx.spec.enable_read_cache,
+    )
+
+
 __all__ = [
     "DeepAgentMiddlewareRegistry",
     "MiddlewareBuildContext",
@@ -77,4 +89,5 @@ __all__ = [
     "DeepAgentTelemetryMiddleware",
     "DeepAgentToolSanitizerMiddleware",
     "normalize_to_virtual_path",
+    "DeepAgentReadCacheMiddleware",
 ]

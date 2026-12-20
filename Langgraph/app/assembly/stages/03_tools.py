@@ -47,6 +47,7 @@ def assemble_tools_and_integrations(ctx: AssemblyContext) -> None:
         skill_catalog=skill_catalog,
         node_executable=sys_cfg.integration.node_executable,
         knowledge_vault_root=kn_cfg.vault_root if kn_cfg.enabled else None,
+        knowledge_engine=ctx.services.get("knowledge_engine"),
         mcp_manager=mcp_manager,
         runtime_memory=ctx.services.get("runtime_memory"),
     )

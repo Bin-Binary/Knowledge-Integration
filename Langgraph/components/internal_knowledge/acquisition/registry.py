@@ -7,7 +7,6 @@ from dataclasses import dataclass
 from typing import Any, ClassVar, Dict, List, Optional, Sequence, Set, Tuple, Type
 
 from components.internal_knowledge.schemas.source_uri import SourceScheme
-from components.internal_knowledge.protocols import GapRoutingProtocol
 from components.internal_knowledge.acquisition.composite_acquirer import (
     CompositeKnowledgeAcquirer,
     SourceHandlerProtocol,
@@ -100,7 +99,6 @@ class AcquisitionPluginRegistry:
     def build_acquirer(
         cls,
         *,
-        gap_router: Optional[GapRoutingProtocol] = None,
         enabled_names: Optional[Sequence[str]] = None,
         shared_deps: Optional[Dict[str, Any]] = None,
         max_concurrency: int = 5,
@@ -118,7 +116,6 @@ class AcquisitionPluginRegistry:
         )
 
         acquirer = CompositeKnowledgeAcquirer(
-            gap_router=gap_router,
             max_concurrency=max_concurrency,
             handler_timeout_seconds=handler_timeout_seconds,
         )

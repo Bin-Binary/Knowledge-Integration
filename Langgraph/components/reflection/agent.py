@@ -12,7 +12,7 @@ from typing import Optional, Sequence
 
 from components.reflection.budget_miner import mine_budget_card, render_budget_card
 from infra.backends.factory import BackendFactory
-from infra.budget.keys import TaskTypeCatalogProtocol, normalize_task_type
+from infra.budget.keys import TaskTypeCatalogProtocol, normalize_task_type_key
 from infra.budget.resolution import BudgetKey
 from infra.budget.sources.wiki_card import DEFAULT_LAYER, DEFAULT_STAGES, WikiBudgetCardSource
 from schemas.planning_events import BudgetUsageTrace
@@ -67,7 +67,7 @@ class BudgetReflectionAgent:
         if not self.enabled:
             return None
 
-        task_type = normalize_task_type(getattr(trace, "task_type", "") or "")
+        task_type = normalize_task_type_key(getattr(trace, "task_type", "") or "")
         if not task_type:
             return None
         coarse = task_type.split("/")[0]

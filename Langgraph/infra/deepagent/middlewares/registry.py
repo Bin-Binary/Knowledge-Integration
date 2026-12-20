@@ -15,6 +15,7 @@ DEFAULT_DEEPAGENT_MIDDLEWARE_ORDER: tuple[str, ...] = (
     "telemetry",
     "context_window",
     "tool_sanitizer",
+    "read_cache",
 )
 
 

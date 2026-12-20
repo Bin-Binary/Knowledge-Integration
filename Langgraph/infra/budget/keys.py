@@ -13,6 +13,7 @@ COMPLEXITY_ORDER: tuple[str, ...] = ("low", "medium", "high")
 WRITE_WORKER_ID = "workspace_builder"
 
 _NORMALIZE_PATTERN = re.compile(r"[\s\-]+")
+_SIGNATURE_SEPARATOR = "/"
 
 
 @runtime_checkable
@@ -41,6 +42,17 @@ def normalize_task_type(raw: Any) -> str:
     """intent 归一化：小写 + 连字符/空白统一为下划线，杜绝 log-analysis / log_analysis 键漂移"""
     text = str(raw or "").strip().lower()
     return _NORMALIZE_PATTERN.sub("_", text).strip("_")
+
+
+def normalize_task_type_key(raw: Any) -> str:
+    """细键归一化：只规约 intent 段，执行器签名段原样保留（避免 `|` 被改写造成键漂移）"""
+    text = str(raw or "").strip()
+    if not text:
+        return ""
+    intent, _, signature = text.partition(_SIGNATURE_SEPARATOR)
+    normalized = normalize_task_type(intent)
+    tail = signature.strip()
+    return f"{normalized}{_SIGNATURE_SEPARATOR}{tail}" if tail else normalized
 
 
 def worker_signature(steps: Sequence[Any]) -> str:
@@ -154,5 +166,6 @@ __all__ = [    "COMPLEXITY_ORDER",
     "effective_complexity",
     "has_drift",
     "normalize_task_type",
+    "normalize_task_type_key",
     "worker_signature",
 ]

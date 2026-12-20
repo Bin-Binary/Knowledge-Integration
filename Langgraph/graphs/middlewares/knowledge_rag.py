@@ -1,37 +1,37 @@
 # /graphs/middlewares/knowledge_rag.py
-import logging
-from typing import Any, Dict
+"""执行前切面：框架语义激活召回，把静态认知前缀注入 rag_context 供下游执行器消费。"""
+from __future__ import annotations
 
-from components.internal_knowledge import (
-    InternalKnowledgeEngineProtocol,
-    PipelineEnvelope,
-    ResolveProblem,
-)
+import inspect
+import logging
+from typing import Any, Dict, Optional
+
 from graphs.middlewares.base import GraphMiddlewareProtocol, NextNodeFn
 from graphs.state import MasterAgentState, extract_domain_context_from_state
 from infra import log_execution
+from protocols.knowledge import FrameKnowledgeProtocol
 
 logger = logging.getLogger(__name__)
 
+MAX_PREFIX_CHARS = 6000
+
 
 class KnowledgeRagMiddleware(GraphMiddlewareProtocol):
-    """
-    [执行前切面] 全局只读背景知识召回中间件（原 knowledge:fast_retrieve）：
-    - 当路由决定不跳过知识库，且目标并非主动学习节点（knowledge_agent）时，
-      自动执行快速检索并注入 rag_context 供下游执行器消费。
-    """
+    """[执行前切面] 全局只读背景知识召回中间件：三槽位激活 + 会话工作记忆 + L3 画像三段合并"""
 
     def __init__(
         self,
-        engine: InternalKnowledgeEngineProtocol,
+        engine: FrameKnowledgeProtocol,
         max_iterations: int = 1,
         runtime_memory: Any = None,
         working_top_k: int = 6,
+        include_draft: bool = False,
     ) -> None:
         self._engine = engine
-        self._max_iterations = max_iterations
+        self._max_iterations = max(1, int(max_iterations))
         self._runtime_memory = runtime_memory
         self._working_top_k = max(1, int(working_top_k))
+        self._include_draft = include_draft
 
     @property
     def middleware_id(self) -> str:
@@ -49,14 +49,11 @@ class KnowledgeRagMiddleware(GraphMiddlewareProtocol):
             or (decision.params.get("raw_arg") if decision else None)
         )
         return str(
-            slot_topic
-            or getattr(intent_res, "rewritten_query", None)
-            or current_input
-            or ""
+            slot_topic or getattr(intent_res, "rewritten_query", None) or current_input or ""
         ).strip()
 
     @staticmethod
-    def _render_user_profile(state: MasterAgentState) -> str | None:
+    def _render_user_profile(state: MasterAgentState) -> Optional[str]:
         """把 L3 用户级长期事实渲染为规划可消费的规程约束段"""
         profile = state.get("user_profile") or {}
         facts = profile.get("l3_facts") if isinstance(profile, dict) else None
@@ -67,7 +64,25 @@ class KnowledgeRagMiddleware(GraphMiddlewareProtocol):
             return None
         return "【用户级长期偏好（L3，跨会话生效，规划须优先遵循）】\n" + "\n".join(lines)
 
-    async def _search_working_memory(self, state: MasterAgentState) -> str | None:
+    async def _activate_knowledge(self, query: str) -> Optional[str]:
+        """框架语义激活：命中则渲染静态认知前缀，未命中或异常均降级跳过"""
+        if not query:
+            return None
+        try:
+            result = self._engine.activate_prefix(query, include_draft=self._include_draft)
+            result = await result if inspect.isawaitable(result) else result
+        except Exception as exc:
+            logger.warning("[KnowledgeRag] 框架激活失败（已降级跳过）: %s", exc)
+            return None
+        if not getattr(result, "is_activated", False):
+            return None
+        entry = ", ".join(item.frame_name for item in result.entry_frames[: self._max_iterations])
+        prefix = (result.rendered_prefix or "")[:MAX_PREFIX_CHARS].strip()
+        if not prefix:
+            return None
+        return f"【已激活框架: {entry}】\n{prefix}"
+
+    async def _search_working_memory(self, state: MasterAgentState) -> Optional[str]:
         """召回当前会话已沉淀的工作记忆，使会话内知识可反哺规划与执行"""
         if self._runtime_memory is None:
             return None
@@ -88,59 +103,20 @@ class KnowledgeRagMiddleware(GraphMiddlewareProtocol):
             return None
         return f"【会话级工作记忆（本会话已沉淀）】\n{text}"
 
-    @staticmethod
-    def _build_read_envelope(
-        state: MasterAgentState, max_iterations: int
-    ) -> PipelineEnvelope:
-        trace_id = state.get("trace_id") or "unknown_trace"
-        session_id = state.get("session_id") or "default_agent"
-        problem_text = KnowledgeRagMiddleware._resolve_problem_text(state)
-
-        return PipelineEnvelope(
-            trace_id=trace_id,
-            max_iterations=max_iterations,
-            problem_resolution=ResolveProblem(
-                problem_id=f"read_{trace_id}",
-                problem=problem_text or "未指定明确检索问题",
-                agent_id=session_id,
-            ),
-        )
-
-    @staticmethod
-    def _extract_rag_text(envelope: PipelineEnvelope) -> str | None:
-        resolution = envelope.problem_resolution
-        if not resolution:
-            return None
-        if getattr(resolution, "resultant_situation", None):
-            return resolution.resultant_situation
-        items = getattr(resolution, "resolutions", None) or []
-        snippets = [getattr(i, "content", None) or str(i) for i in items if i]
-        return "\n\n---\n\n".join(snippets) if snippets else None
-
     @log_execution("middleware.knowledge_rag", level=logging.DEBUG)
-    async def __call__(
-        self,
-        state: MasterAgentState,
-        next_fn: NextNodeFn,
-    ) -> Dict[str, Any]:
+    async def __call__(self, state: MasterAgentState, next_fn: NextNodeFn) -> Dict[str, Any]:
         decision = state.get("route_decision")
         # 若显式跳过检索，或目标本身就是主动知识沉淀 Agent（避免重复读写），直接放行
-        if (
-            decision is None
-            or decision.should_skip_knowledge
-            or decision.target_node == "knowledge_agent"
-        ):
+        if decision is None or decision.should_skip_knowledge or decision.target_node == "knowledge_agent":
             return await next_fn(state)
 
-        envelope = self._build_read_envelope(state, self._max_iterations)
-        updated_env = await self._engine.fast_retrieve(envelope)
-        rag_text = self._extract_rag_text(updated_env)
-        working_text = await self._search_working_memory(state)
-        profile_text = self._render_user_profile(state)
-        rag_text = "\n\n---\n\n".join(
-            part for part in (rag_text, working_text, profile_text) if part
-        )
-
+        query = self._resolve_problem_text(state)
+        parts = [
+            await self._activate_knowledge(query),
+            await self._search_working_memory(state),
+            self._render_user_profile(state),
+        ]
+        rag_text = "\n\n---\n\n".join(part for part in parts if part)
         rag_updates: Dict[str, Any] = {"rag_context": rag_text}
         enriched_state: MasterAgentState = {**state, **rag_updates}  # type: ignore[typeddict-item]
         downstream_updates = await next_fn(enriched_state)

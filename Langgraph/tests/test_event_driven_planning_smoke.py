@@ -16,7 +16,7 @@ from components.internal_knowledge.memory import (
     MemoryOpContext,
     SessionVaultPool,
 )
-from components.internal_knowledge.storage.local_markdown_storage import LocalMarkdownStorage
+from components.internal_knowledge.storage import FrameVaultStorage
 try:
     from components.planning import (
         CapabilityWorkerRegistry,
@@ -140,7 +140,7 @@ class _MockGovernorLLM:
                 ],
             )
 
-        info_dir = self._pool._root / self._sid / "debug" / "information"
+        info_dir = self._pool._root / self._sid / "notes"
         saved_ids = [
             p.stem
             for p in info_dir.glob("info_*.md")
@@ -173,17 +173,17 @@ async def test_event_driven_planning_and_memory_bus_smoke(tmp_path: Path) -> Non
     5. 全局验收通过后发布 TaskVerifiedSuccessEvent，异步触发轨道二候选知识沉淀。
     """
     session_id = "sess_arch_smoke"
-    runtime_root = tmp_path / "10_inbox" / "runtime_memory"
-    global_root = tmp_path / "20_wiki"
+    runtime_root = tmp_path / "runtime_memory"
+    global_root = tmp_path / "frame_vault"
 
     EventBusCatalog.discover(("components.internal_knowledge.memory",))
     event_bus = AsyncEventBus(max_payload_bytes=2048)
 
     pool = SessionVaultPool(runtime_root=runtime_root)
-    global_storage = LocalMarkdownStorage(vault_root=global_root, top_k=5)
+    global_storage = FrameVaultStorage(global_root)
     mock_engine = MagicMock()
     mock_engine.storage = global_storage
-    mock_engine.organization.organize = AsyncMock(side_effect=lambda env: env)
+    mock_engine.extract_and_store = AsyncMock(side_effect=lambda infos, status="draft": global_storage.save_informations(infos))
 
     runtime_memory = IsomorphicMemoryRouter(
         MemoryOpContext(pool=pool, global_storage=global_storage, global_engine=mock_engine)
@@ -252,9 +252,9 @@ async def test_event_driven_planning_and_memory_bus_smoke(tmp_path: Path) -> Non
         assert "(v1 | 2/2)" in joined_status
 
         await asyncio.sleep(0.05)
-        mock_engine.organization.organize.assert_awaited_once()
-        promoted_files = list((global_root / "debug" / "information").glob("info_*.md"))
-        assert len(promoted_files) >= 1, "验真通过的切片应已通过总线订阅插件异步沉淀至 20_wiki/debug/"
+        mock_engine.extract_and_store.assert_awaited_once()
+        promoted_files = list((global_root / "information").glob("info_*.md"))
+        assert len(promoted_files) >= 1, "验真通过的切片应已通过总线订阅插件异步沉淀至 frame_vault/information/"
     finally:
         _obs_legacy._stream_queue_var.reset(q_token)
         reset_observability_context(tokens)

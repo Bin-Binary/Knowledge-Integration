@@ -1,0 +1,104 @@
+# ==============================================================================
+# [正式权威词典] 全局低区分度表征池 (noise_pool.yaml)
+# 维护方式: 人工维护 (不参与 10_inbox 自动合入)
+# 形式化约束:
+#   - 约束5 (互斥完备): 本池内所有正则严禁与 issues_categorize/*.yaml 中的高区分度 LU 重叠
+#   - 约束7 (单点噪声): 命中本池词元不具备独立激活任何 Frame 的能力，仅作为上下文修饰或共现组合因子
+# ==============================================================================
+
+# [str] 配置结构版本号
+schema_version: "1.0.0"
+
+# [str] 文件定位与约束声明
+description: "全局低区分度表征池：单点命中视为噪声，不具备独立激活任何 Frame 的能力"
+
+# [list[regex str]] 直接丢弃的非日志管理噪声 (阶段1窗口切片前整行过滤剔除)
+discard_patterns:
+  - "修复超时"
+
+# [dict[str, list[regex str]]] 按语义类别分组的低区分度词元池 (供共现路由表组合与槽位快速判定使用)
+low_discriminative_tokens:
+  # 1. 进程退出码与信号强杀类
+  process_exit:
+    - "exit 1"
+    - "exit 2"
+    - "exit 127"
+    - "exit 137"
+    - "exit 143"
+    - "Killed"
+    - "Aborted"
+    - "Segmentation fault"
+    - "script returned exit code \\d+"
+
+  # 2. 超时与进程卡死类
+  timeout_hang:
+    - "Timeout"
+    - "Timed out"
+    - "timed out after \\d+s"
+    - "Operation timed out"
+    - "Watchdog"
+    - "No output received"
+
+  # 3. CI 流水线通用终止包装类
+  pipeline_generic:
+    - "Build failed"
+    - "Job failed"
+    - "Step failed"
+    - "Failed to complete this step"
+    - "make: \\*\\*\\* \\[all\\] Error"
+    - "ninja: build stopped"
+    - "Finished: FAILURE"
+
+  # 4. 内存安全检测工具通用报错类
+  memory_sanitizer:
+    - "AddressSanitizer: heap-use-after-free"
+    - "AddressSanitizer: SEGV"
+    - "AddressSanitizer: stack-buffer-overflow"
+
+  # 5. 多义系统级报错类 (需结合上下文修饰词才能确定归属大类)
+  ambiguous_system_errors:
+    - "No such file or directory"
+    - "Permission denied"
+    - "Connection refused"
+    - "cannot open shared object file"
+    - "404 Not Found"
+    - "undefined symbol: .*"
+
+  # 6. 领域上下文修饰词 (与多义词组合构成共现路由，或触发高区分度 LU 的 context_overrides)
+  context_modifiers:
+    - "tool_links"
+    - "glog"
+    - "open source"
+    - "x86"
+    - "aarch64"
+    - "64-bit"
+    - "3rd"
+    - "cmpt"
+    - "\\.jar"
+    - "\\.war"
+    - "nexus"
+    - "version"
+    - "conflict"
+    - "LLT"
+    - "build/"
+    - "ldd"
+    - "\\.so"
+    - "\\.a"
+    - "lib"
+    - "CMakeFiles"
+    - "artifactory"
+    - "\\.tar\\.gz"
+    - "\\.whl"
+    - "dlopen"
+    - "pip"
+    - "mvn"
+    - "npm"
+    - "artget"
+    - "gtest"
+    - "pytest"
+    - "futex"
+    - "Out of memory"
+    - "oom-killer"
+    - "cgroup"
+    - "mockcpp"
+    - "\\d+\\.\\d+\\.\\d+"

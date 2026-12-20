@@ -36,6 +36,10 @@ ROUND_BUDGET_VAR: contextvars.ContextVar[Optional[int]] = contextvars.ContextVar
 LAST_EVENT_VAR: contextvars.ContextVar[Optional[ReducedEventSnapshot]] = contextvars.ContextVar(
     "deepagent_last_event", default=None
 )
+# 控熵遥测：由 Runner 注入 [峰值字节, 折叠消息总数]，供成本归因取数，禁止挂 self
+CONTEXT_STATS_VAR: contextvars.ContextVar[Optional[List[int]]] = contextvars.ContextVar(
+    "deepagent_context_stats", default=None
+)
 
 # 相位阈值：探索期放宽 1.5 倍，执行期按基线，收口期收紧至 0.75 倍
 EXPLORATION_PHASE_RATIO = 0.35
@@ -87,6 +91,14 @@ class DeepAgentContextWindowMiddleware(AgentMiddleware):
             f"以下为已核验的结构化印记（禁止重复读取已列明文件）："
             f"{json.dumps(payload, ensure_ascii=False)}"
         ))
+    @staticmethod
+    def _record_context_stats(total_bytes: int, folded: int) -> None:
+        """累加控熵遥测：峰值取历史最大装配体积，折叠数按次累加（未注入时静默跳过）"""
+        stats = CONTEXT_STATS_VAR.get()
+        if stats is None:
+            return
+        stats[0] = max(stats[0], total_bytes)
+        stats[1] += folded
     def _govern_context(self, messages: Sequence[BaseMessage], *, current_round: int,
                         max_rounds: Optional[int]) -> List[BaseMessage]:
         """Pre-call 控熵：基础折叠 -> 去重旧快照 -> 体积核算 -> 超阈值时剪切为事件快照"""
@@ -96,9 +108,11 @@ class DeepAgentContextWindowMiddleware(AgentMiddleware):
         total_bytes = sum(estimate_message_bytes(msg) for msg in cleaned)
         limit_bytes = self._phase_limit_bytes(current_round, max_rounds)
         if total_bytes <= limit_bytes:
+            self._record_context_stats(total_bytes, 0)
             return cleaned
         head, middle, tail = partition_messages_safely(cleaned, self._keep_recent)
         if not middle:
+            self._record_context_stats(total_bytes, 0)
             return cleaned
         imprint = extract_imprint_from_messages(middle)
         previous_event = LAST_EVENT_VAR.get()
@@ -115,6 +129,7 @@ class DeepAgentContextWindowMiddleware(AgentMiddleware):
         LAST_EVENT_VAR.set(event)
         logger.info("[DeepAgentContextWindow:%s] 控熵剪切触发 round=%s/%s | bytes=%d > limit=%d | 折叠消息=%d",
                     self._worker_name, current_round, max_rounds, total_bytes, limit_bytes, len(middle))
+        self._record_context_stats(total_bytes, len(middle))
         return [*head, self._render_baseline_message(
             event, current_round=current_round, collapsed_count=len(middle)), *tail]
     @staticmethod

@@ -68,6 +68,11 @@ from .governance import(
     HumanApprovalGateProtocol,
 
 )
+
+# 9.知识底座协议
+from .knowledge import (
+    FrameKnowledgeProtocol,
+)
 __all__ = [
     # Agent & Registry
     "AgentProtocol",
@@ -98,5 +103,6 @@ __all__ = [
     "RuntimeMemoryProtocol",
     # governance
     "HumanApprovalGateProtocol",
-
+    # knowledge
+    "FrameKnowledgeProtocol",
 ]

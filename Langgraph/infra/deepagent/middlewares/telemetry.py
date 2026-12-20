@@ -12,6 +12,7 @@ from langgraph.prebuilt.tool_node import ToolCallRequest
 
 from infra.deepagent.middlewares.context_window import ROUND_BOX_VAR
 from infra.observability import emit_component_status
+from infra.observability.context_vars import bind_call_context, reset_call_context
 from infra.exceptions import ProcessCulminationRelaySignal
 logger = logging.getLogger(__name__)
 
@@ -82,7 +83,12 @@ class DeepAgentTelemetryMiddleware(AgentMiddleware):
 
         msg_count = len(raw_msgs)
         logger.info("[DeepAgent:%s] 🧠 LLM Round #%d (messages=%d)", self._worker_name, round_num, msg_count)
-        return await handler(request)
+        # 为本次 LLM 调用绑定 branch/round，使 Token 遥测落痕可归因到具体步骤与轮次
+        call_tokens = bind_call_context(self._worker_name, round_num)
+        try:
+            return await handler(request)
+        finally:
+            reset_call_context(call_tokens)
 
     async def awrap_tool_call(
         self,

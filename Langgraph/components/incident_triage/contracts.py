@@ -86,6 +86,14 @@ class TriageEnvelope(TriageImmutableModel):
 
 
 @runtime_checkable
+class TriageLLMProtocol(Protocol):
+    """结构化 LLM 客户端契约：UNKNOWN 兜底聚类策略的唯一依赖"""
+
+    def generate_structured(self, messages: List[Dict[str, str]], response_schema: Any, **kwargs: Any) -> Any:
+        ...
+
+
+@runtime_checkable
 class KnowledgeBridgeProtocol(Protocol):
     def search_solutions(self, query: str, limit: int = 3) -> Sequence[KnowledgeSolution]:
         ...
@@ -97,9 +105,9 @@ class KnowledgeBridgeProtocol(Protocol):
 @runtime_checkable
 class TriageEvolutionBridgeProtocol(Protocol):
     def emit_debug_proposal(self, payload: Dict[str, Any]) -> str:
-        """生命周期 1：将在线兜底产出的规则草案与错误切片落盘 10_inbox/debug/，返回 proposal_id"""
+        """生命周期 1：把在线兜底产出的规则草案与错误切片统一落盘 frame_vault，返回 proposal_id"""
         ...
 
     def delegate_verification(self, proposal_id: str, problem_context: Dict[str, Any]) -> str:
-        """生命周期 2（委托模式）：向下游知识库/规划代理派发问题驱动实战校验任务，返回 task_id"""
+        """生命周期 2（委托模式）：向知识底座派发问题驱动实战校验任务，验真通过则把草稿框架升级为 verified"""
         ...

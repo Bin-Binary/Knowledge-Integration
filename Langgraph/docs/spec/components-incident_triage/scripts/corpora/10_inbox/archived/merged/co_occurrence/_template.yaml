@@ -1,0 +1,64 @@
+# ==============================================================================
+# [模板文件] 共现降级路由增量提案契约 (运行时引擎与合入脚本自动跳过 "_" 开头的文件)
+# 正式生成文件命名规范: co_occurrence__<6位哈希>.yaml
+# 适用场景: 当日志中不存在单一高区分度指纹，但某多义报错与特定上下文词元组合出现可唯一锁定大类时使用
+# ==============================================================================
+
+# ------------------------------------------------------------------------------
+# 1. 演化生命周期元数据 (合入 corpora/20_wiki/co_occurrence.yaml 时自动剥离)
+# ------------------------------------------------------------------------------
+evolution_meta:
+  # [str] 提案全局唯一标识，严格等于文件名主干 (co_occurrence__<sig>)
+  proposal_id: "co_occurrence__<sig>"
+
+  # [enum] 生命周期状态: debug | release | merged | rejected
+  stage: "merged"
+
+  # [enum] 固定为 append_co_occurrence，表示向全局共现路由表追加组合规则
+  proposal_type: "append_co_occurrence"
+
+  # [str] 固定指向正式共现路由表相对路径
+  target_relpath: "co_occurrence.yaml"
+
+  # [float, 0.0~1.0] 规则可信度评分 (debug <= 0.50; release >= 0.85)
+  confidence: 0.45
+
+  # [int] 累计命中该共现组合的未知日志样本数
+  sample_size: 1
+
+  # [ISO-8601 str] 首次创建时间
+  created_at: "YYYY-MM-DDTHH:MM:SSZ"
+
+  # [ISO-8601 str] 最近更新时间
+  updated_at: "YYYY-MM-DDTHH:MM:SSZ"
+
+  # [dict | null] 离线受控批验证报告摘要
+  verification_report: null
+
+# ------------------------------------------------------------------------------
+# 2. 共现路由规则载荷 (与 corpora/20_wiki/co_occurrence.yaml 1:1 Schema 同构)
+# ------------------------------------------------------------------------------
+co_occurrence_routes:
+  - # [str] 共现规则唯一 ID，建议以 co_auto_ 为前缀
+    id: "co_auto_<descriptive_name>"
+
+    # [list[regex str]] 核心多义低区分度词元列表 (命中任一即可)
+    # 形式化约束 (约束2/10): 列表中每一项必须已在 noise_pool.yaml 中注册
+    ambiguous_patterns:
+      - "<AMBIGUOUS_LOW_TOKEN>"
+
+    # [list[regex str]] 伴随上下文低区分度词元列表 (命中任一即可，与 ambiguous_patterns 构成逻辑 AND 组合)
+    # 形式化约束 (约束2/10): 列表中每一项必须已在 noise_pool.yaml 中注册
+    context_any_patterns:
+      - "<CONTEXT_LOW_TOKEN>"
+
+    # [str] 组合命中后跳转激活的目标问题大类 ID (必须对应 issues_categorize/ 下已存在的 frame_id)
+    target_frame: "<TARGET_FRAME_ID>"
+
+    # [dict] 跳转激活目标大类后，默认填充的 Core 必填根因槽位值
+    default_core_fill:
+      Conflict_Type: "<CORE_ENUM_VALUE>"
+      Target_Component: "<CORE_ENUM_VALUE>"
+
+    # [str] 该共现组合背后的物理故障机理说明 (供人工审批可读性核验)
+    description: "<自动归纳的共现降级路由规则物理机理说明>"

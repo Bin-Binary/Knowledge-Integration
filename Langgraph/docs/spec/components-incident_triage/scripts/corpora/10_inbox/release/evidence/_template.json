@@ -1,0 +1,40 @@
+{
+  "_schema_doc": {
+    "_purpose": "伴随原始错误窗口存证文件，与同名 .yaml 提案一一对应，仅流转于 10_inbox 内部，不合入 20_wiki",
+    "proposal_id": "[str] 关联的提案唯一ID，与同名 .yaml 文件名主干严格一致 (<target_stem>__<sig>)",
+    "pattern_signature": "[str] 提案正则归一化后的6位短哈希指纹，用于在线同簇样本自动归并",
+    "samples": "[list[object]] 触发该提案的真实历史 CI 失败日志切片集合 (上限保留20条典型样本，供离线回放)",
+    "samples[].job_name": "[str] 触发未知兜底的 CI 构建/测试任务名称",
+    "samples[].captured_at": "[ISO-8601 str] 在线分诊捕获该样本的 UTC 时间戳",
+    "samples[].windows_text": "[str] 经阶段1错误锚点(±10行)切片并区间合并后的高信噪比日志上下文",
+    "samples[].hit_low_tokens": "[list[str]] 在该窗口中同步命中的全局低区分度噪声词元列表",
+    "samples[].llm_predicted_core": "[dict] 在线 LLM 兜底推演时给出的 Core 槽位预测值 (作为离线正向召回比对基准)",
+    "sandbox_verification": "[object] 离线受控环境批验证审计结果 (debug 阶段全为 null，晋升 release 时由验证器回填)",
+    "sandbox_verification.verified_at": "[ISO-8601 str | null] 离线批验证执行时间",
+    "sandbox_verification.positive_recall_rate": "[float | null] 正向召回率: 挂载提案后对本文件 samples 的命中激活比例 (要求 >= 0.90)",
+    "sandbox_verification.golden_set_regression_drift": "[float | null] 负向退化率: 挂载提案后对历史黄金测试集已有分类的篡改比例 (要求严格 == 0.0)",
+    "sandbox_verification.formal_lint_passed": "[bool | null] 是否通过 TaxonomyLoader 形式化不变量静态校验 (单射性/互斥性/无环性)"
+  },
+  "proposal_id": "<target_stem>__<sig>",
+  "pattern_signature": "<sig>",
+  "samples": [
+    {
+      "job_name": "<ci_job_name>",
+      "captured_at": "YYYY-MM-DDTHH:MM:SSZ",
+      "windows_text": "<±10行合并后的错误锚点窗口切片>",
+      "hit_low_tokens": [
+        "<命中低区分度词元>"
+      ],
+      "llm_predicted_core": {
+        "Conflict_Type": "<CORE_ENUM_VALUE>",
+        "Target_Component": "<CORE_ENUM_VALUE>"
+      }
+    }
+  ],
+  "sandbox_verification": {
+    "verified_at": null,
+    "positive_recall_rate": null,
+    "golden_set_regression_drift": null,
+    "formal_lint_passed": null
+  }
+}

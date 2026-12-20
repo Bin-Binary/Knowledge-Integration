@@ -1,0 +1,37 @@
+# ==============================================================================
+# [正式权威词典] 框架间拓扑关系有向无环图 (relations.yaml)
+# 维护方式: 人工维护 (不参与 10_inbox 自动合入)
+# 运行时用途: 当单条日志同时激活多个 Frame (级联报错) 时，在阶段3基于本图裁剪下游派生框架，锁定最上游根因
+# 形式化约束: 所有有向边必须构成 DAG (有向无环图)，启动期由 TaxonomyLoader 执行环路检测
+# ==============================================================================
+
+schema_version: "1.0.0"
+description: "Frame 间拓扑关系有向无环图（DAG）：用于多 Frame 级联激活时的上游根因剪枝"
+
+# [list[dict]] 框架间有向拓扑边集合
+relations:
+  - # [str] 上游源框架 ID (必须对应 issues_categorize/*.yaml 中的 frame_id)
+    source: COMPUTE_RESOURCE_BOTTLENECK
+    # [str] 下游目标框架 ID
+    target: BUILD_DEPENDENCY_CONFLICT
+    # [enum] 关系类型:
+    #   - Causative: source 物理上直接引发 target (强因果，剪枝优先级最高)
+    #   - Precedes:  source 在流水线阶段上先于 target (阶段先后，上游阻断导致下游失效)
+    #   - Inherits:  source 为 target 的泛化父框架 (子框架继承父框架 Core 槽位定义)
+    type: Causative
+    # [float, 0.0~1.0] 拓扑边置信权重
+    weight: 1.0
+    # [str] 该因果/先后关系的物理机理说明
+    rationale: "内存溢出(OOM)或磁盘满强杀编译器/拉取进程，进而表现为依赖解压或链接失败"
+
+  - source: COMPUTE_RESOURCE_BOTTLENECK
+    target: CODE_LOGIC_CONCURRENCY_DEFECT
+    type: Causative
+    weight: 1.0
+    rationale: "测试容器资源耗尽触发 cgroup/oom-killer 强杀，表现类似测试进程异常崩溃"
+
+  - source: BUILD_DEPENDENCY_CONFLICT
+    target: CODE_LOGIC_CONCURRENCY_DEFECT
+    type: Precedes
+    weight: 0.8
+    rationale: "构建与依赖拉取阶段严格先于单元测试/集成测试执行阶段"

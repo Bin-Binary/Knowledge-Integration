@@ -186,6 +186,20 @@ def extract_imprint_from_messages(messages: Sequence[BaseMessage]) -> Dict[str, 
     }
 
 
+def sanitize_tool_call_pairs(messages: Sequence[BaseMessage]) -> List[BaseMessage]:
+    """剔除无应答的 tool_calls 与孤立 ToolMessage，保证消息配对结构合法（规划/推理共用）"""
+    paired = {m.tool_call_id for m in messages if isinstance(m, ToolMessage)}
+    live_ids: set[str] = set()
+    kept: List[BaseMessage] = []
+    for msg in messages:
+        call_ids = {c.get("id") for c in (getattr(msg, "tool_calls", None) or [])}
+        if call_ids and not call_ids <= paired:
+            continue
+        live_ids |= call_ids
+        kept.append(msg)
+    return [m for m in kept if not isinstance(m, ToolMessage) or m.tool_call_id in live_ids]
+
+
 __all__ = [
     "BASELINE_SNAPSHOT_PREFIX",
     "compact_ai_tool_calls",
@@ -193,4 +207,5 @@ __all__ = [
     "estimate_message_bytes",
     "extract_imprint_from_messages",
     "partition_messages_safely",
+    "sanitize_tool_call_pairs",
 ]

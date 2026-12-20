@@ -26,6 +26,7 @@ from infra.sanitization_pipeline import InputSanitizationPipeline
 from protocols.integration import SkillCatalogProtocol, ToolRegistryProtocol
 from schemas import AgentResponse, AgentStatus, AgentStep, RouteContext
 from infra.deepagent.middlewares.context_window import (
+    CONTEXT_STATS_VAR,
     LAST_EVENT_VAR,
     ROUND_BOX_VAR,
     ROUND_BUDGET_VAR,
@@ -92,10 +93,7 @@ class DeepAgentWorkerRunner:
         if limit != base:
             logger.info(
                 "[BudgetApply] worker=%s max_rounds=%d recursion_limit=%d(静态 %d, 每轮 %d superstep)",
-                self._spec.worker_name,
-                self._budget_max_rounds,
-                limit,
-                base,
+                self._spec.worker_name, self._budget_max_rounds, limit, base,
                 self._spec.recursion_per_round,
             )
         return limit
@@ -129,10 +127,7 @@ class DeepAgentWorkerRunner:
         relay.imprint_legacy = imprint
         logger.info(
             "[RelayVerify:%s] 声明 %d 条 → 可信 %d / 缺失 %d / 被拒 %d",
-            self._spec.worker_name,
-            len(claims),
-            len(result.verified),
-            len(result.missing),
+            self._spec.worker_name, len(claims), len(result.verified), len(result.missing),
             len(result.rejected_by_guard),
         )
 
@@ -229,6 +224,7 @@ class DeepAgentWorkerRunner:
 
         try:
             round_token = ROUND_BOX_VAR.set([0])
+            context_token = CONTEXT_STATS_VAR.set([0, 0])
             event_token = LAST_EVENT_VAR.set(None)
             budget_token = (
                 ROUND_BUDGET_VAR.set(self._budget_max_rounds)
@@ -259,6 +255,8 @@ class DeepAgentWorkerRunner:
                     "worker_name": self._spec.worker_name,
                     "backend_profile": self._spec.backend_profile,
                     "executed_tool_calls": len(steps),
+                    "context_bytes_peak": (CONTEXT_STATS_VAR.get() or [0, 0])[0],
+                    "context_fold_total": (CONTEXT_STATS_VAR.get() or [0, 0])[1],
                 },
             )
         except ProcessCulminationRelaySignal as relay:
@@ -286,4 +284,5 @@ class DeepAgentWorkerRunner:
             if budget_token is not None:
                 ROUND_BUDGET_VAR.reset(budget_token)
             LAST_EVENT_VAR.reset(event_token)
+            CONTEXT_STATS_VAR.reset(context_token)
             ROUND_BOX_VAR.reset(round_token)

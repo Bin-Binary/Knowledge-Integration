@@ -1,0 +1,37 @@
+# 域内知识库内聚配置（代码与数据物理隔离：相对路径一律相对 REPO_ROOT 解析，禁止 cwd 漂移）
+storage:
+  vault_root: "../workspace/knowledge_vault/frame_vault"
+  nltk_data_dir: "../workspace/resources/nltk_data"
+  overload_info_threshold: 15
+  hard_delete: false
+
+activation:
+  active_normalizer: "bilingual_wordnet"
+  active_converger: "four_step_convergence"
+  active_renderer: "markdown_cognitive_prefix"
+  include_draft: false
+  max_hops: 2
+  max_entry_frames: 3
+  scores:
+    exact_match: 1.0
+    lemma_match: 0.9
+    bigram_max: 0.6
+    bilingual_bonus: 0.3
+    parent_absorb_ratio: 0.5
+  thresholds:
+    deterministic_min_score: 0.55
+    relative_margin_ratio: 0.65
+    vector_min_similarity: 0.72
+
+organization:
+  quality_threshold: 0.5
+  min_valid_length: 20
+  max_concurrency: 5
+  extraction_max_input_chars: 2400
+  organize_timeout_seconds: null
+
+export:
+  xml_output_dir: "../workspace/knowledge_vault/frame_vault_export"
+  xml_filename: "frameset.xml"
+  xml_indent_chars: 2
+  include_draft: false

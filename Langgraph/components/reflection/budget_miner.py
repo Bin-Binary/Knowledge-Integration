@@ -3,7 +3,7 @@
 
 设计原则：
 1. 零 LLM 自由度：候选值全部由确定性算术推导，模型不参与数值裁决（D7）。
-2. 最小够用：未触顶时向实际用量收紧，触顶时追加余量，保证永不欠预算。
+2. 最小够用且不倒缩：触顶时追加余量；候选轮次永不低于现行配额（R6 保护）。
 3. 样本量加权：单次抖动不会直接改写卡面，随样本累积逐步收敛。
 """
 from __future__ import annotations
@@ -12,7 +12,7 @@ import math
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Optional
 
-from infra.budget.keys import budget_card_artifact_id, normalize_task_type
+from infra.budget.keys import budget_card_artifact_id, normalize_task_type_key
 
 if TYPE_CHECKING:  # 仅类型期依赖，避免运行期循环导入
     from infra.budget.resolution import BudgetCard
@@ -35,7 +35,7 @@ class BudgetCardDraft:
     artifact_id: str
     task_type: str
     complexity: str
-    max_rounds: int
+    max_worker_rounds: int
     max_step_relays: int
     max_replans: int
     max_concurrency: int
@@ -81,6 +81,11 @@ def _current(primary: Any, fallback: Any) -> int:
     return 0
 
 
+def _no_shrink(candidate: int, current: int) -> int:
+    """R6 倒缩保护：候选轮次永不低于现行配额，杜绝反思卡把 24 轮砍到 16"""
+    return max(1, int(candidate), int(current))
+
+
 def _next_version(base_version: Optional[str], sample_size: int) -> str:
     """版本号随样本量单调递增（如 v1 -> v1.21），便于审计追踪"""
     base = str(base_version or "v1").split(_VERSION_SEPARATOR)[0] or "v1"
@@ -94,7 +99,7 @@ def mine_budget_card(
     policy_version: Optional[str] = None,
 ) -> Optional[BudgetCardDraft]:
     """把一次验真任务的消耗快照折算为预算卡候选；无有效任务类型时返回 None"""
-    task_type = normalize_task_type(getattr(trace, "task_type", "") or "")
+    task_type = normalize_task_type_key(getattr(trace, "task_type", "") or "")
     if not task_type:
         return None
 
@@ -103,23 +108,31 @@ def mine_budget_card(
     sample_size = previous_samples + 1
     confidence = min(_CONFIDENCE_CAP, _CONFIDENCE_BASE + _CONFIDENCE_STEP * sample_size)
 
-    current_rounds = _current(getattr(existing, "max_rounds", None), getattr(trace, "max_rounds", None))
+    current_rounds = _current(
+        getattr(existing, "max_worker_rounds", None), getattr(trace, "max_worker_rounds", None)
+    )
     rounds_observed = _observed(getattr(trace, "rounds_used", None))
     if rounds_observed is None:
-        max_rounds = max(1, current_rounds)
+        max_worker_rounds = max(1, current_rounds)
     else:
         rounds_buffer = max(1, int(math.ceil(rounds_observed * _ROUNDS_MARGIN_RATIO)))
-        max_rounds = _blend(
-            getattr(existing, "max_rounds", None),
-            previous_samples,
-            _tighten(rounds_observed, current_rounds, rounds_buffer),
+        max_worker_rounds = _no_shrink(
+            _blend(
+                getattr(existing, "max_worker_rounds", None),
+                previous_samples,
+                _tighten(rounds_observed, current_rounds, rounds_buffer),
+            ),
+            current_rounds,
         )
 
+    observed_relays = _observed(getattr(trace, "observed_max_step_relays", None))
+    if not observed_relays:
+        observed_relays = _observed(getattr(trace, "relays_used", 0)) or 0
     current_relays = _current(getattr(existing, "max_step_relays", None), getattr(trace, "max_step_relays", None))
     max_step_relays = _blend(
         getattr(existing, "max_step_relays", None),
         previous_samples,
-        _tighten(_observed(getattr(trace, "relays_used", 0)) or 0, current_relays, _RELAYS_BUFFER),
+        _tighten(observed_relays, current_relays, _RELAYS_BUFFER),
     )
 
     current_replans = _current(getattr(existing, "max_replans", None), getattr(trace, "max_replans", None))
@@ -142,7 +155,7 @@ def mine_budget_card(
         artifact_id=budget_card_artifact_id(task_type, complexity),
         task_type=task_type,
         complexity=complexity,
-        max_rounds=max_rounds,
+        max_worker_rounds=max_worker_rounds,
         max_step_relays=max_step_relays,
         max_replans=max_replans,
         max_concurrency=max_concurrency,
@@ -159,7 +172,7 @@ def render_budget_card(draft: BudgetCardDraft, *, session_id: str = "", source: 
         f"artifact_id: {draft.artifact_id}",
         f"task_type: {draft.task_type}",
         f"complexity: {draft.complexity}",
-        f"max_rounds: {draft.max_rounds}",
+        f"max_worker_rounds: {draft.max_worker_rounds}",
         f"max_step_relays: {draft.max_step_relays}",
         f"max_replans: {draft.max_replans}",
         f"max_concurrency: {draft.max_concurrency}",

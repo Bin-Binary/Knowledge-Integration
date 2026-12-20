@@ -101,6 +101,9 @@ class DeepWorkerSpec(BaseModel):
     in_task_keep_recent: int = 12
     tool_msg_threshold: int = 500
     max_context_bytes: int = 32768
+    max_read_file_chars: int = 6000
+    max_parallel_reads: int = 4
+    enable_read_cache: bool = True
     baseline_ttl_seconds: Dict[str, int] = Field(
         default_factory=lambda: {
             "HIGHLY_COMPRESSED": 300,

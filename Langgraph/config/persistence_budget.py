@@ -40,6 +40,27 @@ class CheckpointConfig(BaseModel):
         description="SQLite 检查点文件路径（相对项目根目录或绝对路径，由 opener_params 归一化）",
     )
 
+    max_checkpoints_per_thread: int = Field(
+        default=24, ge=2, le=4096,
+        description="单 thread 快照数上限：超过即裁剪，只保留最近 K 个 superstep",
+    )
+    keep_last_checkpoints: int = Field(
+        default=6, ge=1, le=512,
+        description="裁剪时保留的最近 superstep 快照数（K）",
+    )
+    max_thread_bytes: int = Field(
+        default=16 * 1024 * 1024, ge=65536,
+        description="单 thread 检查点字节上限（默认 16MB），与快照数上限取或关系",
+    )
+    vacuum_threshold_mb: int = Field(
+        default=200, ge=1, le=65536,
+        description="库体积超过该值后执行一次性 VACUUM 回收空闲页（MB）",
+    )
+    warn_size_mb: int = Field(
+        default=200, ge=1, le=65536,
+        description="库文件或 WAL 体积超过该值即打告警日志（MB）",
+    )
+
     def resolved_sqlite_path(self) -> str:
         """归一化为绝对路径：相对路径以项目根目录为基准（config/ 的上级目录）"""
         path = Path(self.sqlite_path).expanduser()

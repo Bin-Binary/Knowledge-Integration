@@ -9,10 +9,8 @@ from .contracts import TriageEnvelope
 from .pipeline_config import PipelineConfig, load_pipeline, load_taxonomy
 from .registry import TriageStageRegistry
 from .taxonomy import FaultTaxonomyConfig
-from .wiki_loader import load_taxonomy_from_wiki
 
 _CONFIG_DIR = Path(__file__).parent / "configs"
-_DEFAULT_WIKI = _CONFIG_DIR / "corpora" / "20_wiki"
 
 
 def default_config_dir() -> Path:
@@ -28,18 +26,13 @@ class TriageEngine:
         pipeline: Optional[PipelineConfig] = None,
         knowledge_bridge: Any = None,
         llm_client: Any = None,
-        wiki_dir: Optional[str | Path] = None,
         evolution_bridge: Any = None,
     ) -> None:
         pipeline_file = Path(pipeline_path) if pipeline_path else _CONFIG_DIR / "pipeline.json"
         if taxonomy is not None:
             self._taxonomy = taxonomy
-        elif wiki_dir is not None:
-            self._taxonomy = load_taxonomy_from_wiki(wiki_dir)
         elif taxonomy_path is not None:
             self._taxonomy = load_taxonomy(Path(taxonomy_path))
-        elif _DEFAULT_WIKI.is_dir() and (_DEFAULT_WIKI / "noise_pool.yaml").is_file():
-            self._taxonomy = load_taxonomy_from_wiki(_DEFAULT_WIKI)
         else:
             self._taxonomy = load_taxonomy(_CONFIG_DIR / "taxonomy.json")
         self._pipeline = pipeline if pipeline is not None else load_pipeline(pipeline_file)

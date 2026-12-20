@@ -1,0 +1,151 @@
+# ==============================================================================
+# [正式语义框架] 构建与依赖冲突 (issues_categorize/build_dependency.yaml)
+# 维护方式: 人工冷启动 + 接收 10_inbox/release/issues_categorize/build_dependency__*.yaml 自动合入
+# 形式化约束 (约束1 & 约束3): lexical_units 中的每条 pattern 必须跨所有 Frame 全局唯一 (单射消歧)
+# ==============================================================================
+
+# [str] 框架全局唯一大写标识 (供 relations.yaml 与 co_occurrence.yaml 引用)
+frame_id: BUILD_DEPENDENCY_CONFLICT
+
+# [str] 面向前端与报告展示的中文大类名称
+display_name: 构建与依赖冲突
+
+# [enum] 框架状态: active (参与正式路由) | draft (冷启动草稿，允许少量占位指纹)
+status: active
+
+# [str] 该问题大类的核心物理因果链描述 (供 LLM 弹性填槽与在线兜底理解语义边界)
+causality: "构建/依赖解析异常 -> 编译链接/产物就位失败"
+
+# [dict] 核心框架元素 (Core FE): 决定问题归属的必填根因画像维度
+core_elements:
+  Conflict_Type:
+    # [bool] 是否为必填槽位 (若确定性快捷填槽未填满，将触发阶段4轻量 LLM 枚举选择)
+    required: true
+    # [str] 兜底默认枚举值 (当 LLM 不可用或校验失败时回退使用)
+    default: Artifact_Missing
+    # [list[str]] 封闭枚举集合 (严禁输出枚举外自由文本)
+    enum:
+      - Artifact_Missing
+      - Arch_Mismatch
+      - Version_Conflict
+      - ABI_API_Incompatible
+  Target_Component:
+    required: true
+    default: 3rd_Party
+    enum:
+      - 3rd_Party
+      - Internal_Submodule
+      - Toolchain
+      - System_Shared_Lib
+
+# [dict] 外围框架元素 (Peripheral FE): 补充排障上下文的选填槽位，不改变问题定性
+peripheral_elements:
+  Trigger_Source:
+    enum:
+      - MR/版本升级
+      - 分支合并
+      - 构建参数/架构切换
+      - 制品库/镜像源变更
+  Blocked_Stage:
+    enum:
+      - 依赖拉取(Fetch/Download)
+      - 编译(Compile)
+      - 链接(Link)
+      - 打包/部署
+      - 构件测试(LLT/UT)
+
+# [list[dict]] 高区分度词元单元 (Lexical Units): 命中即强激活本 Frame
+lexical_units:
+  - # [str] 词元唯一 ID
+    id: lu_artget_not_exist
+    # [regex str] 高区分度指纹正则 (跨 Frame 严格单射)
+    pattern: "artget error.*source file not exist"
+    # [dict, 可选] 确定性快捷填槽: 命中本正则时直接填充的槽位值
+    quick_fill:
+      Conflict_Type: Artifact_Missing
+      Target_Component: 3rd_Party
+    # [list[dict], 可选] 上下文共现覆写: 当同时命中特定低区分度修饰词时覆盖默认填槽
+    context_overrides:
+      - any_low_patterns: ["tool_links", "\\d+\\.\\d+\\.\\d+"]
+        fill:
+          Conflict_Type: Artifact_Missing
+          Target_Component: 3rd_Party
+
+  - id: lu_decompress_failed
+    pattern: "decompress.*package failed"
+    quick_fill:
+      Conflict_Type: Artifact_Missing
+      Target_Component: 3rd_Party
+
+  - id: lu_maven_artifact_missing
+    pattern: "Could not find artifact .*"
+    quick_fill:
+      Conflict_Type: Artifact_Missing
+      Target_Component: 3rd_Party
+
+  - id: lu_pip_dist_missing
+    pattern: "No matching distribution found for .*"
+    quick_fill:
+      Conflict_Type: Artifact_Missing
+      Target_Component: 3rd_Party
+
+  - id: lu_dependency_resolve
+    pattern: "unable to resolve dependency"
+    quick_fill:
+      Conflict_Type: Version_Conflict
+      Target_Component: 3rd_Party
+
+  - id: lu_header_missing
+    pattern: "fatal error: .*\\.(h|hpp): No such file or directory"
+    quick_fill:
+      Conflict_Type: Artifact_Missing
+    context_overrides:
+      - any_low_patterns: ["3rd", "cmpt", "\\d+\\.\\d+\\.\\d+"]
+        fill:
+          Conflict_Type: ABI_API_Incompatible
+          Target_Component: 3rd_Party
+
+  - id: lu_linker_lib_missing
+    pattern: "cannot find -l.*"
+    quick_fill:
+      Conflict_Type: Artifact_Missing
+      Target_Component: System_Shared_Lib
+    context_overrides:
+      - any_low_patterns: ["x86", "aarch64", "64-bit"]
+        fill:
+          Conflict_Type: Arch_Mismatch
+          Target_Component: System_Shared_Lib
+
+  - id: lu_undefined_ref
+    pattern: "undefined reference to .*"
+    quick_fill:
+      Conflict_Type: ABI_API_Incompatible
+
+  - id: lu_multiple_def
+    pattern: "multiple definition of .*"
+    quick_fill:
+      Conflict_Type: ABI_API_Incompatible
+
+  - id: lu_incompatible_target
+    pattern: "incompatible target"
+    quick_fill:
+      Conflict_Type: Arch_Mismatch
+      Target_Component: System_Shared_Lib
+
+  - id: lu_wrong_format
+    pattern: "file in wrong format"
+    quick_fill:
+      Conflict_Type: Arch_Mismatch
+      Target_Component: System_Shared_Lib
+
+  - id: lu_skipping_incompatible
+    pattern: "skipping incompatible .* when searching for -l.*"
+    quick_fill:
+      Conflict_Type: Arch_Mismatch
+      Target_Component: System_Shared_Lib
+
+  - id: lu_glibc_missing
+    pattern: "GLIBC_.* not found"
+    quick_fill:
+      Conflict_Type: Arch_Mismatch
+      Target_Component: System_Shared_Lib

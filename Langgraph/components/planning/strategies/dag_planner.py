@@ -11,8 +11,14 @@ from components.planning.prompts import (
     build_dag_planner_system_prompt, build_early_submit_prompt,
     build_linear_chain_reject_prompt, build_plan_submit_protocol_prompt,
     build_probe_exhausted_prompt, build_replan_user_prompt,
+    build_width_overflow_reject_prompt,
 )
 from components.planning.registry import PlannerStrategyRegistry
+from components.planning.strategies.dag_width import (
+    WidthAction, resolve_plan_width,
+)
+from infra.deepagent.middlewares.compaction import sanitize_tool_call_pairs
+from infra.observability.context_vars import bind_call_context, reset_call_context
 from protocols import PlannerProtocol
 from schemas import AgentStep, RouteContext
 from schemas.plan import ExecutionPlan
@@ -41,18 +47,6 @@ class CyberneticDagPlanner(PlannerProtocol):
         self._max_probe_obs_chars = max(200, int(max_probe_obs_chars))
         self._max_context_bytes = max(1024, int(max_context_bytes))
         self._max_concurrency = max(1, int(max_concurrency))
-    @staticmethod
-    def _compute_parallel_width(plan: ExecutionPlan) -> int:
-        """计算 DAG 的最大并行宽度（同一深度层最多可并行执行的步骤数）。宽度=1 表示纯线性链。"""
-        depth_map: Dict[int, int] = {}
-        if not plan.steps:
-            return 0
-        for step in sorted(plan.steps, key=lambda s: s.step_id):
-            deps = [depth_map[d] for d in step.depends_on if d in depth_map]
-            depth_map[step.step_id] = (max(deps) + 1) if deps else 0
-        layer_counts: Dict[int, int] = {}
-        for depth in depth_map.values(): layer_counts[depth] = layer_counts.get(depth, 0) + 1
-        return max(layer_counts.values()) if layer_counts else 1
     def apply_budget(self, *, max_rounds: int, max_concurrency: Optional[int] = None,
                      max_probe_obs_chars: Optional[int] = None,
                      max_context_bytes: Optional[int] = None) -> None:
@@ -90,39 +84,33 @@ class CyberneticDagPlanner(PlannerProtocol):
         folded = sum(len(str(m.content)) for m in messages if isinstance(m, ToolMessage))
         logger.info("[CyberneticDagPlanner] 探针观察原位折叠：%d -> %d 字节", total, folded)
         return folded
-    @staticmethod
-    def _sanitize_messages(messages: List[BaseMessage]) -> List[BaseMessage]:
-        """兜底净化：剔除无应答的 tool_calls 及其孤立的 ToolMessage，保证消息配对结构合法"""
-        paired = {m.tool_call_id for m in messages if isinstance(m, ToolMessage)}
-        live_ids: set[str] = set()
-        kept: List[BaseMessage] = []
-        for msg in messages:
-            calls = getattr(msg, "tool_calls", None) or []
-            if calls:
-                call_ids = {c.get("id") for c in calls}
-                if not call_ids <= paired:
-                    continue
-                live_ids |= call_ids
-            kept.append(msg)
-        return [m for m in kept if not isinstance(m, ToolMessage) or m.tool_call_id in live_ids]
     def _accept_or_reject(self, plan: ExecutionPlan, *, turn: int, total_turns: int, tc_id: str,
                           messages: List[BaseMessage], plan_tool_name: str) -> Optional[ExecutionPlan]:
-        """校验交卷计划：纯线性链打回重规划，否则记录宽度日志并返回计划"""
-        width = self._compute_parallel_width(plan)
-        if width <= 1 and len(plan.steps) > 3 and turn < total_turns:
-            logger.warning("[CyberneticDagPlanner] Turn #%d 计划并行宽度=%d（%d步骤线性链），要求重新规划",
-                           turn, width, len(plan.steps))
+        """校验交卷计划：宽度超限/纯线性链打回重规划，末轮超宽串行化兜底后放行"""
+        verdict = resolve_plan_width(plan, max_concurrency=self._max_concurrency,
+                                     can_reject=turn < total_turns)
+        width, steps = verdict.width, len(plan.steps)
+        if verdict.action is WidthAction.SERIALIZE:
+            logger.warning("[CyberneticDagPlanner] Turn #%d 宽度=%d 超限且无剩余轮次，已串行化兜底",
+                           turn, width)
+            return verdict.plan
+        if verdict.action is WidthAction.REJECT:
+            logger.warning("[CyberneticDagPlanner] Turn #%d 计划并行宽度=%d 超过并发上限=%d，要求重新规划",
+                           turn, width, self._max_concurrency)
             messages.append(ToolMessage(
-                content=build_linear_chain_reject_prompt(width=width, step_count=len(plan.steps),
+                content=build_width_overflow_reject_prompt(
+                    width=width, step_count=steps, max_concurrency=self._max_concurrency),
+                tool_call_id=tc_id, name=plan_tool_name))
+            return None
+        if width <= 1 and steps > 3 and turn < total_turns:
+            logger.warning("[CyberneticDagPlanner] Turn #%d 计划并行宽度=%d（%d步骤线性链），要求重新规划",
+                           turn, width, steps)
+            messages.append(ToolMessage(
+                content=build_linear_chain_reject_prompt(width=width, step_count=steps,
                                                          max_concurrency=self._max_concurrency),
                 tool_call_id=tc_id, name=plan_tool_name))
             return None
-        if width <= 1 and len(plan.steps) > 3:
-            logger.warning("[CyberneticDagPlanner] Turn #%d 线性链计划被接受（已达最大轮次）width=%d steps=%d",
-                           turn, width, len(plan.steps))
-        else:
-            logger.info("[CyberneticDagPlanner] Turn #%d 计划并行宽度=%d steps=%d",
-                        turn, width, len(plan.steps))
+        logger.info("[CyberneticDagPlanner] Turn #%d 计划并行宽度=%d steps=%d", turn, width, steps)
         return plan
     async def _generate_plan(self, user_prompt: str, *, allow_tools: bool = True) -> ExecutionPlan:
         active_tools = list(self._tools) if allow_tools else []
@@ -156,14 +144,18 @@ class CyberneticDagPlanner(PlannerProtocol):
                 messages.append(HumanMessage(content=build_probe_exhausted_prompt(plan_tool_name)))
             bound_llm = (raw_model.bind_tools([ExecutionPlan], tool_choice="required")
                          if is_force_submit else raw_model.bind_tools(all_tools))
-            ai_msg = await bound_llm.ainvoke(messages)
+            call_tokens = bind_call_context("dag_planner", turn)
+            try:
+                ai_msg = await bound_llm.ainvoke(messages)
+            finally:
+                reset_call_context(call_tokens)
             tool_calls = getattr(ai_msg, "tool_calls", None) or []
             if not tool_calls:
                 logger.warning("[CyberneticDagPlanner] Turn #%d 未触发工具调用，转入结构化输出兜底", turn)
                 method = getattr(self._llm, "method", None)
                 build_kw = {"method": method} if method is not None else {}
                 return await raw_model.with_structured_output(ExecutionPlan, **build_kw).ainvoke(
-                    [*self._sanitize_messages(messages),
+                    [*sanitize_tool_call_pairs(messages),
                      HumanMessage(content=f"请立即输出合法的 {plan_tool_name} JSON。")])
             logger.info("[CyberneticDagPlanner] Turn #%d 调用工具: %s", turn,
                         [tc.get("name") for tc in tool_calls])

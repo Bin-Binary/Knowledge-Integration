@@ -1,0 +1,56 @@
+# ==============================================================================
+# [正式语义框架] 算力与资源瓶颈 (issues_categorize/compute_resource.yaml)
+# 维护方式: 人工冷启动 + 接收 10_inbox/release/issues_categorize/compute_resource__*.yaml 自动合入
+# ==============================================================================
+
+# [str] 框架全局唯一大写标识
+frame_id: COMPUTE_RESOURCE_BOTTLENECK
+
+# [str] 面向前端与报告展示的中文大类名称
+display_name: 算力与资源瓶颈
+
+# [enum] 框架状态: active | draft (冷启动草稿，待 SPEC_02 演化补全)
+status: draft
+
+# [str] 核心物理因果链描述
+causality: "宿主/容器内存、磁盘或网络配额耗尽 -> 进程被内核强杀或 IO 失败"
+
+# [dict] 核心框架元素 (Core FE)
+core_elements:
+  Resource_Type:
+    required: true
+    default: Memory_OOM
+    enum:
+      - Memory_OOM
+      - Disk_Space_Full
+      - File_Descriptor_Exhausted
+      - Network_Quota_Or_DNS
+  Victim_Process:
+    required: true
+    default: Compiler_Or_Test_Runner
+    enum:
+      - Compiler_Or_Test_Runner
+      - Package_Manager
+      - Container_Runtime
+
+# [dict] 外围框架元素 (Peripheral FE)
+peripheral_elements:
+  Infra_Layer:
+    enum:
+      - CI_Worker_Node
+      - K8s_Pod_Cgroup
+      - Remote_Artifact_Storage
+
+# [list[dict]] 高区分度词元单元
+lexical_units:
+  - id: lu_no_space_left
+    pattern: "No space left on device"
+    quick_fill:
+      Resource_Type: Disk_Space_Full
+      Victim_Process: Compiler_Or_Test_Runner
+
+  - id: lu_too_many_open_files
+    pattern: "Too many open files"
+    quick_fill:
+      Resource_Type: File_Descriptor_Exhausted
+      Victim_Process: Compiler_Or_Test_Runner

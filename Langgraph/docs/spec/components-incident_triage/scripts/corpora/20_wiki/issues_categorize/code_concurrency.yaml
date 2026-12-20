@@ -1,0 +1,56 @@
+# ==============================================================================
+# [正式语义框架] 代码逻辑与并发缺陷 (issues_categorize/code_concurrency.yaml)
+# 维护方式: 人工冷启动 + 接收 10_inbox/release/issues_categorize/code_concurrency__*.yaml 自动合入
+# ==============================================================================
+
+# [str] 框架全局唯一大写标识
+frame_id: CODE_LOGIC_CONCURRENCY_DEFECT
+
+# [str] 面向前端与报告展示的中文大类名称
+display_name: 代码逻辑与并发缺陷
+
+# [enum] 框架状态: active | draft (冷启动草稿，待 SPEC_02 演化补全)
+status: draft
+
+# [str] 核心物理因果链描述
+causality: "代码空指针/越界/断言失败或锁竞争 -> 进程异常崩溃或测试用例失败"
+
+# [dict] 核心框架元素 (Core FE)
+core_elements:
+  Defect_Type:
+    required: true
+    default: Assertion_Or_Logic_Failure
+    enum:
+      - Assertion_Or_Logic_Failure
+      - Memory_Corruption
+      - Deadlock_Or_Hang
+      - Unhandled_Runtime_Exception
+  Execution_Phase:
+    required: true
+    default: Unit_Test
+    enum:
+      - Unit_Test
+      - Integration_Test
+      - Static_Analysis
+
+# [dict] 外围框架元素 (Peripheral FE)
+peripheral_elements:
+  Suspect_Module:
+    enum:
+      - Business_Logic
+      - Concurrency_Primitive
+      - Mock_Or_Test_Fixture
+
+# [list[dict]] 高区分度词元单元 (满足约束1: 每个 Frame 至少拥有 1 个高区分度 LU)
+lexical_units:
+  - id: lu_gtest_failure
+    pattern: "\\[  FAILED  \\] .*\\..*"
+    quick_fill:
+      Defect_Type: Assertion_Or_Logic_Failure
+      Execution_Phase: Unit_Test
+
+  - id: lu_pytest_assertion
+    pattern: "AssertionError: .*"
+    quick_fill:
+      Defect_Type: Assertion_Or_Logic_Failure
+      Execution_Phase: Unit_Test

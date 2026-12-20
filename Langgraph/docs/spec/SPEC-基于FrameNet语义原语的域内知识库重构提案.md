@@ -1,0 +1,284 @@
+# SPEC：框架语义驱动的知识层重构（Frame-Semantic Knowledge Layer）
+
+> **归档路径**：`docs/spec/SPEC-框架语义驱动的知识层重构.md`  
+> **主责组件**：`components/internal_knowledge`（存储、构建与确定性激活）、`components/planning`（规划）  
+> **协同模块**：`infra/budget`（预算解析）、`components/reflection`（反思冒泡）、`skills/okl-authoring`（ingest 模板）  
+> **状态**：**里程碑 1 定稿（Milestone 1 Frozen · v1.0）**  
+> **v1.0 里程碑变更**：  
+> 1. 解决 v0.4 §9 全部 5 项待决问题（Q1–Q5），彻底锁定**极简两层归档形态（`information/` + `frames/<FrameName>.json` + 派生 `frame_index.json`）**与出边分布式内聚结构；  
+> 2. 剥离组件内部重型求解（`application/` 阶段），确立**“一阶静态认知前缀激活（零 LLM） ➔ 二阶原文切片惰性水合”**的渐进式披露检索范式；  
+> 3. 明确 `nltk` / `nltk_data` 的离线种子源与运行期零 I/O 词形还原边界（彻底废除外部测试 Markdown 索引表依赖）；  
+> 4. 引入《FrameNet II: Extended Theory and Practice》第 2 章拆分与合并准则，固化构建期（新建/更新）、删除期与查询期的全生命周期工程契约；  
+> 5. 追加**三项运行期安全保险丝**（`draft/verified` 准入状态位、单写者多读者并发锁、`verify_integrity()` 自愈健康检查）。  
+> **基线证据**：R5 全通关实测 `sess_r5_20261217`（`docs/reports/长程任务分析报告5.md`）  
+> **两条不可逾越的硬约束**：① **证据不可压缩，只压缩索引**；② **单一事实源（SSOT）+ 派生索引，禁止双份维护**。
+
+---
+
+## 0. 认知备忘（Why）
+
+### 0.1 为什么用框架语义学替代现有知识结构：五条理由逐条判定
+
+| # | 理由 | 判定 | 依据 / 工程落地约束 |
+|:--|:--|:--|:--|
+| ① | 天然的场景内聚与鲜明特征 | **成立，但代码域是多对多** | 一个函数常同时参与多个流程，不能「一页一框架」。采用 **Perspective 框架**（交易场景中 `Commerce_buy` / `Commerce_sell` 各自通过 `Perspective on` 挂接中性场景枢纽 `Commerce_scenario`）。 |
+| ② | 最小的场景完备性 | **半成立，且有层级边界** | FE 集是「够**识别**场景」，不是「够**填**字段」。核心 FE（`is_core=True`）定义场景唯一性；外围 FE（`is_core=False`，如时间/手段）按需补充。最小性在**场景层**成立。 |
+| ③ | 可生长的场景关联（框架间关系） | **最强，且是决定性优势** | 相对现行 `3 生命周期 × 4 粒度` 网格：**加维度=重建**（所有路径失效）；**加边=追加**（只影响局部）。关系边内聚于起点框架 JSON，是自迭代系统唯一能承受的生长方式。 |
+| ④ | 结构性基本正确的语义压缩 | **成立，但方向必须改** | `information/` 中的原文切片是**证据**，不可压。可压的是「哪一页在说什么」➔ `Frame + Core FEs` 静态前缀，压缩比约 **8–100 : 1**。 |
+| ⑤ | 统一的激活方式 | **成立，且是闭环的必要条件** | 写（构建对齐）与读（运行期激活）共用同一套「标识符拆分 ➔ 别名映射 ➔ 双轨归一化（LU 词形 + 中文子串/Bigram）➔ 向量兜底」管道。 |
+
+**一句话边界**：框架层压缩的是**索引**，不是**证据**。证据必须留指针（`info_id` + `SourceURI` 行号锚点），否则 R5 中「501 次事后折叠 → 取证丢失 → 重读」的循环会原样重演。
+
+### 0.2 「双轨」的准确含义：单一事实源，两个投影
+
+R5 的三处真实 bug（R4 分隔符漂移、R5 熔断语义漂移、R6 别名腰斩预算）证明**同一事实存在两套维护约定必然导致漂移**。因此双轨严格定义为：
+
+```text
+单一事实源（frames/<FrameName>.json + information/<info_id>.md）
+        ├──► 人向投影（离线导出原生 FrameNet XML / 网页渲染视图 / 拓扑检查报告）
+        └──► 机器向投影（派生 frame_index.json + 内存 LU 倒排索引 + L0/L1 静态认知前缀）
+```
+
+### 0.3 三层信息粒度：证据 / 槽位 / 叙述
+
+| 层 | 物理载体 | 性质 | 可否压缩 |
+|:--|:--|:--|:--|
+| **L2 证据（Evidence）** | `information/<info_id>.md`（一手代码 / 日志 / 文档原文） | 不可归一化，带确定性行号锚点 | **不可压**，运行期惰性水合 |
+| **L1 槽位（Frame & FE）** | `frames/<FrameName>.json`（`Core/Peripheral FE` + `LU` + `Relations`） | 类型化、归一化、带 `source_info_ids` 指针 | 可压至 8–100 : 1（编译为静态前缀） |
+| **L0 全局骨架（Skeleton）** | 运行期固定系统模板前缀 | 字节级稳定，跨棒/跨会话 100% 共享 | **唯一参与 KV Cache 共享的前缀层** |
+
+---
+
+## 1. 现状实测与核心收敛决策（解决 v0.4 §9 全部待决问题）
+
+### 1.1 现状召回病灶
+现行 `local_markdown_storage.py` 存在 **无 IDF（高频词主导）、长文档天然占优（分母固定）、无同义/词形归一化** 三大缺陷，导致 R5 实测中 `read_file` **786 次 / 234 唯一路径（冗余 70.2%）**、前缀命中率仅 **58.7%**。替换召回内核为「框架激活 + 按需水合」比工具层加缓存更上游。
+
+### 1.2 里程碑 1 五项核心锁定裁决（彻底关闭 v0.4 Q1–Q5）
+
+| 原待决项 | 里程碑 1 最终裁决 | 工程落地形式 |
+|:--|:--|:--|
+| **Q1. 双轨主从归属** | **`frames/<FrameName>.json` 为唯一事实源（SSOT）**；原生 XML 与全局索引均为单向派生投影。 | 废除平行双库维护，消除同步漂移。 |
+| **Q2. 首期框架规模** | 按需渐进生长，不设死板硬编码上限，通过《FrameNet II》第 2 章合并铁线与过载裂变阈值（单框 `>= 15` 切片触发裂变）控制粒度。 | 首期从本仓核心流程与 NLTK 懒加载种子起手（约 20–40 帧）。 |
+| **Q3. 全局注册表形态** | 彻底废除外部测试 Markdown 表格（`frame_index.md`），改为**自动派生的机器可读 `frame_index.json`**。 | `FrameVaultStorage` 每次写提交后原子刷新，丢失可全量自愈重建。 |
+| **Q4. 关系存储形态** | **去单点关系文件**：驳回单一 `frame_relation.json`，将有向出边直接内聚进起点框架 `<FrameName>.json`；加载时秒级构建内存双向邻接表。 | 多任务并发写入不同框架零冲突，删除框架即原子清理其出边。 |
+| **Q5. 标识绑定铁律** | **文件名与 `frame_name` 100% 严格一致**：`frames/<FrameName>.json`（遵循原生首字母大写蛇形风格 `^[A-Z][a-zA-Z0-9_]*$`）。 | 一条正则断言绑定文件与主键，彻底消灭三处命名不一致。 |
+
+---
+
+## 2. 物理归档形态与核心数据契约（Schemas）
+
+### 2.1 归档目录布局（Vault Layout）
+
+存储根目录 `<vault_root>/` 仅保留两个平级核心目录与两个轻量辅助文件，彻底删除旧版 `labeling/`、`relating/`、`ontology/` 及 `debug/release/gold` 三层子目录：
+
+```text
+<vault_root>/
+├── frame_index.json                      # 【全局框架注册表】自动派生维护，用于新建期防重对齐与秒级目录检索
+├── alias_map.json                        # 【可选】领域硬缩写/同义词映射表（如 {"k8s": "kubernetes", "重构": "refactor"}）
+├── .trash/                               # 【安全回收站】删除阶段的软删除隔离区（按时间戳归档）
+├── information/                          # 【L2 离散原文事实层】保留
+│   ├── info_8f9a2c1b4d0e7712.md          # 带 YAML Frontmatter（source URI/行号）+ 原始代码/文本切片
+│   └── info_3c11e90a7b2f4481.md
+└── frames/                               # 【L1 认知框架层】SSOT，内聚 Definition + FE + LU + Outgoing Relations
+    ├── Intentionally_create.json         # 按需从 nltk.corpus.framenet 懒加载物化的原生种子框架
+    ├── Translating.json                  # 按需从 nltk.corpus.framenet 懒加载物化的原生种子框架
+    └── Code_refactoring.json             # 领域增量抽取的框架（与原生结构 100% 同构）
+```
+
+### 2.2 `frames/<FrameName>.json` 标准结构示例
+
+```json
+{
+  "frame_name": "Code_refactoring",
+  "definition": "在保持外部行为语义不变的前提下，对代码内部结构进行等价转换。",
+  "is_lexical": true,
+  "status": "verified",
+  "frame_elements": [
+    { "name": "Cognizer", "definition": "执行转换或重构的主体", "is_core": true },
+    { "name": "Source_representation", "definition": "待重构的原始代码切片", "is_core": true },
+    { "name": "Target_representation", "definition": "重构后的目标代码结构", "is_core": true },
+    { "name": "Means", "definition": "重构遵循的设计模式或静态分析规则", "is_core": false }
+  ],
+  "lex_units": ["refactor.v", "restructure.v", "refactoring.n", "重构", "结构等价转换"],
+  "relations": [
+    {
+      "relation_type": "Inherits from",
+      "target_frame": "Translating",
+      "note": "代码重构本质上是保持语义不变的结构等价转换"
+    },
+    {
+      "relation_type": "Uses",
+      "target_frame": "Code_testing",
+      "note": "依赖测试用例验证行为等价性"
+    }
+  ],
+  "source_info_ids": ["info_8f9a2c1b4d0e7712"]
+}
+```
+
+### 2.3 8 种标准主动正向框架关系枚举（`FrameRelationType`）
+
+直接复用 FrameNet v17 原生框架间关系，**仅在起点框架 JSON 中存储主动正向关系，反向镜像关系由存储层加载时在内存中自动推导**：
+
+| 主动正向枚举值（入库存储） | 原生反向镜像标签（内存推导，不存盘） | 语义定义 | 运行期前缀扩散策略 |
+|:--|:--|:--|:--|
+| **`Inherits from`** | `Is Inherited by` | 子框架是父框架的精确特化（Is-A），继承父框架所有核心槽位约束。 | **强扩散**（向上带出父框架定义与核心 FE） |
+| **`Uses`** | `Is Used by` | 当前框架在语义或执行上预设、依赖目标背景框架（Presupposes）。 | **强扩散**（带出前置依赖背景） |
+| **`Subframe of`** | `Has Subframe(s)` | 当前框架是复杂宏观事件流中的一个子阶段。 | **中扩散**（向上带出宏观流程全景） |
+| **`Precedes`** | `Is Preceded by` | 在同一宏观流程下，当前框架在时间或逻辑上先于目标框架发生。 | **时序扩散**（提示下一步预期动作） |
+| **`Perspective on`** | `Is Perspectivized in` | 当前框架是从特定参与者视角对中性背景框架的刻画。 | **强扩散**（对齐中性背景场景） |
+| **`Is Causative of`** | *(无对称反向标签)* | 当前框架的动作直接导致目标状态或事件框架的发生。 | **因果扩散**（提示动作产生的后置状态） |
+| **`Is Inchoative of`** | *(无对称反向标签)* | 当前框架描述进入目标稳定状态框架的起始变化过程。 | **状态扩散**（关联目标稳态约束） |
+| **`See also`** | *(对称弱关联)* | 两个框架因激活词重叠易混淆，需对比区分边界（**无语义继承**）。 | **仅在拓扑详情展示（严禁参与自动扩散）** |
+
+---
+
+## 3. `nltk` 与 `nltk_data` 的集成边界
+
+采用**“最小化按需依赖（Minified Dependency）”**策略，严禁全量拉取 3GB 仓库：
+
+| 职责维度 | 承担的具体职责 | 不负责的架构红线 |
+|:--|:--|:--|
+| **离线/构建期** | 1. 直接通过 `nltk.corpus.framenet.frame_by_name()` 按需懒加载原生框架定义、FE、LU 与关系作为种子。<br>2. 在 `export_framenet_xml.py` 导出时，用 `FrameNetCorpusReader` 做往返解析断言校验。 | **不解析任何外部测试 Markdown 表格**；不反向修改 `nltk_data` 源文件；不用 NLTK 做代码切片或领域概念抽取。 |
+| **运行期** | 仅安装精简 `wordnet` + `omw-1.4`（~10MB），调用 `nltk.stem.WordNetLemmatizer` 对英文查询词与 `lex_units` 做形态学词形还原（Zero-I/O）。 | **不参与运行期主存储与图检索**（运行期只读 `frames/*.json`）；**不负责中文分词**；**不负责向量相似度计算**。 |
+
+---
+
+## 4. 知识底座全生命周期规范（CRUDQ 完整契约）
+
+### 4.1 构建阶段 — 新建（Creation Phase · `organization/plugins/frame_extractor.py`）
+
+#### 一、 《FrameNet II》第 2 章框架拆分与合并准则（固化进抽取 Prompt 与校验器）
+* **必须拆分（Split）的 4 条红线（满足任一条即拆为独立 Frame）**：
+  1. *核心槽位数量与类型不同（Sec 2.1.1）*：如“服务自发降级（Inchoative，无外部触发者）”与“网关主动触发熔断（Causative，含 `Agent/Cause`）”必须拆为 `Service_degradation` 与 `Trigger_circuit_breaker`，并用 `Is Causative of` 连接。
+  2. *体貌与阶段结果蕴含不同（Sec 2.1.2）*：只表示“排查过程（`Investigating`）”与蕴含“修复达成（`Resolve_problem`）”必须拆开，并用 `Precedes` 连接。
+  3. *参与者视角与侧重点不同（Sec 2.1.3）*：同一交互场景的发起方（`Request_sending`）与处理方（`Request_handling`）必须拆开，各自通过 `Perspective on` 挂接中性非词汇枢纽 `Rpc_exchange_scenario`（`is_lexical=False`）。
+  4. *背景预设与前置条件不同（Sec 2.1.4.2）*：强依赖鉴权前置的操作与匿名公开操作必须拆分。
+* **严禁拆分（Lump / Merge）的 3 条铁线（防止框架爆炸）**：
+  1. *纯语法、词性与语态差异（Sec 2.2.1）*：`refactor.v`、`refactoring.n`、`refactored` 与中文 `重构`、`结构调整` **必须合并在同一个 `Code_refactoring.json` 中**。
+  2. *标量或正反义两极（Sec 2.2.2）*：`high_latency` 与 `low_latency`、`cache_hit` 与 `cache_miss` 共享相同核心 FE，必须合并在同一标量状态框架中。
+  3. *纯语域、方言或同义缩写（Sec 2.2.3）*：口语/书面语差异与缩写（`k8s` / `kubernetes`）归入同一框架的 `lex_units` 或 `alias_map.json`。
+
+#### 二、 三类新建路径与字段必填/缺省契约
+1. **基于 FrameNet 复用新建（Inherit & Extend）**：新建领域子框架（如 `Code_refactoring`）时，**必须同时填充指向父框架的 `Inherits from` 或 `Uses` 边**，校验父框架所有 `Core FE` 在子框架中有对应槽位映射（手册 Sec 6.1.1）；若父框架尚未物化，存储层直接调用 `nltk.corpus.framenet.frame_by_name()` 懒加载生成 `frames/<ParentFrame>.json`（`source_info_ids=["seed:framenet_v17"]`）。
+2. **领域全新框架生成（Create Root）**：本地注册表与原生 `framenet_v17` 均无合适父节点时从零生成；独立根框架允许 `relations=[]`。
+3. **宽泛框架裂变细化（Splitting）**：派生细粒度子框架时，必须在新建时建立 `Inherits from` 或 `Subframe of` 边指向原宽泛框架。
+
+| 字段名 | 约束级别 | 填充要求与默认值 |
+|:--|:--|:--|
+| `frame_name` | **必填** | 正则 `^[A-Z][a-zA-Z0-9_]*\$`，严格首字母大写驼峰下划线。 |
+| `definition` | **必填** | 1~2 句话明确描述场景参与者与状态流转。 |
+| `is_lexical` | **可缺省（默认 `True`）** | 可唤醒框架为 `True`；非词汇背景枢纽（如 `*_scenario`）设为 `False`（手册 Sec 6.2.2.1）。 |
+| `status` | **可缺省（默认 `"verified"`）** | 离线脚本/人工录入默认 `"verified"`；AI 后台异步沉淀默认 `"draft"`。 |
+| `frame_elements` | **必填** | **至少包含 1 个 `is_core=True` 核心元素**；`is_core=False` 外围元素**可缺省（默认 `[]`）**。 |
+| `lex_units` | **条件必填** | `is_lexical=True` 时**至少 2 个有效激活词**（保留 `.v/.n/.a/.prep` 后缀并混排中文触发词）；`is_lexical=False` 时**可缺省为 `[]`**。 |
+| `relations` | **条件必填 / 可缺省** | 复用/继承/裂变新建时**必须填充**父指向边（禁自环）；独立根框架**可缺省（`[]`）**；`note` **可缺省（`None`）**。 |
+| `source_info_ids` | **必填** | 自动注入当前切片 `info_id`（NLTK 种子固定填 `["seed:framenet_v17"]`）。 |
+
+---
+
+### 4.2 构建阶段 — 更新（Update Phase · `storage/frame_vault_storage.py`）
+
+当抽取结果命中 `frame_index.json` 中已存在的 `frame_name` 时，下沉至存储层更新算子执行 4 类演化操作：
+
+| 更新场景 | 触发条件 | 核心操作与不变量约束 |
+|:--|:--|:--|
+| **U1. 原地增量丰富（Enrichment）** | 命中既有 `frame_name` | **锁定原有 `definition`、`is_lexical` 与 `frame_elements` 不可变**（防止局部切片破坏已确立边界）；仅对 `lex_units`、`relations` 与 `source_info_ids` 执行幂等并集追加。 |
+| **U2. 裂变剥离与迁移（Split Migration）** | 单框挂载切片超过过载阈值（默认 `15` 条）触发裂变 | 配合新建阶段生成子框架后，**从原父框架中剥离并迁移归属于子场景的 `source_info_ids` 与专属 `lex_units`**，避免父子双框在运行期冗余激活。 |
+| **U3. 拓扑关系校准与防环（Calibration）** | 跨批次发现新关联或修正关系类型 | 1. **DAG 环路守卫**：对 `Inherits from`、`Subframe of`、`Perspective on` 执行 DFS 环路检测（遵循手册 Sec 6.1.5，仅允许 `Precedes` 存在状态机循环）。<br>2. **强度升级覆盖**：同一 `(source, target)` 按优先级（`Inherits from` > `Perspective on` > `Subframe of` > `Uses` > `Precedes` / `Is Causative of` / `Is Inchoative of` > `See also`）覆盖弱边。 |
+| **U4. 源变更级联淘汰（Source-Driven GC）** | 代码仓 Git Diff 删除/重命名导致旧 `info_id` 失效 | 从所有关联框架的 `source_info_ids` 中剔除失效 ID；若领域自建框架归零则触发孤儿清理（原生种子永不淘汰）。 |
+
+---
+
+### 4.3 删除阶段（Deletion Phase · `storage/frame_vault_storage.py`）
+
+执行**“先断引用 ➔ 后删实体 ➔ 独占切片 GC ➔ 同步注册表”**五步原子事务，彻底杜绝悬空断链：
+
+| 删除场景 | 触发条件 | 级联策略（`DeletePolicy`）与不变量 |
+|:--|:--|:--|
+| **D1. 叶子/孤立框架删除** | 目标框架无任何上游入边（`in_edges[target]` 为空） | 直接移入 `.trash/<timestamp>/`（或硬删除），并回收全局引用计数归零（`ref_count == 0`）的独占 `information/<info_id>.md`；共享切片绝不误删。 |
+| **D2. 被引用框架删除** | 存在上游入边（如 `Child --[Inherits from]--> Target`） | 支持 3 种显式策略：<br>1. **`RESTRICT`（默认）**：阻断删除并抛出 `FrameInUseError`（附上游引用清单）。<br>2. **`REPARENT`（跨级重挂载）**：若被删节点 `B` 继承自 `A`，自动将所有 `C -> B` 的继承边重写为 `C -> A`。<br>3. **`PRUNE_EDGES`（强制剥离入边）**：删除 `B` 前先从上游框架 JSON 中移除指向 `B` 的边。 |
+| **D3. 原文切片级联删除** | 显式删除某 `info_id` 或源文件删除 | 回收 `information/<info_id>.md` ➔ 从关联框架剥离该 ID ➔ 领域自建框架 `source_info_ids` 归零时按 `D1/D2` 触发孤儿回收。 |
+| **D4. 原生种子保护** | `source == "framenet_v17"` | 默认受保护，孤儿 GC 自动跳过；显式删除需传入 `force_seed=True` 且满足 `D2` 引用约束。 |
+
+---
+
+### 4.4 查询阶段（Query Phase · `activation/` & `storage/`）
+
+彻底剥离组件内部求解推理，采用**“一阶认知前缀激活（零 LLM） ➔ 二阶原文切片惰性水合”**的渐进式披露架构，提供 **4 类正交算子**：
+
+| 查询算子 | 接口签名 | 执行机制与边界控制 |
+|:--|:--|:--|
+| **Q1. 静态认知前缀激活（主入口）** | `activate_prefix(query, max_hops=2, include_draft=False) -> ActivationResult` | 执行五步分级归一化 ➔ 四步收敛裁决 ➔ 沿**正向出边白名单**（排除 `See also`，严禁沿入边向下扩散防爆炸）BFS 扩散。仅返回激活框架的 `definition`、`Core FEs` 必填槽位清单、背景约束与 `source_info_ids` 句柄（`300~800` Tokens）。 |
+| **Q2. 原文事实按需水合** | `load_contents(info_ids, max_chars_per_info=4000) -> str` | 根据 Q1 返回的引用句柄，按主键读取 `information/<info_id>.md`（命中 `mtime` 缓存 `<1ms`）；缺失 ID 显式标注 `[NOT_FOUND]`。 |
+| **Q3. 拓扑邻域与谱系探索** | `inspect_frame(frame_name, direction="both", hops=1) -> FrameTopologyView` | 查询内存双向邻接表，返回完整 `FrameDefinition`（含 `Peripheral FEs`）及上下游关系（含 `See also` 易混边界对比提示）。 |
+| **Q4. 注册表与元数据检索** | `search_catalog(keyword=None, scheme=None, domain=None) -> List[FrameSummary]` | 毫秒级扫描内存派生注册表 `frame_index.json` 或按 `SourceURI` 协议/路径前缀反查关联框架。 |
+
+---
+
+## 5. 运行期激活计分与多框架收敛算法（Thresholds & Convergence）
+
+### 5.1 五步分级激活管道（读写同源，中英混合双轨并行）
+
+针对任意输入（纯英文、纯中文或中英混合），**严禁混合输入跳过确定性规则**：
+
+1. **标识符拆分与分流**：拆分驼峰/蛇形英文标识（`AuthMiddleware` ➔ `["auth", "middleware"]`），提取中文连续片段。
+2. **别名归一化**：中英各自查轻量 `alias_map.json`（如 `"k8s" -> "kubernetes"`，`"重构" -> "refactor"`）。
+3. **双轨并行确定性匹配（`<1ms`，仅检索 `is_lexical=True` 且符合 `status` 准入条件的框架）**：
+   * **英文轨道**：剥离 `.v/.n/.a/.prep` 后缀后走 `WordNetLemmatizer`（动词 `v` / 名词 `n` 双重还原）➔ 查内存 `lu_index`。
+   * **中文轨道**：先查精确子串（Exact Substring）➔ 未命中再走双字滑窗重叠（Bigram）。
+4. **门控判定**：双轨融合后是否存在得分 `>= 0.55` 的候选框架？若命中则进入第 5.3 节四步收敛（跳过向量）；若全灭则降级进入第 5 步。
+5. **向量语义降级与空兜底**：计算 Query 与预缓存 `Frame 摘要/LU` 向量的余弦相似度；达标（`>= 0.72`）返回 Top-K，仍未达标返回空激活（`Empty Activation`）。
+
+### 5.2 统一计分表与收敛阈值常量
+
+| 规则 / 常量名 | 数值设定 | 说明与设防目的 |
+|:--|:--|:--|
+| `SCORE_EXACT_MATCH` | **`1.0`** | 别名精确映射 / 中文精确子串完整命中。 |
+| `SCORE_LEMMA_MATCH` | **`0.9`** | `WordNetLemmatizer` 形态学还原命中英文 LU（如 `refactored` ➔ `refactor`）。 |
+| `SCORE_BIGRAM_MAX` | **`0.6 × overlap_ratio`** | 中文双字滑窗按重叠率比例计分。 |
+| `SCORE_BILINGUAL_BONUS` | **`+0.3`** | 同一框架 `F` 同时被英文轨道与中文轨道命中时叠加共振奖励。 |
+| `DETERMINISTIC_MIN_SCORE` | **`0.55`** | 确定性初筛线（单个英文还原词或中文精确词直接过线；纯中文 Bigram 需 ≥ 92% 重叠率才过线）。 |
+| `RELATIVE_MARGIN_RATIO` | **`0.65`** | 相对落差剪枝线（候选分必须 `>= S_max * 0.65`，斩断高置信主框架身后的低分长尾噪声）。 |
+| `VECTOR_MIN_SIMILARITY` | **`0.72`** | 向量兜底最低余弦相似度；低于此值静默返回空激活。 |
+| `MAX_ENTRY_FRAMES` | **`3`** | 单次激活保留的最多入口框架硬上限。 |
+
+### 5.3 多框架收敛四步管道
+
+1. **绝对阈值初筛**：过滤所有 `S_i < 0.55` 的弱匹配项。
+2. **相对落差剪枝**：按得分降序取最高分 `S_max`，剔除所有 `S_i < S_max * 0.65` 的长尾候选。
+3. **图关系拓扑吞并**：检查剩余候选间的 1 跳关系，若同时存在子框架与父框架（`Child --[Inherits from]--> Parent`），**移除父框架并将部分得分累加至子框架**，避免后续扩散重复渲染父约束。
+4. **硬上限截断**：取前 `MAX_ENTRY_FRAMES = 3` 个作为最终入口框架，沿正向出边白名单 BFS 扩散 `max_hops` 跳并渲染静态前缀。
+
+---
+
+## 6. 三项运行期安全保险丝（Production Guardrails）
+
+1. **记忆双轨衔接与准入状态位（`draft` vs `verified`）**：
+   * 保留现有 `components/internal_knowledge/memory/` 子包（`SessionVaultPool` 会话工作记忆 + `UserMemoryStore` L3 用户画像）；调整后台沉淀算子 `promote_op.py`，将验真通过的会话切片送入 `FrameExtractor ➔ FrameVaultStorage`，产出的框架默认标记 `status="draft"`（离线脚本与人工确认框架为 `"verified"`）。运行期 `activate_prefix` 默认仅激活 `"verified"`（或按配置开启 `"draft"` 灰度），防止幻觉框架污染生产上下文。
+2. **单写者多读者并发锁（Single-Writer / Lock-Free Reader）**：
+   * 所有构建写操作（新建/更新/删除）通过 Vault 级写锁串行化执行，单文件采用 `.tmp ➔ os.replace()` 原子落盘，并在提交末尾通过 Copy-on-Write 原子切换内存索引快照（`lu_index`、双向邻接表、向量矩阵）；所有读操作（Q1–Q4）全程无锁并发读取不可变内存快照，杜绝跨文件拓扑竞态。
+3. **启动期与周期自愈校验（`verify_integrity() -> HealthReport`）**：
+   * 启动时执行 `<20ms` 全量确定性健康扫描：① 校验所有 `relations.target_frame` 存在性（缺失且属原生 `framenet_v17` 则自动懒加载自愈，否则报告断链）；② 校验 `source_info_ids` 在 `information/` 中的物理存在性；③ 校验 `frame_index.json` 与 `frames/*.json` 的一致性并在漂移时自动重建。
+
+---
+
+## 7. 实施路线图与验收标准
+
+### 7.1 代码裁剪与新增实施批次（单文件严格 `<= 220` 行）
+
+* **保留与微调**：`acquisition/`（删除 `workspace_gap_router.py`，修复 `factory.py` 重复扫描）、`organization/plugins/info_evaluator.py`、`schemas/source_uri.py`、`schemas/information.py`、`memory/`（`promote_op.py` 对接新引擎）。
+* **彻底删除**：`application/`、`schemas/resolve_problem.py`、`labeling.py`、`relating_concepts.py`、`ontology.py`、`wiki_governance.py`、`schemas/artifacts/`、`organization/plugins/label_extractor.py`、`relation_builder.py`、`ontology_clusterer.py`。
+* **分批落地代码清单**：
+  * **第 1 批（契约与全生命周期存储）**：`schemas/frame.py`、`schemas/pipeline_envelope.py`、`storage/frame_vault_storage.py`（新建懒加载、更新 U1–U4、删除 D1–D4、单写者锁、`frame_index.json` 派生维护与 `verify_integrity`）。
+  * **第 2 批（激活归一化与静态前缀编译）**：`activation/normalizer.py`、`activation/prefix_compiler.py`（五步双轨归一化、计分与四步收敛、静态前缀编译）。
+  * **第 3 批（抽取插件、总控门面与 XML 编译器）**：`organization/plugins/frame_extractor.py`（嵌入手册第 2 章准则）、`internal_knowledge_engine.py`、`factory.py`、`scripts/export_framenet_xml.py`。
+
+### 7.2 里程碑验收基准（5 大基准推演全部通过）
+
+1. **双轨共振 + 噪声剪枝**：`"帮我重构这个模块，做一下 refactor in this file"` ➔ 精确锁定单一入口 `Code_refactoring`（`2.2` 分，剪掉 `0.9` 分的 `File_system`），扩散带出 `Translating` 约束。
+2. **父子拓扑吞并**：`"重构并重新编写这段解析逻辑"` ➔ `Code_refactoring` 自动吞并父框架 `Intentionally_create`，零重复父约束渲染。
+3. **跨语言复合多意图**：`"把 Python AST 翻译成 JSON Schema"` ➔ 保留并列 3 入口（`Code_parsing`、`Translating`、`Data_serialization`），渲染联合认知前缀。
+4. **OOV 向量兜底**：`"排查服务雪崩时的熔断降级链路"` ➔ 确定性双轨未过 `0.55`，自动降级向量匹配（`>= 0.72`）唤醒 `Circuit_breaker` 与 `Failure_handling`。
+5. **无关输入静默兜底**：`"今天下午三点帮我订一杯美式咖啡"` ➔ 返回空激活（`Empty Activation`），零污染外部上下文。

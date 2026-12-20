@@ -7,7 +7,7 @@ from typing import Any, Awaitable, Callable, Dict, List, Optional
 
 from components.internal_knowledge.memory.session_pool import SessionVaultPool
 from components.internal_knowledge.memory.user_store import UserMemoryStore
-from components.internal_knowledge.protocols import InternalKnowledgeEngineProtocol, KnowledgeStorageProtocol
+from components.internal_knowledge.protocols import FrameVaultStorageProtocol
 from protocols import MemorySearchScope, RuntimeMemoryProtocol
 
 
@@ -16,8 +16,8 @@ class MemoryOpContext:
     """运行时记忆操作上下文（供各注册算子按需取用）"""
 
     pool: SessionVaultPool
-    global_storage: Optional[KnowledgeStorageProtocol] = None
-    global_engine: Optional[InternalKnowledgeEngineProtocol] = None
+    global_storage: Optional[FrameVaultStorageProtocol] = None
+    global_engine: Optional[Any] = None
     user_store: Optional[UserMemoryStore] = None
 
 

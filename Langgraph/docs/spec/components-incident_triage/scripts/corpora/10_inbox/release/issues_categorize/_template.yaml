@@ -1,0 +1,73 @@
+# ==============================================================================
+# [模板文件] 单个问题大类增量提案契约 (运行时引擎与合入脚本自动跳过 "_" 开头的文件)
+# 正式生成文件命名规范: <target_stem>__<6位哈希>.yaml
+#   - <target_stem>: 对应 corpora/20_wiki/issues_categorize/ 下的目标文件主干 (如 build_dependency)
+#   - <6位哈希>:     对归一化后的 pattern 计算的确定性短哈希 (用于在线同类去重累加)
+# ==============================================================================
+
+# ------------------------------------------------------------------------------
+# 1. 演化生命周期元数据 (合入 20_wiki 时会自动剥离，保留在 archived/merged 中审计)
+# ------------------------------------------------------------------------------
+evolution_meta:
+  # [str] 提案全局唯一标识，严格等于文件名主干 (<target_stem>__<sig>)
+  proposal_id: "<target_stem>__<sig>"
+
+  # [enum] 当前所处生命周期阶段:
+  #   - debug:    在线 LLM 兜底初次生成，未经过受控环境回归验证 (低置信)
+  #   - release:  已通过离线批验证三道门禁，等待人工审批合入 (高置信)
+  #   - merged:   已原子合入 corpora/20_wiki/ 正式词典库
+  #   - rejected: 沙盒验证失败(正则过宽/冲突)或被人工驳回
+  stage: "release"
+
+  # [enum] 提案合入动作类型:
+  #   - append_lu: 向现有问题大类文件追加新的高区分度表征词元 (lexical_units)
+  #   - new_frame: 现有大类均无法覆盖，提议新建一个独立的问题大类文件
+  proposal_type: "append_lu"
+
+  # [str] 对应 corpora/20_wiki/ 下的目标相对路径，供合入脚本确定性寻址
+  target_relpath: "issues_categorize/<target_stem>.yaml"
+
+  # [float, 0.0~1.0] 规则可信度评分:
+  #   - debug 阶段在线初始值固定 <= 0.50
+  #   - release 阶段需通过沙盒正向召回与黄金集零误报验证，晋升后 >= 0.85
+  confidence: 0.45
+
+  # [int] 累计命中该未知报错特征的真实 CI 任务样本数 (在线遇同 sig 自动 +1)
+  sample_size: 1
+
+  # [ISO-8601 str] 首次捕获并创建草案的 UTC 时间戳
+  created_at: "YYYY-MM-DDTHH:MM:SSZ"
+
+  # [ISO-8601 str] 最近一次在线样本累加或状态流转的 UTC 时间戳
+  updated_at: "YYYY-MM-DDTHH:MM:SSZ"
+
+  # [dict | null] 离线受控环境批验证报告摘要 (debug 阶段为 null，晋升 release 时写入):
+  #   包含 verified_at, positive_recall_rate(正向召回率), golden_drift(黄金集篡改率=0)
+  verification_report: null
+
+# ------------------------------------------------------------------------------
+# 2. 业务规则载荷 (与 corpora/20_wiki/issues_categorize/<target_stem>.yaml 1:1 同构)
+#    注意: 若 proposal_type 为 new_frame，还需补充 frame_id, display_name, core_elements 等完整结构
+# ------------------------------------------------------------------------------
+lexical_units:
+  - # [str] 词元唯一 ID，建议以 lu_auto_ 为前缀以区分人工编写指纹
+    id: "lu_auto_<descriptive_name>"
+
+    # [regex str] 高区分度指纹正则 (必须剥离路径/行号/时间戳等动态噪声)
+    # 形式化约束: 必须满足跨 Frame 单射性，严禁与现有任何高区分度 LU 或 noise_pool 冲突
+    pattern: "<HIGH_DISCRIMINATIVE_REGEX>"
+
+    # [dict, 可选] 确定性快捷填槽映射: 命中该正则时直接填充对应的 Core/Peripheral 槽位
+    # 枚举值必须严格属于目标 Frame 定义的 core_elements 合法枚举集合
+    quick_fill:
+      Conflict_Type: "<CORE_ENUM_VALUE>"
+      Target_Component: "<CORE_ENUM_VALUE>"
+
+    # [list[dict], 可选] 上下文共现覆写规则: 当同时命中特定低区分度修饰词时，修正默认填槽
+    context_overrides:
+      - # [list[str]] 需在 noise_pool.yaml 中注册的低区分度上下文修饰词列表 (满足任一即触发)
+        any_low_patterns:
+          - "<CONTEXT_LOW_TOKEN>"
+        # [dict] 命中上述上下文后覆写的槽位键值对
+        fill:
+          Conflict_Type: "<OVERRIDDEN_CORE_ENUM>"

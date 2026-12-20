@@ -67,7 +67,7 @@ def _taxonomy(**overrides):
 def test_default_cohesive_configs_load_and_validate():
     engine = TriageEngine()
     assert engine.taxonomy.validate_constraints() is engine.taxonomy
-    assert engine.stage_ids() == ["coarse_classify", "kb_advisor", "post_route_action"]
+    assert engine.stage_ids() == ["coarse_classify", "kb_advisor", "post_route_action", "evolution_emitter"]
     assert load_taxonomy(default_config_dir() / "taxonomy.json").problem_types
     assert load_pipeline(default_config_dir() / "pipeline.json").classifier_chain
 
@@ -126,7 +126,7 @@ def test_direct_locked_entities_and_convergence(raw_log, problem_type, entities,
     assert outcome.candidates[0].extracted_entities == entities
     assert outcome.core_fields == core
     assert env.action_directive.directive == "dispatch_repair_task"
-    assert env.stage_trace == ["coarse_classify", "kb_advisor", "post_route_action"]
+    assert env.stage_trace == ["coarse_classify", "kb_advisor", "post_route_action", "evolution_emitter"]
 
 
 def test_cascade_is_flat_and_ordered():

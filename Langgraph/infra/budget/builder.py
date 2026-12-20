@@ -10,6 +10,7 @@ import logging
 from dataclasses import replace
 from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
+from infra.budget.card import promote_legacy_rounds
 from infra.budget.keys import (
     ComplexityPolicyProtocol, TaskTypeCatalogProtocol, derive_coarse_task_type,
     derive_complexity, derive_task_type, effective_complexity, has_drift,
@@ -22,7 +23,7 @@ from infra.param_binding import bind_kwargs
 
 logger = logging.getLogger(__name__)
 
-_LEGACY_ALIAS_KEYS: Tuple[str, ...] = ("max_rounds",)
+_LEGACY_ALIAS_KEYS: Tuple[str, ...] = ("max_rounds", "max_worker_rounds")
 
 
 class BudgetResolver:
@@ -117,7 +118,7 @@ class BudgetResolver:
             break
 
         allocations = dict(payload.allocations)
-        allocations.setdefault("max_rounds", static)
+        allocations.setdefault("max_worker_rounds", static)
         allocations["max_concurrency"] = max(1, int(allocations.get("max_concurrency", 1)))
         resolution = BudgetResolution(
             allocations,
@@ -150,9 +151,10 @@ class BudgetResolver:
             card = item.lookup(key)
             if card is None:
                 return
+            card_view = promote_legacy_rounds(dict(card.allocations))
             conflicts = [
                 field
-                for field, value in card.allocations.items()
+                for field, value in card_view.items()
                 if value is not None and resolution.allocations.get(field) != value
             ]
             if conflicts:

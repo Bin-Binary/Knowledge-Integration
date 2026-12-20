@@ -19,7 +19,12 @@ from schemas.api import ChatTurnRequest, ChatTurnResponse
 from protocols import RawPayloadRepairerProtocol
 from app import AgentApplication, build_user_memory_store
 from infra.checkpoint import CheckpointBackendRegistry
-from infra.maintenance import GcScheduler, JsonlArchiveRecorder, build_session_gc
+from infra.maintenance import (
+    GcScheduler,
+    JsonlArchiveRecorder,
+    build_checkpoint_gc,
+    build_session_gc,
+)
 from api.middlewares import register_middlewares_and_handlers
 
 logger = logging.getLogger("agent_app")
@@ -263,6 +268,16 @@ def create_app(agent_app: Optional[AgentRuntimeProtocol] = None) -> FastAPI:
             gc_scheduler = GcScheduler(session_gc, gc_cfg.cron)
             await gc_scheduler.start()
 
+        checkpoint_gc = build_checkpoint_gc(sys_cfg.execution_budget.checkpoint)
+        checkpoint_gc_scheduler: Optional[GcScheduler] = None
+        if checkpoint_gc is not None:
+            if sys_cfg.execution_budget.gc.on_startup:
+                await asyncio.to_thread(checkpoint_gc.run)
+            checkpoint_gc_scheduler = GcScheduler(
+                checkpoint_gc, sys_cfg.execution_budget.gc.cron, name="checkpoint-gc"
+            )
+            await checkpoint_gc_scheduler.start()
+
         async with CheckpointBackendRegistry.open_for(sys_cfg.execution_budget.checkpoint) as saver:
             runtime_app.bind_checkpointer(saver)
             if mcp_manager is not None:
@@ -277,6 +292,10 @@ def create_app(agent_app: Optional[AgentRuntimeProtocol] = None) -> FastAPI:
                 sys_cfg.execution_budget.checkpoint.backend,
             )
             yield
+
+            if checkpoint_gc_scheduler is not None:
+                await checkpoint_gc_scheduler.stop()
+                logger.info("[Shutdown] Checkpoint GC scheduler stopped.")
 
             if gc_scheduler is not None:
                 await gc_scheduler.stop()

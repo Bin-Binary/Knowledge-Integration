@@ -12,6 +12,7 @@ from .contracts import (
     TriageImmutableModel,
     TriageLLMProtocol,
 )
+from .bridges import FrameVaultBridge, frame_name_of
 from .engine import TriageEngine, default_config_dir
 from .pipeline_config import ActionRule, PipelineConfig, load_pipeline, load_taxonomy
 from .registry import ClassifierStrategyRegistry, PluginRegistry, TriageStageRegistry
@@ -30,6 +31,7 @@ __all__ = [
     "ConvergenceRule",
     "DownstreamActionDirective",
     "FaultTaxonomyConfig",
+    "FrameVaultBridge",
     "KnowledgeBridgeProtocol",
     "KnowledgeSolution",
     "PipelineConfig",
@@ -44,6 +46,7 @@ __all__ = [
     "TriageLLMProtocol",
     "TriageStageRegistry",
     "default_config_dir",
+    "frame_name_of",
     "load_pipeline",
     "load_taxonomy",
 ]

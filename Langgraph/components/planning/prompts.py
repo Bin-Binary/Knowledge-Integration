@@ -114,6 +114,15 @@ def build_linear_chain_reject_prompt(*, width: int, step_count: int, max_concurr
     )
 
 
+def build_width_overflow_reject_prompt(*, width: int, step_count: int, max_concurrency: int) -> str:
+    """并行宽度超限打回提示：要求压缩同层步骤数或补齐依赖，避免调度层被打爆"""
+    return (
+        f"ExecutionPlan 校验通过但最大并行宽度={width}，超过并发上限 {max_concurrency}"
+        f"（共 {step_count} 个步骤）。请重新提交宽度 ≤ {max_concurrency} 的 DAG："
+        f"把同层独立步骤合并为一次批量操作，或为溢出步骤补充对同层前置步骤的 depends_on。"
+    )
+
+
 _EXPIRED_IMPRINT_WARNING = "[印记时效已过期，禁止采信旧记忆，必须重新核验工作区实际文件]"
 
 

@@ -1,5 +1,6 @@
 import os
 import asyncio
+import time
 import uuid
 import logging
 from pathlib import Path
@@ -24,6 +25,7 @@ from infra import (
     setup_global_observability_logging,
 )
 from infra.checkpoint import DeferredCheckpointSaver
+from infra.observability.token_usage import TokenUsageRecorder
 from infra.sanitization_pipeline import (
     InputSanitizationPipeline,
     LenientJsonPayloadRepairer,
@@ -54,6 +56,8 @@ class AgentApplication:
         self.sanitizer: InputSanitizerProtocol = InputSanitizationPipeline()
         self.payload_repairer: RawPayloadRepairerProtocol = LenientJsonPayloadRepairer()
         self.checkpointer = checkpointer or DeferredCheckpointSaver()
+        self._meta_writer: Optional[Any] = None
+        self._ckpt_gc: Any = None
 
         self.graph, self.streaming_graph, self._mcp_manager = assemble_dual_graphs(
             sys_cfg=sys_cfg,
@@ -104,6 +108,53 @@ class AgentApplication:
             removed,
         )
         return updates
+
+    def _session_meta_writer(self) -> Optional[Any]:
+        """惰性构建会话元数据写入器：复用 SessionVaultPool 的合并写入语义，失败即静默降级"""
+        if self._meta_writer is not None:
+            return self._meta_writer
+        kn_cfg = self.sys_cfg.internal_knowledge
+        if not kn_cfg.enabled or not kn_cfg.runtime_memory_root:
+            return None
+        try:
+            from components.internal_knowledge.memory import SessionVaultPool
+
+            self._meta_writer = SessionVaultPool(runtime_root=kn_cfg.runtime_memory_root)
+        except Exception:
+            logger.debug("[TokenUsage] 会话元数据写入器构建失败，跳过落盘", exc_info=True)
+            return None
+        return self._meta_writer
+
+    def _finalize_token_telemetry(self, session_id: str, wall_ms: Optional[int] = None) -> None:
+        """轮次收口：落一条 Token 汇总痕迹，并把累计指标合并写入 _session_meta.json"""
+        try:
+            summary = TokenUsageRecorder.shared().finalize(session_id, wall_ms=wall_ms)
+        except Exception:
+            logger.debug("[TokenUsage] 会话汇总失败已忽略 session=%s", session_id, exc_info=True)
+            return
+        if not summary.get("llm_calls"):
+            return
+        writer = self._session_meta_writer()
+        if writer is None:
+            return
+        try:
+            writer.update_session_meta(session_id, **summary)
+        except Exception:
+            logger.debug("[TokenUsage] 会话元数据落盘失败已忽略 session=%s", session_id, exc_info=True)
+
+    def _maybe_collect_checkpoints(self, session_id: str) -> None:
+        """会话完成后触发一次性检查点回收：仅当库体积超阈值时才真正做裁剪与 VACUUM"""
+        try:
+            if self._ckpt_gc is None:
+                from infra.maintenance import build_checkpoint_gc
+
+                self._ckpt_gc = build_checkpoint_gc(self.sys_cfg.execution_budget.checkpoint) or False
+            gc = self._ckpt_gc
+            if not gc:
+                return
+            gc.maybe_collect(session_id)
+        except Exception:
+            logger.debug("[CheckpointGc] 会话收口回收失败已忽略 session=%s", session_id, exc_info=True)
 
     @classmethod
     def from_config_files(
@@ -203,6 +254,7 @@ class AgentApplication:
         tid, config, payload = self._prepare_turn(
             session_id, user_message, user_profile, trace_id, tenant_id, user_id
         )
+        started = time.perf_counter()
         tokens = bind_observability_context(
             trace_id=tid,
             session_id=session_id,
@@ -213,6 +265,8 @@ class AgentApplication:
         try:
             return self.graph.invoke(payload, config=config)
         finally:
+            self._finalize_token_telemetry(session_id, int((time.perf_counter() - started) * 1000))
+            self._maybe_collect_checkpoints(session_id)
             reset_observability_context(tokens)
 
     async def ainvoke_turn(
@@ -228,6 +282,7 @@ class AgentApplication:
         tid, config, payload = await self._aprepare_turn(
             session_id, user_message, user_profile, trace_id, tenant_id, user_id
         )
+        started = time.perf_counter()
         tokens = bind_observability_context(
             trace_id=tid,
             session_id=session_id,
@@ -238,6 +293,8 @@ class AgentApplication:
         try:
             return await self.graph.ainvoke(payload, config=config)
         finally:
+            self._finalize_token_telemetry(session_id, int((time.perf_counter() - started) * 1000))
+            await asyncio.to_thread(self._maybe_collect_checkpoints, session_id)
             reset_observability_context(tokens)
 
     async def astream_turn(
@@ -397,4 +454,8 @@ class AgentApplication:
             graph_task.cancel()
             progress_task.cancel()
             await asyncio.gather(graph_task, progress_task, return_exceptions=True)
+            self._finalize_token_telemetry(
+                session_id, int((asyncio.get_running_loop().time() - turn_start_ts) * 1000)
+            )
+            await asyncio.to_thread(self._maybe_collect_checkpoints, session_id)
             reset_observability_context(obs_tokens)

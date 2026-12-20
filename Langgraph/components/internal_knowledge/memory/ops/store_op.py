@@ -5,6 +5,8 @@ from components.internal_knowledge.schemas.source_uri import SourceScheme, Sourc
 from components.internal_knowledge.utils import generate_info_id
 from infra.observability import get_current_trace_id
 
+SUMMARY_PREVIEW_CHARS = 60
+
 
 @MemoryOperationRegistry.register("store_note")
 async def handle_store_note(
@@ -12,7 +14,7 @@ async def handle_store_note(
 ) -> str:
     storage = ctx.pool.get(session_id)
     clean_topic = topic.strip() or "runtime_note"
-    clean_summary = summary.strip() or content[:60].replace("\n", " ").strip()
+    clean_summary = summary.strip() or content[:SUMMARY_PREVIEW_CHARS].replace("\n", " ").strip()
     uri = SourceURI(
         scheme=SourceScheme.CHAT,
         location=f"runtime/{ctx.pool.sanitize_id(session_id)}",
@@ -31,7 +33,7 @@ async def handle_store_note(
         topic=clean_topic,
         source=uri,
     )
-    await storage.save_informations([info], trace_id=get_current_trace_id() or session_id)
+    storage.save_informations([info])
     return (
         f"[MemoryRef: {info_id}] 主题: {clean_topic} | 摘要: {clean_summary} "
         f"（原文 {len(content)} 字符已无损落盘，可通过 memory__read_refs(['{info_id}']) 读取全文）"

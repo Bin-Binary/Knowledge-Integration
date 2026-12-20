@@ -9,47 +9,22 @@
 """
 from __future__ import annotations
 
-import json
 import logging
 import shutil
-import threading
 import time
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Dict, List, Mapping, Optional, Protocol, runtime_checkable
+from typing import Any, Dict, List, Mapping, Optional
 
-import yaml
-
+from infra.maintenance.archive_recorder import SessionArchiveRecorder
+from infra.maintenance.session_meta import load_session_meta, read_frontmatter
+from infra.observability.token_usage import TokenUsageRecorder
 from infra.param_binding import bind_kwargs
 
 logger = logging.getLogger(__name__)
 
-SESSION_META_FILENAME = "_session_meta.json"
 DAG_TTL_KEY = "dag_checkpoint_step"
 DAG_TOPIC_PREFIX = "dag_checkpoint:step_"
-
-
-@runtime_checkable
-class SessionArchiveRecorder(Protocol):
-    """归档指标落库契约：实现方决定落到 JSONL / 统计库 / 远端均可"""
-
-    def record(self, summary: Mapping[str, Any]) -> None:
-        ...
-
-
-class JsonlArchiveRecorder:
-    """默认归档实现：按行追加 JSON，进程内加锁保证多线程写不交错"""
-
-    def __init__(self, path: str | Path) -> None:
-        self._path = Path(path)
-        self._path.parent.mkdir(parents=True, exist_ok=True)
-        self._lock = threading.Lock()
-
-    def record(self, summary: Mapping[str, Any]) -> None:
-        line = json.dumps(dict(summary), ensure_ascii=False, default=str)
-        with self._lock:
-            with self._path.open("a", encoding="utf-8") as fp:
-                fp.write(line + "\n")
 
 
 @dataclass(frozen=True)
@@ -61,33 +36,6 @@ class GcReport:
     sessions_skipped: int = 0
     checkpoints_deleted: int = 0
     bytes_freed: int = 0
-
-
-def _read_frontmatter(card: Path) -> Dict[str, Any]:
-    """只解析首部 YAML Frontmatter，正文不载入内存"""
-    try:
-        with card.open("r", encoding="utf-8", errors="ignore") as fp:
-            head = fp.readline()
-            if head.strip() != "---":
-                return {}
-            lines: List[str] = []
-            for line in fp:
-                if line.strip() == "---":
-                    break
-                lines.append(line)
-            return yaml.safe_load("".join(lines)) or {}
-    except (OSError, yaml.YAMLError):
-        return {}
-
-
-def _load_meta(session_dir: Path) -> Dict[str, Any]:
-    meta_file = session_dir / SESSION_META_FILENAME
-    if not meta_file.is_file():
-        return {}
-    try:
-        return json.loads(meta_file.read_text(encoding="utf-8")) or {}
-    except (OSError, json.JSONDecodeError):
-        return {}
 
 
 class SessionGc:
@@ -123,7 +71,7 @@ class SessionGc:
         return [p for p in self._root.iterdir() if p.is_dir()]
 
     def _is_dag_checkpoint(self, card: Path) -> bool:
-        topic = str(_read_frontmatter(card).get("topic") or "")
+        topic = str(read_frontmatter(card).get("topic") or "")
         return topic.startswith(self._dag_topic_prefix)
 
     def _expire_checkpoints(self, session_dir: Path, now: float) -> tuple[int, int]:
@@ -173,7 +121,7 @@ class SessionGc:
                 except OSError:
                     continue
 
-            meta = _load_meta(session_dir)
+            meta = load_session_meta(session_dir)
             profile = str(meta.get("risk_profile") or self._default_profile)
             ttl = self._resolve_ttl(profile)
             if ttl is None or now - last_activity <= ttl:
@@ -193,6 +141,7 @@ class SessionGc:
                     "cards_remaining": len(cards),
                     "expired_checkpoints": cp_removed,
                     "size_bytes": size_bytes,
+                    "economics": TokenUsageRecorder.shared().economics(session_dir.name),
                 }
             )
             if not self._archive(summary):
@@ -201,6 +150,7 @@ class SessionGc:
                 freed_total += cp_freed
                 continue
 
+            TokenUsageRecorder.shared().reset(session_dir.name)
             try:
                 shutil.rmtree(session_dir)
             except OSError as exc:
