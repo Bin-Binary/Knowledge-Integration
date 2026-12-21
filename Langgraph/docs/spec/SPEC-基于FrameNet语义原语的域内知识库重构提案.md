@@ -149,7 +149,7 @@ R5 的三处真实 bug（R4 分隔符漂移、R5 熔断语义漂移、R6 别名�
 
 ### 4.1 构建阶段 — 新建（Creation Phase · `organization/plugins/frame_extractor.py`）
 
-#### 一、 《FrameNet II》第 2 章框架拆分与合并准则（固化进抽取 Prompt 与校验器）
+#### 一、 《FrameNet II》第 2 章框架拆分与合并准则
 * **必须拆分（Split）的 4 条红线（满足任一条即拆为独立 Frame）**：
   1. *核心槽位数量与类型不同（Sec 2.1.1）*：如“服务自发降级（Inchoative，无外部触发者）”与“网关主动触发熔断（Causative，含 `Agent/Cause`）”必须拆为 `Service_degradation` 与 `Trigger_circuit_breaker`，并用 `Is Causative of` 连接。
   2. *体貌与阶段结果蕴含不同（Sec 2.1.2）*：只表示“排查过程（`Investigating`）”与蕴含“修复达成（`Resolve_problem`）”必须拆开，并用 `Precedes` 连接。

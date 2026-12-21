@@ -2,7 +2,7 @@
 """知识底座对外协议：屏蔽 InternalKnowledgeEngine 具体实现，供工具层与规划层依赖注入。"""
 from __future__ import annotations
 
-from typing import Any, List, Literal, Protocol, Sequence, runtime_checkable
+from typing import Any, List, Literal, Optional, Protocol, Sequence, runtime_checkable
 
 
 @runtime_checkable
@@ -45,6 +45,18 @@ class FrameKnowledgeProtocol(Protocol):
         status: Literal["draft", "verified"] = "verified",
     ) -> Any:
         """采集外部 URI 并提炼落盘为框架"""
+        ...
+
+    async def ingest_texts(
+        self,
+        text: str,
+        *,
+        source: str = "direct/manual_text",
+        topic: Optional[str] = None,
+        status: Literal["draft", "verified"] = "verified",
+        batch_size: int = 8,
+    ) -> Any:
+        """直通投料：跳过采集协议层，把已就绪纯文本直接提炼落盘为框架"""
         ...
 
     def enrich_frame(
@@ -97,4 +109,3 @@ class FrameKnowledgeProtocol(Protocol):
     ) -> Any:
         """按框架名列表从 framenet_v17 物化种子框架并落盘（可选递归补全上游依赖）"""
         ...
-        

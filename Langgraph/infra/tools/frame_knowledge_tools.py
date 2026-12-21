@@ -28,9 +28,12 @@ class _InspectInput(BaseModel):
     mode: Literal["frame", "catalog"] = Field(default="catalog", description="catalog=全库目录 / frame=单框架拓扑")
 
 class _CreateInput(BaseModel):
-    mode: Literal["from_prompt", "from_uri", "split"] = Field(default="from_prompt")
+    mode: Literal["from_prompt", "from_uri", "from_text", "split"] = Field(default="from_prompt")
     instruction: str = Field(default="", description="自然语言建框需求（from_prompt / split）")
-    uri: str = Field(default="", description="源码文件路径（from_uri）")
+    uri: str = Field(default="", description="本地文件或目录路径（from_uri，目录由采集层自动逐文件展开）")
+    text: str = Field(default="", description="已就绪纯文本正文（from_text 直通投料，可含 <!-- page=N --> 页标或 Markdown 标题）")
+    topic: str = Field(default="", description="切片主题标签（from_text 可选）")
+    source: str = Field(default="", description="来源定位串（from_text 可选，默认 direct/manual_text）")
     parent_frame: str = Field(default="", description="父框架名（split）")
     child_frames_json: str = Field(default="", description="子框架 JSON（split 可选）")
 
@@ -114,9 +117,22 @@ class FrameKnowledgeToolProvider:
         return json.dumps(_topology_payload(self._engine.inspect_frame(name)), ensure_ascii=False)
 
     async def _create(self, mode: str = "from_prompt", instruction: str = "", uri: str = "",
+                      text: str = "", topic: str = "", source: str = "",
                       parent_frame: str = "", child_frames_json: str = "") -> str:
         if self._engine is None:
             return _DISABLED
+        if mode == "from_text":
+            if not (text or "").strip():
+                return "参数错误: from_text 模式下 text 不能为空"
+            envelope = await self._engine.ingest_texts(
+                text, source=source or "direct/manual_text",
+                topic=topic or None, status="verified")
+            names = [f.frame_name for f in envelope.extracted_frames]
+            emit_component_status(f"🧩 **[直通投料]** {len(envelope.raw_infos)} 切片 -> {names}\n",
+                                  phase="knowledge_create")
+            return json.dumps({"mode": "from_text", "infos": len(envelope.raw_infos),
+                               "frames": names, "trace_id": envelope.trace_id},
+                              ensure_ascii=False)
         if mode == "from_uri":
             if not uri:
                 return "参数错误: from_uri 模式下 uri 不能为空"
@@ -248,7 +264,7 @@ class FrameKnowledgeToolProvider:
                 description="【框架勘察与目录探索】catalog=全库目录, frame=单框架完整定义与上下游关系树。",
                 args_schema=_InspectInput),
             StructuredTool.from_function(coroutine=self._create, name="knowledge__create",
-                description="【建框】from_prompt=自然语言建框, from_uri=源码文件摄入, split=从父框架裂变派生子框架。",
+                description="【建框】from_prompt=自然语言建框, from_uri=源码文件摄入, from_text=已就绪纯文本直通投料(跳过采集层), split=从父框架裂变派生子框架。",
                 args_schema=_CreateInput),
             StructuredTool.from_function(coroutine=self._update, name="knowledge__update",
                 description="【框架更新】enrich=追加词元, add_relation=添加关系(含DAG防环), prune_infos=按URI前缀清理切片。",

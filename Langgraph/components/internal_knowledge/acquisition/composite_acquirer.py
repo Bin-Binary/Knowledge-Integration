@@ -5,6 +5,7 @@ import time
 from pathlib import Path
 from typing import Dict, List, Optional, Protocol, Tuple, runtime_checkable
 
+from components.internal_knowledge.acquisition.locator_expansion import expand_locator
 from components.internal_knowledge.schemas.information import Information
 from components.internal_knowledge.schemas.pipeline_envelope import PipelineEnvelope
 from components.internal_knowledge.schemas.source_uri import SourceScheme, SourceURI
@@ -43,6 +44,7 @@ class CompositeKnowledgeAcquirer(KnowledgeAcquisitionProtocol):
         handlers: Optional[Dict[CompositeRouteKey, SourceHandlerProtocol]] = None,
         max_concurrency: int = 5,
         handler_timeout_seconds: Optional[float] = None,
+        workspace_root: str = ".",
     ) -> None:
         if max_concurrency < 1:
             raise ValueError("max_concurrency 必须 >= 1")
@@ -53,6 +55,7 @@ class CompositeKnowledgeAcquirer(KnowledgeAcquisitionProtocol):
         self._handlers: Dict[CompositeRouteKey, SourceHandlerProtocol] = dict(handlers or {})
         self._max_concurrency = max_concurrency
         self._handler_timeout_seconds = handler_timeout_seconds
+        self._workspace_root = workspace_root
 
     def register(
         self,
@@ -188,9 +191,12 @@ class CompositeKnowledgeAcquirer(KnowledgeAcquisitionProtocol):
         )
 
     async def _resolve_target_uris(self, envelope: PipelineEnvelope) -> List[SourceURI]:
-        """确定本轮需要采集的强类型 SourceURI 列表（原生模型/网络异常直接向上透传）"""
+        """确定本轮需要采集的强类型 SourceURI 列表（目录型定位符在此确定性展开为逐文件 URI）"""
         if not envelope.source_locators:
             msg = "知识采集失败：未指定待采集的数据源路径（source_locators 为空）。"
             logger.warning("[CompositeAcquirer] %s (trace_id=%s)", msg, envelope.trace_id)
             raise KnowledgePipelineError(message=msg, stage="acquisition")
-        return list(envelope.source_locators)
+        expanded: List[SourceURI] = []
+        for uri in envelope.source_locators:
+            expanded.extend(expand_locator(uri, workspace_root=self._workspace_root))
+        return expanded

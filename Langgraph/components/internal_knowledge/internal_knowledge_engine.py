@@ -7,6 +7,12 @@ from typing import Any, Dict, List, Literal, Optional, Sequence
 from uuid import uuid4
 
 from components.internal_knowledge import engine_ops
+from components.internal_knowledge.acquisition.direct_source import (
+    DEFAULT_CHUNK_CHARS,
+    DEFAULT_SOURCE as DIRECT_TEXT_SOURCE,
+    build_informations,
+    split_text_blocks,
+)
 from components.internal_knowledge.acquisition.registry import AcquisitionPluginRegistry
 from components.internal_knowledge.activation.models import ActivationResult
 from components.internal_knowledge.activation.prefix_compiler import PrefixCompiler
@@ -97,6 +103,46 @@ class InternalKnowledgeEngine:
             storage_receipts=receipts,
         )
 
+    async def ingest_texts(
+        self,
+        text: str,
+        *,
+        source: str = DIRECT_TEXT_SOURCE,
+        topic: Optional[str] = None,
+        cognizer_id: Optional[str] = None,
+        status: Literal["draft", "verified"] = "verified",
+        batch_size: int = 8,
+        chunk_chars: int = DEFAULT_CHUNK_CHARS,
+    ) -> PipelineEnvelope:
+        """直通投料：跳过采集协议层，把已就绪纯文本切块后直接进入 评估->抽取->落盘"""
+        blocks = split_text_blocks(text, chunk_chars=chunk_chars)
+        if not blocks:
+            raise ValueError("直通投料失败：正文为空或未切出任何有效文本块")
+        infos = build_informations(blocks, source=source, topic=topic, cognizer_id=cognizer_id)
+        self._storage.save_informations(infos)
+        kept_infos: List[Information] = []
+        extracted: List[FrameDefinition] = []
+        receipts: List[StorageReceipt] = []
+        step = max(1, int(batch_size))
+        for start in range(0, len(infos), step):
+            batch = infos[start : start + step]
+            kept = await self._filter_quality(batch)
+            kept_infos.extend(kept)
+            if not kept:
+                continue
+            frames = await self._extractor.extract_from_infos(
+                kept, self._storage.get_frame_catalog()
+            )
+            extracted.extend(frames)
+            receipts.extend(self._route_frame(frame, status) for frame in frames)
+        return PipelineEnvelope(
+            trace_id=f"direct_{uuid4().hex[:12]}",
+            source_locators=[SourceURI(scheme=SourceScheme.FILE, location=source)],
+            raw_infos=kept_infos,
+            extracted_frames=extracted,
+            storage_receipts=receipts,
+        )
+
     async def _filter_quality(self, infos: Sequence[Information]) -> List[Information]:
         kept: List[Information] = []
         for info in infos:
@@ -183,6 +229,10 @@ class InternalKnowledgeEngine:
 
     def inspect_frame(self, frame_name: str) -> FrameTopologyView:
         return self._storage.inspect_frame(frame_name)
+
+    def list_frames(self, status: Optional[str] = None) -> List[FrameDefinition]:
+        """只读枚举框架完整定义，供二阶准入闸门做跨框架收敛校验"""
+        return self._storage.list_frames(status)
 
     def search_catalog(self, query: str, top_k: int = 5) -> List[Dict[str, Any]]:
         return self._storage.search_catalog(keyword=query or None, include_draft=False)[:top_k]

@@ -288,6 +288,7 @@ flowchart TD
 - `AgentRegistry`：运行时实例池，实现 `AgentResolverProtocol` / `AgentRegistrarProtocol`。
 - 内置 Agent：
   - `general_chat_agent`：通用问答/总结/改写，自动融合 `rag_context`。
+  - `root_cause_diagnosis_agent`：问题根因定位，包装 `components/incident_triage` 确定性引擎（日志切片 → 故障定界 → 因果剪枝 → 知识召回 → 处置指令），支持 `/diagnose <日志正文>` 与工作区日志路径两种入口。
   - `plan_solve_agent`：Plan-and-Solve 编排器（`plannable=False`，自身不可被再次规划）。
 - `LLMPlanner`：生成 `ExecutionPlan`（DAG），对未注册的 `assigned_node` 自动收敛到默认执行器；`replan` 保留已完成成果动态调整。
 

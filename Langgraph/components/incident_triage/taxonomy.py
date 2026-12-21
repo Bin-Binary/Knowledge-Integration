@@ -5,9 +5,31 @@ from __future__ import annotations
 import re
 from typing import Dict, List
 
-from pydantic import Field, model_validator
+from pydantic import Field, field_validator, model_validator
 
 from .contracts import TriageImmutableModel
+
+FRAME_NAME_PATTERN = r"^[A-Z][a-zA-Z0-9_]*$"
+
+FRAME_RELATION_TYPES = (
+    "Inherits from",
+    "Uses",
+    "Subframe of",
+    "Precedes",
+    "Perspective on",
+    "Is Causative of",
+    "Is Inchoative of",
+    "See also",
+)
+
+CAUSAL_RELATION_TYPES = ("Precedes", "Is Causative of", "Is Inchoative of")
+
+
+def frame_token(problem_type: str) -> str:
+    """把 problem_type（小写蛇形）规范化为 FrameDefinition 要求的首字母大写蛇形"""
+    token = "".join(ch if ch.isalnum() or ch == "_" else "_" for ch in (problem_type or "").strip())
+    token = token.strip("_") or "Unknown_fault"
+    return token[0].upper() + token[1:]
 
 
 class ProblemTypeDefinition(TriageImmutableModel):
@@ -15,6 +37,18 @@ class ProblemTypeDefinition(TriageImmutableModel):
     category: str = Field(min_length=1)
     patterns: List[str] = Field(min_length=1)
     description: str = ""
+    frame_name: str = Field(
+        default="",
+        description="类型层外键：指向知识底座 FrameDefinition（空表示尚未建立框架映射）",
+    )
+
+    @field_validator("frame_name")
+    @classmethod
+    def _normalize_frame_name(cls, value: str) -> str:
+        token = (value or "").strip()
+        if token and not re.match(FRAME_NAME_PATTERN, token):
+            raise ValueError(f"frame_name 非法: {token!r}（需首字母大写蛇形，如 Artifact_missing）")
+        return token
 
 
 class ConvergenceRule(TriageImmutableModel):
@@ -31,10 +65,20 @@ class CooccurrenceRoute(TriageImmutableModel):
 
 
 class RelationEdge(TriageImmutableModel):
-    source: str = Field(min_length=1)
-    target: str = Field(min_length=1)
-    relation_type: str = "Causative"
-    weight: float = 1.0
+    """类型层因果边：与 FrameDefinition.relations（FrameOutgoingRelation）同构，仅存主动正向出边"""
+
+    source_frame: str = Field(min_length=1, pattern=FRAME_NAME_PATTERN)
+    target_frame: str = Field(min_length=1, pattern=FRAME_NAME_PATTERN)
+    relation_type: str = Field(default="Is Causative of")
+    note: str = ""
+
+    @field_validator("relation_type")
+    @classmethod
+    def _check_relation_type(cls, value: str) -> str:
+        token = (value or "").strip()
+        if token not in FRAME_RELATION_TYPES:
+            raise ValueError(f"relation_type 非法: {token!r}（可选: {list(FRAME_RELATION_TYPES)}）")
+        return token
 
 
 class FaultTaxonomyConfig(TriageImmutableModel):
@@ -56,10 +100,47 @@ class FaultTaxonomyConfig(TriageImmutableModel):
         item = self.type_map().get(problem_type)
         return item.category if item else "unknown"
 
+    def frame_name_of(self, problem_type: str) -> str:
+        """类型层外键：显式声明优先，缺省时按 problem_type 规范化（与建框命名保持同源）"""
+        item = self.type_map().get(problem_type)
+        if item is None:
+            return ""
+        return item.frame_name or frame_token(problem_type)
+
+    def problem_type_of_frame(self, frame_name: str) -> str:
+        """外键反查：frame_name -> problem_type（未注册框架返回空串）"""
+        token = (frame_name or "").strip()
+        if not token:
+            return ""
+        for item in self.problem_types:
+            if self.frame_name_of(item.problem_type) == token:
+                return item.problem_type
+        return ""
+
+    def relations_of(self, frame_name: str) -> List[RelationEdge]:
+        """取该框架的主动正向出边（供建框时投影为 FrameOutgoingRelation）"""
+        token = (frame_name or "").strip()
+        return [edge for edge in self.relations if edge.source_frame == token]
+
+    def relation_map(self) -> Dict[str, List[str]]:
+        """frame 因果边 -> problem_type 下游邻接表（仅因果类关系参与剪枝）"""
+        adjacency: Dict[str, List[str]] = {}
+        for edge in self.relations:
+            if edge.relation_type not in CAUSAL_RELATION_TYPES:
+                continue
+            source = self.problem_type_of_frame(edge.source_frame)
+            target = self.problem_type_of_frame(edge.target_frame)
+            if source and target and source != target:
+                adjacency.setdefault(source, []).append(target)
+        return adjacency
+
     def validate_constraints(self) -> "FaultTaxonomyConfig":
         types = [item.problem_type for item in self.problem_types]
         if len(types) != len(set(types)):
             raise ValueError("C1 违约: problem_type 必须唯一")
+        mapped_frames = [item.frame_name for item in self.problem_types if item.frame_name]
+        if len(mapped_frames) != len(set(mapped_frames)):
+            raise ValueError("C13 违约: frame_name 外键必须一对一，禁止多个 problem_type 指向同一框架")
         strong: Dict[str, str] = {}
         for item in self.problem_types:
             if len(item.patterns) != len(set(item.patterns)):
@@ -107,22 +188,24 @@ class FaultTaxonomyConfig(TriageImmutableModel):
             except re.error as exc:
                 raise ValueError(f"弱词正则非法: {token!r} ({exc})") from exc
         if self.relations:
+            frames = {self.frame_name_of(pt) for pt in types}
             for edge in self.relations:
-                if edge.source not in known:
-                    raise ValueError(f"C12 违约: 边 source {edge.source!r} 未定义")
-                if edge.target not in known:
-                    raise ValueError(f"C12 违约: 边 target {edge.target!r} 未定义")
+                if edge.source_frame not in frames:
+                    raise ValueError(f"C12 违约: 边 source_frame {edge.source_frame!r} 未注册")
+                if edge.target_frame not in frames:
+                    raise ValueError(f"C12 违约: 边 target_frame {edge.target_frame!r} 未注册")
+                if edge.source_frame == edge.target_frame:
+                    raise ValueError(f"C12 违约: 边禁止自环 {edge.source_frame!r}")
             self._check_dag_acyclic()
         return self
 
     def _check_dag_acyclic(self) -> None:
         adj: Dict[str, List[str]] = {}
         for edge in self.relations:
-            adj.setdefault(edge.source, []).append(edge.target)
-            adj.setdefault(edge.target, [])
+            adj.setdefault(edge.source_frame, []).append(edge.target_frame)
+            adj.setdefault(edge.target_frame, [])
         WHITE, GRAY, BLACK = 0, 1, 2
         color: Dict[str, int] = {node: WHITE for node in adj}
-
         def _dfs(node: str) -> None:
             color[node] = GRAY
             for child in adj.get(node, []):
@@ -135,4 +218,3 @@ class FaultTaxonomyConfig(TriageImmutableModel):
         for node in adj:
             if color[node] == WHITE:
                 _dfs(node)
-                

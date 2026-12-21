@@ -148,9 +148,7 @@ class DeterministicRuleStrategy:
         return merged
 
     def _prune_downstream(self, hit_types: Set[str]) -> List[str]:
-        adj: Dict[str, List[str]] = {}
-        for edge in self._taxonomy.relations:
-            adj.setdefault(edge.source, []).append(edge.target)
+        adj = self._taxonomy.relation_map()
         pruned: List[str] = []
         for u in hit_types:
             visited, stack = set(), list(adj.get(u, []))

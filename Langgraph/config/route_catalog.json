@@ -16,6 +16,16 @@
       "target_domain": "execution",
       "target_node": "plan_solve_agent",
       "skip_knowledge": false
+    },
+    "root_cause_diagnosis": {
+      "target_domain": "execution",
+      "target_node": "root_cause_diagnosis_agent",
+      "skip_knowledge": true
+    },
+    "knowledge_frame": {
+      "target_domain": "execution",
+      "target_node": "knowledge_agent",
+      "skip_knowledge": true
     }
   }
 }

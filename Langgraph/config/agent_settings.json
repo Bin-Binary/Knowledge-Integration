@@ -102,7 +102,7 @@
     "enabled": true,
     "vault_root": "../workspace/knowledge_vault/20_wiki",
     "runtime_memory_root": "../workspace/knowledge_vault/10_inbox/runtime_memory",
-    "workspace_root": "../workspace/knowledge_vault",
+    "workspace_root": "../workspace",
     "quality_threshold": 0.5,
     "max_concurrency": 4,
     "max_iterations": 1,

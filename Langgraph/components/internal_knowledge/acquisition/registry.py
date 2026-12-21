@@ -118,6 +118,7 @@ class AcquisitionPluginRegistry:
         acquirer = CompositeKnowledgeAcquirer(
             max_concurrency=max_concurrency,
             handler_timeout_seconds=handler_timeout_seconds,
+            workspace_root=str(deps.get("workspace_root", ".")),
         )
 
         for name in target_names:

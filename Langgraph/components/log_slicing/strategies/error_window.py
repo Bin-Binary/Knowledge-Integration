@@ -4,14 +4,9 @@ from __future__ import annotations
 import re
 from typing import Any, Dict, List, Sequence
 
-from components.internal_knowledge.acquisition.handlers.log_slice_strategies import (
-    _TS_STRIP_RE,
-    LogRecord,
-    LogSliceStrategyRegistry,
-    RawChunk,
-    normalize_signature,
-    parse_atomic_records,
-)
+from ..models import LogRecord
+from ..records import _TS_STRIP_RE, normalize_signature, parse_atomic_records
+from ..registry import LogSliceStrategyRegistry, RawChunk
 
 _ERROR_RECORD = re.compile(
     r"(?i)(?:"
@@ -34,8 +29,10 @@ _ENV_DEP_INFO_RE = re.compile(
     r"(?i)(?:Start to download|download success|Upgrade .* version|CMPT|manifest>|artifact|third_party)"
 )
 
+
 def _classify_error(text: str) -> str:
     return "出口型(Exit)" if _EXIT_TYPE_RE.search(text) else "业务/环境型(Business)"
+
 
 def _extract_env_context(records: List[LogRecord], limit: int = 12) -> List[str]:
     """L2 跨级别关联：提取 INFO 级依赖拉取/组件版本变更关键锚点，补齐环境基线盲区"""
@@ -47,7 +44,6 @@ def _extract_env_context(records: List[LogRecord], limit: int = 12) -> List[str]
         body = _TS_STRIP_RE.sub("", rec.header).strip()
         if not _ENV_DEP_INFO_RE.search(body):
             continue
-        # 归一化后去重，保留首次出现行号与完整版本文本
         norm_key = re.sub(r"\d+\.\d+(?:\.\d+)*", "<VER>", body)[:80]
         if norm_key not in seen:
             seen.add(norm_key)
@@ -55,6 +51,7 @@ def _extract_env_context(records: List[LogRecord], limit: int = 12) -> List[str]
             if len(anchors) >= limit:
                 break
     return anchors
+
 
 @LogSliceStrategyRegistry.register("error_window")
 def extract_spec_diagnostic_chunks(
@@ -108,7 +105,9 @@ def extract_spec_diagnostic_chunks(
         rec: LogRecord = info["first_record"]
         summary_lines.append(f"{rank}. [首现 L{rec.line_no}] [{info['category']}] (x{info['count']}) {sig}")
 
-    chunks: List[RawChunk] = [("spec_summary:L1-L" + str(len(lines)), 1, len(lines), "\n".join(summary_lines))]
+    chunks: List[RawChunk] = [
+        ("spec_summary:L1-L" + str(len(lines)), 1, len(lines), "\n".join(summary_lines))
+    ]
 
     # 2. 详情卡片策略：业务/环境型(Business) 全部保留，出口型(Exit) 仅保留首条代表，杜绝挤占
     selected = []
@@ -128,7 +127,12 @@ def extract_spec_diagnostic_chunks(
             rec.render(max_chars=2600),
         ]
         chunks.append(
-            (f"sig_cluster:L{rec.line_no}-L{rec.end_line}(x{info['count']})", rec.line_no, rec.end_line, "\n".join(body_parts))
+            (
+                f"sig_cluster:L{rec.line_no}-L{rec.end_line}(x{info['count']})",
+                rec.line_no,
+                rec.end_line,
+                "\n".join(body_parts),
+            )
         )
 
     return chunks

@@ -175,6 +175,7 @@ class CyberneticsToolProvider:
                 trigger=CulminationTrigger.TARGET_ACHIEVED,
                 terminal_node_culmination=override_ts,
                 imprint_legacy=dict(evt.get("imprint_legacy", {})),
+                risk_profile_name=profile.name,
             )
 
             safe = self._governor.reinject_baseline(snap)

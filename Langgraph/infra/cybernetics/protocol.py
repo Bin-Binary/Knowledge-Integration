@@ -8,7 +8,7 @@ from typing import Any, Dict, Optional, Protocol, runtime_checkable
 class OperationalMotive(Enum):
     """
     [Activity ➔ Agentive Intent ➔ 2. Operational Motive]
-    主动调控活动（Governor Activity）的能动意图枚举：区分“稳态治理”与“逼近目标”两类控制论模式。
+    主动调控活动（Governor Activity）的能动意图枚举：区分一阶纠行为与二阶纠规则两类控制论模式。
     """
 
     SUSTAIN_DYNAMIC_BALANCE = auto()
@@ -25,6 +25,14 @@ class OperationalMotive(Enum):
     直至客观状态收敛到预期终态并收口交卷。
     """
 
+    REVISE_RULES = auto()
+    """
+    修订判定规则（二阶自指调控）：
+    受控对象不是单次行为，而是判定规则本身（框架槽位、参数基线、准入标准）。
+    该动机只允许重注入数据基线，严禁把标准基线回灌为下一轮基准，
+    否则判定尺度会随轮次自我滑坡（二阶失控）。
+    """
+
 class ControlRiskProfile(Enum):
     """
     [Process ➔ Temporal Topology ➔ 1. Open Horizon]
@@ -34,6 +42,10 @@ class ControlRiskProfile(Enum):
     IMMUNE_OR_STATIC = auto()     # 低漂移静态资产（如归档源码、静态配置，有效期长）
     PARAMETRIC_DYNAMIC = auto()   # 中漂移参数化动态过程（如单轮会话中的计划、中间探索产物）
     HIGHLY_COMPRESSED = auto()    # 高压缩高易变状态（如实时系统环境、并发在途锁，极易过期）
+
+
+DEFAULT_RISK_PROFILE_NAME: str = ControlRiskProfile.PARAMETRIC_DYNAMIC.name
+"""风险档位默认名称的唯一来源：所有模块必须从此处导入，严禁各自硬编码字符串副本"""
 
 
 class CulminationTrigger(Enum):
@@ -118,4 +130,3 @@ class ImprintReflectionCounterBite(PathologicalFailure):
 
 class ProcessTyrannyInundation(PathologicalFailure):
     """[病理失效 2 ➔ 过程暴政淹没]：下游并发过程产生的信息流速或异常超出控制中枢消化上限"""
-

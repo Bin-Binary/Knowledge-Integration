@@ -71,25 +71,7 @@ def dimension_stripping_phase(
     default_trigger: CulminationTrigger = CulminationTrigger.TARGET_ACHIEVED,
     wrap_snapshot: bool = True,
 ) -> Callable[[F], F]:
-    return governed_by(
-        "dimension_stripping",
-        hook_options={"dimension_stripping": {"default_trigger": default_trigger, "wrap_snapshot": wrap_snapshot}},
-    )
-
-
-def baseline_reinjection_phase(
-    custom_risk_thresholds: Optional[Dict[ControlRiskProfile, float]] = None,
-    on_counter_bite: Optional[Callable[[str], None]] = None,
-) -> Callable[[F], F]:
-    return governed_by(
-        "baseline_reinjection",
-        hook_options={"baseline_reinjection": {"thresholds": custom_risk_thresholds, "on_counter_bite": on_counter_bite}},
-    )
-
-def dimension_stripping_phase(
-    default_trigger: CulminationTrigger = CulminationTrigger.TARGET_ACHIEVED,
-    wrap_snapshot: bool = True,
-) -> Callable[[F], F]:
+    """降维剪切切面：wrap_snapshot=False 时只做契约校验与代价记账，原样返回调用方自有事件"""
     return governed_by(
         "dimension_stripping",
         hook_options={
@@ -114,3 +96,16 @@ def baseline_reinjection_phase(
             }
         },
     )
+
+
+def knowledge_evolution_phase(
+    *,
+    include_gate: bool = True,
+    hook_options: Optional[Dict[str, Any]] = None,
+) -> Callable[[F], F]:
+    """二阶知识演化切面：先拦标准基线污染，再对候选资产执行准入闸门
+
+    include_gate=False 时只保留污染护栏，用于纯数据基线重注入通道。
+    """
+    hook_ids = ("contamination_guard", "knowledge_gate") if include_gate else ("contamination_guard",)
+    return governed_by(*hook_ids, hook_options=hook_options)

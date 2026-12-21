@@ -7,6 +7,7 @@ from typing import Any, Callable, Dict, Mapping, Optional, Sequence
 
 from infra.cybernetics.models import ReducedEventSnapshot
 from infra.cybernetics.protocol import (
+    DEFAULT_RISK_PROFILE_NAME,
     ControlRiskProfile,
     CulminationTrigger,
     GovernorActivity,
@@ -31,21 +32,22 @@ BASELINE_TTL_SECONDS: Dict[str, float] = {
 }
 
 DEFAULT_BASELINE_TTL_SECONDS: float = 1800.0
-DEFAULT_RISK_PROFILE_NAME: str = "PARAMETRIC_DYNAMIC"
 
 LATCHED_AT_KEY = "_latched_at"
 RISK_PROFILE_KEY = "_risk_profile"
 
 
 def resolve_risk_profile_name(profile: Any) -> str:
-    """跨枚举兼容解析：只认 `.name`，严禁对 `PlanRiskProfile`/`ControlRiskProfile` 用 `==` 比较。"""
+    """跨枚举兼容解析：只认 `.name` 与合法档位名，严禁对 `PlanRiskProfile`/`ControlRiskProfile` 用 `==` 比较。"""
     if profile is None:
         return DEFAULT_RISK_PROFILE_NAME
     name = getattr(profile, "name", None)
     if isinstance(name, str) and name:
         return name
-    raw = str(profile)
-    return raw or DEFAULT_RISK_PROFILE_NAME
+    raw = str(profile).strip()
+    if raw in ControlRiskProfile.__members__:
+        return raw
+    return DEFAULT_RISK_PROFILE_NAME
 
 
 class BaseGovernorActivity(GovernorActivity):
@@ -87,7 +89,7 @@ class BaseGovernorActivity(GovernorActivity):
         process: TargetProcess,
         *,
         trigger: CulminationTrigger = CulminationTrigger.TARGET_ACHIEVED,
-        resultant_state: str = "compacted",
+        resultant_state: Any = "compacted",
         imprint_override: Optional[Dict[str, Any]] = None,
         spatial_span: Optional[Sequence[str]] = None,
         start_time: Optional[float] = None,
@@ -180,6 +182,7 @@ __all__ = [
     "BASELINE_TTL_SECONDS",
     "BaseGovernorActivity",
     "DEFAULT_BASELINE_TTL_SECONDS",
+    "DEFAULT_RISK_PROFILE_NAME",
     "DEFAULT_RISK_THRESHOLDS",
     "resolve_risk_profile_name",
 ]

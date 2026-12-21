@@ -3,6 +3,7 @@
 from .contracts import (
     ClassificationOutcome,
     DownstreamActionDirective,
+    FaultInstance,
     KnowledgeBridgeProtocol,
     KnowledgeSolution,
     RepairSuggestion,
@@ -30,6 +31,7 @@ __all__ = [
     "CooccurrenceRoute",
     "ConvergenceRule",
     "DownstreamActionDirective",
+    "FaultInstance",
     "FaultTaxonomyConfig",
     "FrameVaultBridge",
     "KnowledgeBridgeProtocol",

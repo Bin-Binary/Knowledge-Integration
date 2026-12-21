@@ -32,6 +32,16 @@ class RootCauseCandidate(TriageImmutableModel):
     confidence: float = Field(default=0.0, ge=0.0, le=1.0)
 
 
+class FaultInstance(TriageImmutableModel):
+    """故障实例层：把 frame 类型层的核心 FE 角色绑定到具体取值（type ↔ instance 分离）"""
+
+    frame_name: str = Field(min_length=1)
+    fillers: Dict[str, str] = Field(default_factory=dict)
+    evidence_lines: List[str] = Field(default_factory=list)
+    source_info_id: str = ""
+    confidence: float = Field(default=0.0, ge=0.0, le=1.0)
+
+
 class ClassificationOutcome(TriageImmutableModel):
     route_path: RoutePath
     candidates: List[RootCauseCandidate] = Field(default_factory=list)
@@ -96,6 +106,10 @@ class TriageLLMProtocol(Protocol):
 @runtime_checkable
 class KnowledgeBridgeProtocol(Protocol):
     def search_solutions(self, query: str, limit: int = 3) -> Sequence[KnowledgeSolution]:
+        ...
+
+    def solutions_by_frame(self, frame_name: str, limit: int = 3) -> Sequence[KnowledgeSolution]:
+        """确定性直取：按类型层 frame_name 精确召回，缺失时返回空列表由模糊检索兜底"""
         ...
 
     def save_debug_card(self, payload: Dict[str, Any]) -> str:

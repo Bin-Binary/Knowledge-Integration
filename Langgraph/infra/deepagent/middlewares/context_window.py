@@ -12,6 +12,7 @@ from langchain_core.messages import AIMessage, BaseMessage, HumanMessage
 
 from infra.cybernetics.activity import BaseGovernorActivity
 from infra.cybernetics.models import CognitiveProcessSnapshot, ReducedEventSnapshot
+from infra.cybernetics.pipeline import dimension_stripping_phase
 from infra.cybernetics.protocol import ControlRiskProfile, CulminationTrigger, OperationalMotive
 from infra.deepagent.middlewares.compaction import (
     BASELINE_SNAPSHOT_PREFIX, compact_tool_messages, estimate_message_bytes,
@@ -99,6 +100,13 @@ class DeepAgentContextWindowMiddleware(AgentMiddleware):
             return
         stats[0] = max(stats[0], total_bytes)
         stats[1] += folded
+    @dimension_stripping_phase(wrap_snapshot=False)
+    def _culminate_context(self, process: CognitiveProcessSnapshot,
+                           imprint: Dict[str, Any]) -> ReducedEventSnapshot:
+        """上下文剪切过程经控制论降维切面坍缩：契约校验与代价记账统一由切面承担"""
+        return self._governor.strip_dimension(process=process, trigger=CulminationTrigger.TARGET_ACHIEVED,
+                                              resultant_state="compacted", imprint_override=dict(imprint),
+                                              spatial_span=[self._worker_name])
     def _govern_context(self, messages: Sequence[BaseMessage], *, current_round: int,
                         max_rounds: Optional[int]) -> List[BaseMessage]:
         """Pre-call 控熵：基础折叠 -> 去重旧快照 -> 体积核算 -> 超阈值时剪切为事件快照"""
@@ -123,9 +131,7 @@ class DeepAgentContextWindowMiddleware(AgentMiddleware):
         imprint["claimed_written_files"] = merged_written
         process = CognitiveProcessSnapshot(worker_name=self._worker_name, summary_payload=dict(imprint),
                                            control_risk_profile=ControlRiskProfile.PARAMETRIC_DYNAMIC)
-        event = self._governor.strip_dimension(process=process, trigger=CulminationTrigger.TARGET_ACHIEVED,
-                                               resultant_state="compacted", imprint_override=dict(imprint),
-                                               spatial_span=[self._worker_name])
+        event = self._culminate_context(process, imprint)
         LAST_EVENT_VAR.set(event)
         logger.info("[DeepAgentContextWindow:%s] 控熵剪切触发 round=%s/%s | bytes=%d > limit=%d | 折叠消息=%d",
                     self._worker_name, current_round, max_rounds, total_bytes, limit_bytes, len(middle))

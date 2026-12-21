@@ -1,6 +1,8 @@
 {
   "command_map": {
-    "/plan": "complex_plan"
+    "/plan": "complex_plan",
+    "/diagnose": "root_cause_diagnosis",
+    "/frame": "knowledge_frame"
   },
   "fast_rules": [
     {
@@ -10,6 +12,15 @@
         "^(你是谁|你叫什么名字|你能做什么)[?？]*$"
       ],
       "confidence": 0.99
+    },
+    {
+      "intent": "root_cause_diagnosis",
+      "patterns": [
+        "^(根因|故障)(定位|分析|排查)$",
+        "^(帮我|请|麻烦)?(定位|排查|分析)(一下)?(这个|这段|该|本次)?(构建|编译|测试|部署|运行)?(日志|报错|错误|失败)?的?(根因|原因)(是什么|是啥|在哪)?$",
+        "^(这个|这段|该|本次)?(构建|编译|测试|部署|运行)?(日志|报错|错误|失败)的?(根因|原因)(是什么|是啥|在哪)?$"
+      ],
+      "confidence": 0.95
     }
   ],
   "intents": [
@@ -27,6 +38,24 @@
       "intent": "complex_plan",
       "description": "需要拆解为多个关联子步骤、跨维度对比分析或具备先后依赖关系的复杂任务",
       "examples": ["制定一份完整的系统重构方案，先分析现状再给设计最后列迁移步骤"]
+    },
+    {
+      "intent": "root_cause_diagnosis",
+      "description": "针对构建、编译、链接、测试或环境部署日志做故障定界与根因定位，要求给出首要根因、处置指令与修复建议",
+      "examples": [
+        "帮我定位这个构建失败日志的根因",
+        "分析这段编译报错，判断是依赖缺失还是版本冲突",
+        "这段测试日志的根因是什么"
+      ]
+    },
+    {
+      "intent": "knowledge_frame",
+      "description": "构建、更新、查询或删除框架语义知识底座（Frame 框架种子 CRUDQ 全生命周期），包含从目录或文件批量提炼领域框架、复用 framenet_v17 原生种子、按语义激活框架回答问题",
+      "examples": [
+        "基于 docs/spec 目录下的内容生成框架种子",
+        "把 workspace/sources 里的笔记抽成框架种子",
+        "帮我把熔断器相关的框架合并成一个"
+      ]
     }
   ]
 }

@@ -10,14 +10,17 @@ from infra.cybernetics.hooks import (
     CyberneticHook,
     CyberneticHookRegistry,
 )
-from infra.cybernetics.models import (
-    CognitiveProcessSnapshot,
-    ReducedEventSnapshot as ReducedEventDigest,
+from infra.cybernetics.admission import KnowledgeAdmission, reject_candidate
+from infra.cybernetics.knowledge_evolution import (
+    KnowledgeCandidateProcess,
+    KnowledgeGateGovernor,
 )
+from infra.cybernetics.models import CognitiveProcessSnapshot
 from infra.cybernetics.pipeline import (
     baseline_reinjection_phase,
     dimension_stripping_phase,
     governed_by,
+    knowledge_evolution_phase,
 )
 from infra.cybernetics.protocol import (
     ControlRiskProfile,
@@ -34,6 +37,8 @@ from infra.cybernetics.snapshot import (
     ExecutionCostSnapshot,
     ReducedEventSnapshot,
 )
+
+ReducedEventDigest = ReducedEventSnapshot
 
 __all__ = [
     "OperationalMotive",
@@ -60,4 +65,9 @@ __all__ = [
     "governed_by",
     "dimension_stripping_phase",
     "baseline_reinjection_phase",
+    "knowledge_evolution_phase",
+    "KnowledgeAdmission",
+    "reject_candidate",
+    "KnowledgeCandidateProcess",
+    "KnowledgeGateGovernor",
 ]

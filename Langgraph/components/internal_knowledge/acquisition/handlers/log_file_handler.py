@@ -1,43 +1,39 @@
-"""日志文件采集处理器：统一 I/O 与后处理，调度 log_slice_strategies 子策略。"""
+"""日志文件采集处理器：仅做 URI 解析与域契约适配，切片算法由 components.log_slicing 提供。"""
 from __future__ import annotations
 
 import asyncio
 from pathlib import Path
 from typing import List, Optional, Sequence
 
-from components.internal_knowledge.acquisition.handlers.log_slice_strategies import (
-    LogSliceStrategyRegistry,
-    RawChunk,
-)
 from components.internal_knowledge.acquisition.registry import AcquisitionPluginRegistry
 from components.internal_knowledge.schemas.information import Information
 from components.internal_knowledge.schemas.pipeline_envelope import PipelineEnvelope
 from components.internal_knowledge.schemas.source_uri import SourceScheme, SourceURI
 from components.internal_knowledge.utils import generate_info_id, resolve_local_uri_path
+from components.log_slicing import LogSlice, slice_log_file, slice_log_text
 
 
-def _chunks_to_informations(
-    chunks: Sequence[RawChunk],
+def _slices_to_informations(
+    slices: Sequence[LogSlice],
     base_uri: SourceURI,
     rel_path: str,
     cognizer_id: str,
 ) -> List[Information]:
-    """统一后处理：将 RawChunk 列表封装为带行号坐标与确定性 info_id 的 Information 列表"""
+    """域契约适配：LogSlice -> 带行号坐标与确定性 info_id 的 Information"""
     results: List[Information] = []
-    for idx, (anchor_name, start_line, end_line, text) in enumerate(chunks):
-        line_anchor = f"L{start_line}-L{end_line}"
+    for idx, item in enumerate(slices):
         source_uri = SourceURI(
             scheme=base_uri.scheme,
             location=base_uri.location,
             revision=base_uri.revision,
             subpath=base_uri.subpath,
-            anchor=line_anchor,
+            anchor=item.line_span,
         )
-        info_id = generate_info_id(source_uri, slice_identity=f"{anchor_name}:{idx}")
+        info_id = generate_info_id(source_uri, slice_identity=f"{item.anchor}:{idx}")
         results.append(
             Information(
                 info_id=info_id,
-                information=f"# Log: {rel_path} ({anchor_name})\n\n{text}",
+                information=f"# Log: {rel_path} ({item.anchor})\n\n{item.text}",
                 cognizer_id=cognizer_id,
                 topic="error_log",
                 source=source_uri,
@@ -78,24 +74,16 @@ class LogFileHandler:
         if not file_path.exists():
             raise FileNotFoundError(f"目标日志文件不存在: {file_path}")
 
-        try:
-            content = await asyncio.to_thread(file_path.read_text, encoding="utf-8")
-        except UnicodeDecodeError:
-            return []
-
-        lines = content.splitlines()
-        if not lines:
-            return []
-
         rel_path = uri.subpath or file_path.name
-        keywords = self._parse_keywords(uri)
-        strategies = LogSliceStrategyRegistry.resolve(self._enabled_strategies)
-
-        chunks: List[RawChunk] = []
-        for fn in strategies:
-            chunks.extend(fn(lines, rel_path, keywords, self._window_radius))
-
-        return _chunks_to_informations(chunks, uri, rel_path, self.__class__.__name__)
+        slices = await asyncio.to_thread(
+            slice_log_file,
+            file_path,
+            log_name=rel_path,
+            keywords=self._parse_keywords(uri),
+            window_radius=self._window_radius,
+            enabled_strategies=self._enabled_strategies,
+        )
+        return _slices_to_informations(slices, uri, rel_path, self.__class__.__name__)
 
 
 def slice_raw_log_to_informations(
@@ -107,22 +95,15 @@ def slice_raw_log_to_informations(
     enabled_strategies: Optional[Sequence[str]] = None,
     fallback_all: bool = True,
 ) -> List[Information]:
-    """纯内存日志字符串直接转 Information 列表（复用 LogSliceStrategyRegistry 子策略）"""
-    lines = (raw_log or "").splitlines()
-    if not lines:
-        return []
-
-    kw_list = [k.strip() for k in (keywords or []) if k and k.strip()]
-    strategies = LogSliceStrategyRegistry.resolve(enabled_strategies)
-
-    chunks: List[RawChunk] = []
-    for fn in strategies:
-        chunks.extend(fn(lines, log_name, kw_list, window_radius))
-
-    if not chunks and fallback_all:
-        body = "\n".join(f"{ln}: {text}" for ln, text in enumerate(lines, 1))
-        chunks = [(f"raw:L1-L{len(lines)}", 1, len(lines), body)]
-
+    """纯内存日志字符串直接转 Information 列表（切片算法复用 log_slicing）"""
+    slices = slice_log_text(
+        raw_log,
+        log_name=log_name,
+        keywords=keywords,
+        window_radius=window_radius,
+        enabled_strategies=enabled_strategies,
+        fallback_all=fallback_all,
+    )
     clean_name = log_name.lstrip("/") or "inline_session.log"
     base_uri = SourceURI(scheme=SourceScheme.CHAT, location=f"inline-logs/{clean_name}")
-    return _chunks_to_informations(chunks, base_uri, clean_name, "LogTextSlicer")
+    return _slices_to_informations(slices, base_uri, clean_name, "LogTextSlicer")

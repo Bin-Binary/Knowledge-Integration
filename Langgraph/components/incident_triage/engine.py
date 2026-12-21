@@ -57,8 +57,21 @@ class TriageEngine:
     def stage_ids(self) -> List[str]:
         return list(self._pipeline.stages)
 
-    def triage(self, raw_log: str, incident_id: str, source: str = "") -> TriageEnvelope:
-        envelope = TriageEnvelope(incident_id=incident_id, raw_log=raw_log, source=source)
+    def triage(
+        self,
+        raw_log: str,
+        incident_id: str,
+        source: str = "",
+        hints: Optional[Dict[str, Any]] = None,
+    ) -> TriageEnvelope:
+        """hints 为调用方预置的诊断线索（如切片台账摘要），仅作为诊断字典初始值透传，
+        引擎本身不解释其内容，从而保持 incident_triage 零外部依赖。"""
+        envelope = TriageEnvelope(
+            incident_id=incident_id,
+            raw_log=raw_log,
+            source=source,
+            diagnostics=dict(hints or {}),
+        )
         for stage in self._resolve_stages():
             envelope = stage.process(envelope)
         return envelope

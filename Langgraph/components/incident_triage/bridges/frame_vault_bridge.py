@@ -9,24 +9,23 @@ from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional, Sequence
 
 from components.internal_knowledge.schemas import (
-    FrameDefinition,
-    FrameElement,
-    Information,
-    SourceScheme,
-    SourceURI,
+    FrameDefinition, FrameElement, FrameOutgoingRelation, FrameRelationType,
+    Information, SourceScheme, SourceURI,
 )
 from components.internal_knowledge.schemas.frame import MIN_LEX_UNITS_FOR_LEXICAL
 from components.internal_knowledge.utils import generate_info_id
 
-from ..contracts import KnowledgeSolution
+from ..contracts import FaultInstance, KnowledgeSolution
 
 logger = logging.getLogger(__name__)
 
 CARD_TOPIC = "incident_triage_debug_card"
 EVIDENCE_TOPIC = "incident_triage_unknown_fragments"
+INSTANCE_TOPIC = "incident_triage_fault_instance"
 EVIDENCE_LOCATION = "incident-triage/window"
 DEFAULT_FE_NAME = "Failure_signature"
 DEFAULT_FE_DEFINITION = "触发该故障的日志关键特征"
+ROLE_FE_DEFINITION_TEMPLATE = "该故障场景的 {name} 角色（具体取值记录于实例层 FaultInstance.fillers）"
 DEFAULT_DEFINITION = "自动演进拟议的故障场景草稿，等待人工与沙盒验真"
 
 
@@ -50,8 +49,14 @@ def _fe_name(key: str) -> str:
 class FrameVaultBridge:
     """同时实现 KnowledgeBridgeProtocol 与 TriageEvolutionBridgeProtocol"""
 
-    def __init__(self, knowledge_engine: Any) -> None:
+    def __init__(self, knowledge_engine: Any, taxonomy: Any = None) -> None:
         self._engine = knowledge_engine
+        self._taxonomy = taxonomy
+
+    def _frame_relations(self, frame_name: str) -> List[FrameOutgoingRelation]:
+        """taxonomy 因果边投影为 FrameOutgoingRelation（仅正向出边，随草稿一并落盘）"""
+        edges = self._taxonomy.relations_of(frame_name) if self._taxonomy else []
+        return [FrameOutgoingRelation(relation_type=FrameRelationType(e.relation_type), target_frame=e.target_frame, note=e.note or None) for e in edges]
 
     def _save_evidence(self, topic: str, content: str) -> str:
         """证据切片落盘：优先复用知识底座统一写入口，缺失时退回存储层原子写入"""
@@ -111,27 +116,61 @@ class FrameVaultBridge:
                 merged.setdefault(str(entry.get("frame_name")), entry)
         return list(merged.values())[: max(1, int(limit))]
 
+    def solutions_by_frame(self, frame_name: str, limit: int = 3) -> Sequence[KnowledgeSolution]:
+        """类型层外键精确召回：taxonomy.frame_name → FrameDefinition → 关联历史根因卡片正文"""
+        name = (frame_name or "").strip()
+        if not name or limit < 1:
+            return []
+        view = self._engine.inspect_frame(name)
+        frame = getattr(view, "frame", None)
+        if frame is None:
+            return []
+        content = self._engine.load_contents(frame.source_info_ids) if frame.source_info_ids else ""
+        return [
+            KnowledgeSolution(
+                solution_id=name,
+                title=frame.definition[:80],
+                content=content or frame.definition,
+                score=1.0,
+            )
+        ]
+
     def save_debug_card(self, payload: Dict[str, Any]) -> str:
         """人工复核卡快照封装为 Information 卡片留存证据"""
         return self._save_evidence(CARD_TOPIC, json.dumps(payload, ensure_ascii=False, indent=2))
 
     def _build_draft(self, proposal: Dict[str, Any], info_id: str) -> FrameDefinition:
+        """类型层草稿：FE 只登记角色定义，具体取值交由实例层 FaultInstance 承载"""
         problem_type = str(proposal.get("problem_type") or "unknown")
         core_fields = proposal.get("core_fields") or {}
         elements = [
-            FrameElement(name=_fe_name(key), definition=str(value) or DEFAULT_FE_DEFINITION, is_core=True)
-            for key, value in core_fields.items()
+            FrameElement(name=_fe_name(key), definition=ROLE_FE_DEFINITION_TEMPLATE.format(name=_fe_name(key)), is_core=True)
+            for key in core_fields
         ] or [FrameElement(name=DEFAULT_FE_NAME, definition=DEFAULT_FE_DEFINITION, is_core=True)]
         lex_units = [str(item) for item in proposal.get("patterns") or []]
+        frame_name = frame_name_of(problem_type)
+        definition = str(proposal.get("summary") or proposal.get("root_cause") or DEFAULT_DEFINITION)
         return FrameDefinition(
-            frame_name=frame_name_of(problem_type),
-            definition=str(proposal.get("summary") or DEFAULT_DEFINITION),
+            frame_name=frame_name,
+            definition=definition,
             is_lexical=len(set(lex_units)) >= MIN_LEX_UNITS_FOR_LEXICAL,
             status="draft",
             frame_elements=elements,
             lex_units=lex_units,
+            relations=self._frame_relations(frame_name),
             source_info_ids=[info_id],
         )
+
+    def _save_instance(self, frame_name: str, proposal: Dict[str, Any], fragments: Sequence[str], info_id: str) -> str:
+        """实例层落盘：frame_name 外键 + FE 填充值 + 证据行，与类型层解耦存储"""
+        instance = FaultInstance(
+            frame_name=frame_name,
+            fillers={str(k): str(v) for k, v in (proposal.get("core_fields") or {}).items()},
+            evidence_lines=[str(item)[:300] for item in fragments][:20],
+            source_info_id=info_id,
+            confidence=float(proposal.get("confidence") or 0.0),
+        )
+        return self._save_evidence(INSTANCE_TOPIC, json.dumps(instance.model_dump(), ensure_ascii=False, indent=2))
 
     def _persist_draft(self, frame: FrameDefinition) -> None:
         storage = getattr(self._engine, "storage", None)
@@ -143,6 +182,7 @@ class FrameVaultBridge:
             storage.enrich_frame(
                 frame.frame_name,
                 new_lex_units=frame.lex_units,
+                new_relations=frame.relations,
                 new_info_ids=frame.source_info_ids,
             )
 
@@ -152,7 +192,8 @@ class FrameVaultBridge:
         problem_type = str(proposal.get("problem_type") or "unknown")
         patterns = [str(item) for item in proposal.get("patterns") or []]
         fragments = [str(item) for item in payload.get("unknown_fragments") or []]
-        content = "\n".join(fragments).strip() or json.dumps(payload, ensure_ascii=False)
+        digest = str(payload.get("ledger_digest") or "").strip()
+        content = digest or "\n".join(fragments).strip() or json.dumps(payload, ensure_ascii=False)
         info_id = self._save_evidence(EVIDENCE_TOPIC, content)
         signature = hashlib.md5("".join(patterns[0].split()).lower().encode("utf-8")).hexdigest()[:6]
         proposal_id = f"{problem_type}__{signature}"
@@ -160,8 +201,9 @@ class FrameVaultBridge:
         is_append = str(proposal.get("proposal_type") or "append_pattern") == "append_pattern"
         if is_append and self._frame_exists(frame_name):
             self._engine.enrich_frame(frame_name, new_lex_units=patterns, new_info_ids=[info_id])
-            return proposal_id
-        self._persist_draft(self._build_draft(proposal, info_id))
+        else:
+            self._persist_draft(self._build_draft(proposal, info_id))
+        self._save_instance(frame_name, proposal, fragments, info_id)
         return proposal_id
 
     def delegate_verification(self, proposal_id: str, problem_context: Dict[str, Any]) -> str:

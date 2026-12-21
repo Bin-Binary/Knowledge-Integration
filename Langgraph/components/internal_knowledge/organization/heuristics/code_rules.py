@@ -8,6 +8,7 @@ _CODE_STRUCTURE_RE = re.compile(
     r"|^[a-zA-Z_][a-zA-Z0-9_]*\s*\(\s*\)\s*\{",
     re.MULTILINE,
 )
+_MEANINGFUL_TOKEN_RE = re.compile(r"[a-zA-Z0-9_]{2,}|[\u4e00-\u9fa5]")
 
 
 def heuristic_code_and_file(info: Information) -> Optional[float]:
@@ -22,7 +23,7 @@ def heuristic_code_and_file(info: Information) -> Optional[float]:
         return 0.1
 
     joined = "\n".join(lines)
-    meaningful_tokens = re.findall(r"[a-zA-Z0-9_\u4e00-\u9fa5]{2,}", joined)
+    meaningful_tokens = _MEANINGFUL_TOKEN_RE.findall(joined)
 
     # 2. 负向拦截：极短无实质语义骨架
     if len(meaningful_tokens) < 4:

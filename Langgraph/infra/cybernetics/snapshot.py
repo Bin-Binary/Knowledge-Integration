@@ -3,9 +3,9 @@ from __future__ import annotations
 
 import time
 from dataclasses import dataclass, field
-from typing import Any, Dict, Generic, List, TypeVar
+from typing import Any, Dict, Generic, List, Tuple, TypeVar
 
-from infra.cybernetics.protocol import CulminationTrigger
+from infra.cybernetics.protocol import DEFAULT_RISK_PROFILE_NAME, CulminationTrigger
 
 T = TypeVar("T")
 
@@ -24,10 +24,16 @@ class ReducedEventSnapshot(Generic[T]):
     """
     [ReducedEvent 具体落地载体]：将开放过程（TargetProcess）坍缩冻结后的不可变事件切片。
     天然实现 ReducedEvent 协议，同时向调用方提供强类型的 resultant_state。
+    本类是控制论闭环唯一的事件快照载体，严禁在其他模块重复定义同名类。
     """
 
     resultant_state: T
-    cost_fact: ExecutionCostSnapshot
-    trigger: CulminationTrigger = CulminationTrigger.TARGET_ACHIEVED
     terminal_node_culmination: float = field(default_factory=time.time)
     imprint_legacy: Dict[str, Any] = field(default_factory=dict)
+    cost_fact: ExecutionCostSnapshot = field(default_factory=ExecutionCostSnapshot)
+    trigger: CulminationTrigger = CulminationTrigger.TARGET_ACHIEVED
+    risk_profile_name: str = DEFAULT_RISK_PROFILE_NAME
+    claimed_written_files: Tuple[str, ...] = ()
+
+
+__all__ = ["ExecutionCostSnapshot", "ReducedEventSnapshot", "DEFAULT_RISK_PROFILE_NAME"]

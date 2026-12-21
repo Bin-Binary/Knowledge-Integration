@@ -97,6 +97,13 @@ class VaultQueryLayer:
         """写事务提交后原子切换快照（Copy-on-Write）"""
         self._snapshot = build_snapshot(self._layout)
 
+    def list_frames(self, status: Optional[str] = None) -> List[FrameDefinition]:
+        """Q1 枚举：按准入状态过滤返回完整框架定义（供二阶准入做跨框架收敛校验）"""
+        frames = list(self.snapshot.frames_by_name.values())
+        if status is None:
+            return frames
+        return [frame for frame in frames if frame.status == status]
+
     def load_contents(
         self, info_ids: Sequence[str], max_chars_per_info: int = DEFAULT_MAX_CHARS_PER_INFO
     ) -> str:

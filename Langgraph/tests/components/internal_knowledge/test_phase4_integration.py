@@ -19,11 +19,14 @@ from components.internal_knowledge.config import load_frame_knowledge_config  # 
 from components.internal_knowledge.factory import (  # noqa: E402
     build_runtime_memory, create_default_knowledge_engine,
 )
+from components.internal_knowledge.memory.ops.promote_op import _gate_promote  # noqa: E402
 from components.internal_knowledge.memory.router import (  # noqa: E402
     IsomorphicMemoryRouter, MemoryOpContext,
 )
 from components.internal_knowledge.memory.session_pool import SessionVaultPool  # noqa: E402
 from components.internal_knowledge.schemas import FrameDefinition, FrameElement  # noqa: E402
+from components.internal_knowledge.schemas.information import Information  # noqa: E402
+from components.internal_knowledge.schemas.pipeline_envelope import StorageReceipt  # noqa: E402
 from components.internal_knowledge.storage.frame_vault_storage import FrameVaultStorage  # noqa: E402
 from graphs.middlewares.knowledge_rag import KnowledgeRagMiddleware  # noqa: E402
 from incident_triage import (  # noqa: E402
@@ -49,6 +52,32 @@ class RecordingEngine:
 
     async def extract_and_store(self, infos, status: str = "verified") -> None:
         self.calls.append((list(infos), status))
+
+
+class GateProbeEngine:
+    """二阶闸门探针：抽取直接落草稿，枚举与晋升全部委托真实存储"""
+
+    def __init__(self, storage: FrameVaultStorage, drafts: list[FrameDefinition]) -> None:
+        self._storage = storage
+        self._drafts = drafts
+        self.promoted: list[str] = []
+
+    async def extract_and_store(self, infos, status: str = "verified"):
+        receipts = []
+        for frame in self._drafts:
+            target = frame.model_copy(update={"status": status})
+            self._storage.create_frame(target)
+            receipts.append(
+                StorageReceipt(backend_type="frame_vault", saved_locations=[target.frame_name])
+            )
+        return receipts
+
+    def list_frames(self, status: str | None = None) -> list[FrameDefinition]:
+        return self._storage.list_frames(status)
+
+    def promote_frame(self, frame_name: str) -> FrameDefinition:
+        self.promoted.append(frame_name)
+        return self._storage.update_frame_status(frame_name, "verified")
 
 
 def _frame(name: str, lus: list[str], status: str = "verified", ids=("info_demo_001",)):
@@ -97,9 +126,10 @@ async def test_knowledge_tools_autodiscovered(tmp_path: Path) -> None:
         runtime_memory=router, knowledge_engine=engine,
     )
     tools = {tool.name: tool for tool in await registry.get_tools_for_agent("local_sandbox_agent")}
-    expected = {"knowledge__activate_prefix", "knowledge__inspect_frame", "knowledge__create_frame"}
+    expected = {"knowledge__activate_prefix", "knowledge__inspect", "knowledge__create", "knowledge__update"}
     assert expected <= set(tools)
-    payload = json.loads(await tools["knowledge__inspect_frame"].ainvoke({"frame_name": "Build_dependency_conflict"}))
+    payload = json.loads(await tools["knowledge__inspect"].ainvoke(
+        {"target": "Build_dependency_conflict", "mode": "frame"}))
     assert payload["found"] is True
     activated = await tools["knowledge__activate_prefix"].ainvoke({"query": "No matching distribution found for numpy"})
     assert "Build_dependency_conflict" in activated
@@ -153,6 +183,28 @@ async def test_memory_isolation_and_async_draft_promotion(tmp_path: Path) -> Non
     assert (tmp_path / "vault" / "information" / f"{info_id}.md").is_file()
 
 
+@pytest.mark.asyncio
+async def test_second_order_gate_is_only_promotion_bridge(tmp_path: Path) -> None:
+    """二阶约束：草稿框架不得直接转正，只有通过双校验的候选才触达晋升桥梁"""
+    storage = FrameVaultStorage(tmp_path / "vault")
+    grounded = _frame("Grounded_rollback", ["rollback", "cache"], status="draft")
+    fabricated = _frame("Metric_rollback", ["rollback", "cache"], status="draft").model_copy(
+        update={"definition": "回滚阈值恒为 7.777 秒"}
+    )
+    engine = GateProbeEngine(storage, [grounded, fabricated])
+    info = Information(
+        info_id="info_gate_001",
+        information="修复方式：回滚版本并清理缓存，全程未引入数值阈值",
+    )
+    await engine.extract_and_store([info], status="draft")
+    await asyncio.to_thread(
+        _gate_promote, engine, [info], ["Grounded_rollback", "Metric_rollback"]
+    )
+    assert engine.promoted == ["Grounded_rollback"]
+    assert [f.frame_name for f in storage.list_frames("verified")] == ["Grounded_rollback"]
+    assert [f.frame_name for f in storage.list_frames("draft")] == ["Metric_rollback"]
+
+
 def test_export_xml_is_single_direction_projection(tmp_path: Path) -> None:
     vault_root = tmp_path / "vault"
     storage = FrameVaultStorage(vault_root)
@@ -204,7 +256,7 @@ def test_triage_causal_pruning_locks_upstream() -> None:
             ProblemTypeDefinition(problem_type="artifact_missing", category="build", patterns=[r"artget error.*source file not exist: (?P<artifact_path>\S+)"]),
             ProblemTypeDefinition(problem_type="compile_error", category="build", patterns=[r"fatal error: (?P<header>\S+): No such file or directory"]),
         ],
-        relations=[RelationEdge(source="artifact_missing", target="compile_error")],
+        relations=[RelationEdge(source_frame="Artifact_missing", target_frame="Compile_error")],
     )
     engine = TriageEngine(taxonomy=taxonomy)
     raw_log = "\n".join([

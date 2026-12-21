@@ -1,14 +1,19 @@
 # /components/internal_knowledge/memory/ops/promote_op.py
-"""验真切片沉淀算子：把会话工作记忆中的 golden_info_ids 异步晋升为全局草稿框架。"""
+"""验真切片沉淀算子：把会话工作记忆中的 golden_info_ids 异步晋升为全局草稿框架。
+
+二阶知识演化约束：草稿框架不得由本算子直接改写为 verified，晋升裁决权收归
+KnowledgeGateGovernor（参数可执行性 + 跨框架收敛双校验通过后才触达晋升桥梁）。
+"""
 from __future__ import annotations
 
 import asyncio
 import logging
-from typing import List, Sequence, Set
+from typing import Any, Dict, List, Sequence, Set
 
 from components.internal_knowledge.memory.router import MemoryOpContext, MemoryOperationRegistry
 from components.internal_knowledge.schemas.information import Information
 from components.internal_knowledge.schemas.source_uri import SourceScheme, SourceURI
+from infra.cybernetics import KnowledgeGateGovernor
 from infra.observability import get_current_trace_id
 
 logger = logging.getLogger(__name__)
@@ -16,6 +21,36 @@ _BG_TASKS: Set[asyncio.Task] = set()
 PROMOTE_COGNIZER_ID = "verified_promoter"
 PROMOTE_TOPIC = "verified_execution"
 DRAFT_STATUS = "draft"
+VERIFIED_STATUS = "verified"
+
+
+def _gate_promote(engine: Any, infos: Sequence[Information], frame_names: Sequence[str]) -> None:
+    """二阶准入：草稿候选逐个送闸门，只有通过双校验的候选才被晋升为生产规则"""
+    promoter = getattr(engine, "promote_frame", None)
+    if not callable(promoter):
+        logger.warning("[MemoryPromote] 引擎未提供 promote_frame，候选停留在草稿态")
+        return
+    governor = KnowledgeGateGovernor(promote=promoter)
+    verified_frames = engine.list_frames(status=VERIFIED_STATUS)
+    drafts: Dict[str, Any] = {
+        frame.frame_name: frame for frame in engine.list_frames(status=DRAFT_STATUS)
+    }
+    evidence_text = "\n".join(info.information for info in infos)
+    for frame_name in dict.fromkeys(frame_names):
+        candidate = drafts.get(frame_name)
+        if candidate is None:
+            continue
+        admission = governor.admit(
+            governor.freeze(candidate),
+            verified_frames=verified_frames,
+            evidence_text=evidence_text,
+        )
+        if admission.rejected:
+            logger.warning(
+                "[MemoryPromote] 二阶闸门拦截 %s | %s",
+                frame_name,
+                "；".join(admission.reasons),
+            )
 
 
 async def _bg_promote(ctx: MemoryOpContext, infos: List[Information]) -> None:
@@ -23,7 +58,14 @@ async def _bg_promote(ctx: MemoryOpContext, infos: List[Information]) -> None:
     try:
         engine = getattr(ctx, "global_engine", None)
         if engine is not None and hasattr(engine, "extract_and_store"):
-            await engine.extract_and_store(infos, status=DRAFT_STATUS)
+            receipts = await engine.extract_and_store(infos, status=DRAFT_STATUS) or ()
+            names = [
+                name
+                for receipt in receipts
+                for name in (getattr(receipt, "saved_locations", ()) or ())
+            ]
+            if names:
+                await asyncio.to_thread(_gate_promote, engine, infos, names)
             return
         if ctx.global_storage is not None:
             await asyncio.to_thread(ctx.global_storage.save_informations, infos)

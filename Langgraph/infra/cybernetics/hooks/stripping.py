@@ -5,6 +5,7 @@ import logging
 import time
 from typing import Any
 
+from infra.cybernetics.activity import resolve_risk_profile_name
 from infra.cybernetics.hooks.registry import (
     CyberneticCallContext,
     CyberneticHook,
@@ -32,8 +33,16 @@ class DimensionStrippingHook(CyberneticHook):
         self._default_trigger = default_trigger
         self._wrap_snapshot = wrap_snapshot
 
+    @staticmethod
+    def _find_process(ctx: CyberneticCallContext) -> Any:
+        """位置参数与关键字参数一并扫描，禁止只认位置参数导致关键字调用被误判为契约缺失"""
+        for candidate in (*ctx.args, *ctx.kwargs.values()):
+            if isinstance(candidate, TargetProcess):
+                return candidate
+        return None
+
     def before_call(self, ctx: CyberneticCallContext) -> None:
-        if not any(isinstance(a, TargetProcess) for a in ctx.args):
+        if self._find_process(ctx) is None:
             raise TypeError(f"{ctx.func_name} 调用参数中未找到满足 TargetProcess 契约的资产对象")
 
     def after_call(self, ctx: CyberneticCallContext, result: Any) -> Any:
@@ -46,11 +55,15 @@ class DimensionStrippingHook(CyberneticHook):
             energy_dissipation=dict(meta.get("hardware_metrics", {})),
         )
         trigger = meta.get("trigger", self._default_trigger)
+        risk_name = str(meta.get("risk_profile_name") or "") or resolve_risk_profile_name(
+            getattr(self._find_process(ctx), "control_risk_profile", None)
+        )
 
         logger.debug(
-            "[Cybernetics:DimensionStripping] 过程冻结坍缩完成 | func=%s | trigger=%s | elapsed=%.4fs",
+            "[Cybernetics:DimensionStripping] 过程冻结坍缩完成 | func=%s | trigger=%s | risk=%s | elapsed=%.4fs",
             ctx.func_name,
             trigger.name,
+            risk_name,
             cost_fact.temporal_span_seconds,
         )
         if not self._wrap_snapshot:
@@ -61,6 +74,7 @@ class DimensionStrippingHook(CyberneticHook):
             trigger=trigger,
             terminal_node_culmination=latch_time,
             imprint_legacy=dict(meta.get("imprint_legacy", {})),
+            risk_profile_name=risk_name,
         )
 
     def on_error(self, ctx: CyberneticCallContext, exc: Exception) -> None:

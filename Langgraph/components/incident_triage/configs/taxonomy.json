@@ -4,6 +4,7 @@
       "problem_type": "artifact_missing",
       "category": "build",
       "description": "制品/依赖包缺失（制品库无对应版本或架构产物）",
+      "frame_name": "Artifact_missing",
       "patterns": [
         "artget error.*source file not exist: (?P<artifact_path>[^\\n]+)",
         "decompress (?P<package>\\S+) package failed",
@@ -15,6 +16,7 @@
       "problem_type": "dependency_resolution",
       "category": "build",
       "description": "依赖版本解析失败（pip 源无匹配发行包）",
+      "frame_name": "Dependency_resolution",
       "patterns": [
         "Could not find a version that satisfies the requirement (?P<package>[A-Za-z0-9_.\\-]+)",
         "No matching distribution found for (?P<package>[A-Za-z0-9_.\\-]+)"
@@ -24,6 +26,7 @@
       "problem_type": "version_conflict",
       "category": "build",
       "description": "依赖树版本冲突",
+      "frame_name": "Version_conflict",
       "patterns": [
         "unable to resolve dependency"
       ]
@@ -32,6 +35,7 @@
       "problem_type": "arch_mismatch",
       "category": "build",
       "description": "目标架构不匹配（x86/aarch64 产物错配）",
+      "frame_name": "Arch_mismatch",
       "patterns": [
         "incompatible target",
         "file in wrong format",
@@ -43,6 +47,7 @@
       "problem_type": "compile_error",
       "category": "build",
       "description": "编译期头文件缺失或符号未声明",
+      "frame_name": "Compile_error",
       "patterns": [
         "fatal error: (?P<header>.*\\.(?:h|hpp)): No such file or directory",
         "error: (?P<identifier>[A-Za-z0-9_]+) was not declared in this scope"
@@ -52,6 +57,7 @@
       "problem_type": "link_error",
       "category": "build",
       "description": "链接期符号未定义或重复定义",
+      "frame_name": "Link_error",
       "patterns": [
         "undefined reference to `?(?P<symbol>[A-Za-z0-9_:]+)",
         "multiple definition of `?(?P<symbol>[A-Za-z0-9_:]+)"
@@ -61,6 +67,7 @@
       "problem_type": "test_failure",
       "category": "test",
       "description": "单元测试断言失败",
+      "frame_name": "Test_failure",
       "patterns": [
         "FAILED (?P<test_case>[A-Za-z0-9_./:]+) - ",
         "AssertionError(?P<detail>.*)"
@@ -200,5 +207,13 @@
     {"problem_type": "compile_error", "low_token_patterns": ["cmpt"], "core_fields": {"target_component": "3rd_Party"}},
     {"problem_type": "link_error", "low_token_patterns": [], "core_fields": {"conflict_type": "ABI_API_Incompatible", "target_component": "系统动态库(.so/.dll)", "blocked_stage": "Link"}},
     {"problem_type": "test_failure", "low_token_patterns": [], "core_fields": {"conflict_type": "Assertion_Failure", "target_component": "内部二方库/子模块", "blocked_stage": "构件测试(LLT/UT)"}}
+  ],
+  "relations": [
+    {"source_frame": "Dependency_resolution", "target_frame": "Artifact_missing", "relation_type": "Is Causative of", "note": "依赖解析失败导致制品未被拉取"},
+    {"source_frame": "Version_conflict", "target_frame": "Compile_error", "relation_type": "Is Causative of", "note": "依赖版本冲突引发头文件/API 不兼容"},
+    {"source_frame": "Arch_mismatch", "target_frame": "Link_error", "relation_type": "Is Causative of", "note": "架构错配产物在链接期符号解析失败"},
+    {"source_frame": "Artifact_missing", "target_frame": "Link_error", "relation_type": "Is Causative of", "note": "缺失制品/动态库导致未定义引用"},
+    {"source_frame": "Compile_error", "target_frame": "Link_error", "relation_type": "Precedes", "note": "编译阶段先于链接阶段，符号缺失向下游传导"},
+    {"source_frame": "Link_error", "target_frame": "Test_failure", "relation_type": "Precedes", "note": "链接失败使构件测试无法进入断言执行"}
   ]
 }

@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+from dataclasses import dataclass
 from pathlib import Path
 
 from langchain.agents.middleware import ModelRequest, ModelResponse
@@ -17,8 +18,14 @@ from components.planning.prompts import (
 from components.planning.relay_handler import StepRelayGovernor
 from config.execution_budget import ExecutionBudgetConfig
 from infra.cybernetics.activity import BaseGovernorActivity
+from infra.cybernetics.knowledge_evolution import KnowledgeGateGovernor
 from infra.cybernetics.models import CognitiveProcessSnapshot, ReducedEventSnapshot
-from infra.cybernetics.protocol import ControlRiskProfile
+from infra.cybernetics.pipeline import dimension_stripping_phase
+from infra.cybernetics.protocol import (
+    ControlRiskProfile,
+    ImprintReflectionCounterBite,
+    OperationalMotive,
+)
 from infra.deepagent.middlewares.compaction import (
     BASELINE_SNAPSHOT_PREFIX,
     compact_ai_tool_calls,
@@ -337,3 +344,208 @@ def test_planning_prompts_pure_templates() -> None:
     assert "build kb" in user_prompt
     assert "timeout" in user_prompt
     assert "ref" in user_prompt
+
+
+def test_governed_by_aspect_scan_kwargs_and_risk_propagation() -> None:
+    """切面必须识别关键字传入的 TargetProcess，且把真实风险档位写回事件，禁止静默回落默认档"""
+    governor = BaseGovernorActivity()
+
+    @dimension_stripping_phase(wrap_snapshot=False)
+    def collapse(process, **kwargs):
+        return governor.strip_dimension(process=process, **kwargs)
+
+    process = CognitiveProcessSnapshot(
+        worker_name="probe",
+        control_risk_profile=ControlRiskProfile.HIGHLY_COMPRESSED,
+    )
+    event = collapse(process=process)
+    assert isinstance(event, ReducedEventSnapshot)
+    assert event.risk_profile_name == "HIGHLY_COMPRESSED", "切面必须回填真实风险档位而非默认档"
+
+    @dimension_stripping_phase()
+    def wrap_only(process):
+        return "compacted"
+
+    wrapped = wrap_only(process)
+    assert isinstance(wrapped, ReducedEventSnapshot)
+    assert wrapped.resultant_state == "compacted"
+
+    try:
+        collapse(process={"not": "a process"})
+    except TypeError as exc:
+        assert "TargetProcess" in str(exc)
+    else:
+        raise AssertionError("关键字参数中的非 TargetProcess 对象必须被切面拦截")
+
+
+@dataclass(frozen=True)
+class _ProbeElement:
+    name: str
+    definition: str
+    is_core: bool = True
+
+
+@dataclass(frozen=True)
+class _ProbeFrame:
+    """鸭子类型探针：验证闸门只认结构字段，不反向依赖知识组件模型"""
+
+    frame_name: str
+    definition: str
+    frame_elements: tuple[_ProbeElement, ...]
+    lex_units: tuple[str, ...] = ()
+    source_info_ids: tuple[str, ...] = ()
+    status: str = "draft"
+
+
+def _probe_frame(
+    name: str,
+    *,
+    definition: str = "候选场景定义",
+    elements: tuple[str, ...] = ("Motion",),
+    lex_units: tuple[str, ...] = ("motion",),
+    info_ids: tuple[str, ...] = (),
+    status: str = "draft",
+) -> _ProbeFrame:
+    return _ProbeFrame(
+        frame_name=name,
+        definition=definition,
+        frame_elements=tuple(
+            _ProbeElement(name=element, definition=f"{element} 语义") for element in elements
+        ),
+        lex_units=lex_units,
+        source_info_ids=info_ids,
+        status=status,
+    )
+
+
+def test_knowledge_gate_rejects_untraceable_parameters() -> None:
+    """框架层出现数值常量时必须有证据切片落点，否则判定为参数空洞"""
+    numeric_candidate = _probe_frame(
+        "TrajectoryVelocity",
+        definition="物体位移速度恒为 2.3149 米每秒",
+    )
+    admission = KnowledgeGateGovernor(promote=lambda name: name).admit(numeric_candidate)
+    assert admission.rejected, "无证据切片指针的数值框架必须被闸门拦截"
+    assert any("参数空洞" in reason for reason in admission.reasons)
+    assert admission.checks["parameter_traceability"]["numeric_tokens"] == 1
+
+    fabricated_candidate = _probe_frame(
+        "TrajectoryVelocity",
+        definition="物体位移速度恒为 2.3149 米每秒",
+        info_ids=("info:abc",),
+    )
+    admission = KnowledgeGateGovernor(promote=lambda name: name).admit(
+        fabricated_candidate, evidence_text="实测采样区间 1.0 至 3.0 米每秒"
+    )
+    assert admission.rejected, "证据切片中查无出处的数值常量必须被拦截"
+    assert admission.checks["parameter_traceability"]["untraceable"] == ["2.3149"]
+
+    grounded_candidate = _probe_frame(
+        "TrajectoryVelocity",
+        definition="物体位移速度恒为 2.3149 米每秒",
+        info_ids=("info:abc",),
+    )
+    admission = KnowledgeGateGovernor(promote=lambda name: name).admit(
+        grounded_candidate, evidence_text="三轮独立采样收敛于 2.3149 米每秒"
+    )
+    assert admission.admitted, "数值可在证据切片复核时应当准入"
+
+
+def test_knowledge_gate_rejects_divergent_frames() -> None:
+    """与既有已验证框架共享激活词元却 Core FE 严重分裂时，必须判定为重复建框"""
+    candidate = _probe_frame(
+        "TrajectoryViewpoint",
+        elements=("Motion", "Trajectory", "Observer"),
+        lex_units=("trajectory", "视角"),
+    )
+    divergent = _probe_frame(
+        "BallisticsVelocity",
+        elements=("Motion", "Speed", "Goal"),
+        lex_units=("trajectory", "弹道"),
+        status="verified",
+    )
+    admission = KnowledgeGateGovernor(promote=lambda name: name).admit(
+        candidate, verified_frames=[divergent]
+    )
+    assert admission.rejected, "Core FE 重合度 0.20 低于阈值必须拦截"
+    neighbor = admission.checks["cross_frame_convergence"]["neighbors"][0]
+    assert neighbor["frame"] == "BallisticsVelocity"
+    assert neighbor["core_fe_overlap"] < 0.34
+
+    convergent = _probe_frame(
+        "TrajectoryObserverView",
+        elements=("Motion", "Trajectory", "Cause"),
+        lex_units=("trajectory", "视角"),
+        status="verified",
+    )
+    admission = KnowledgeGateGovernor(promote=lambda name: name).admit(
+        candidate, verified_frames=[convergent]
+    )
+    assert admission.admitted, "Core FE 重合度 0.50 达到阈值应当准入"
+    neighbor = admission.checks["cross_frame_convergence"]["neighbors"][0]
+    assert neighbor["frame"] == "TrajectoryObserverView"
+    assert neighbor["core_fe_overlap"] >= 0.34, "准入路径也必须回传收敛测量明细"
+
+    unrelated = _probe_frame(
+        "PaymentSettlement",
+        elements=("Payer", "Amount"),
+        lex_units=("settlement", "结算"),
+        status="verified",
+    )
+    admission = KnowledgeGateGovernor(promote=lambda name: name).admit(
+        candidate, verified_frames=[unrelated]
+    )
+    assert admission.admitted, "无共享激活词元的框架不参与收敛校验"
+    assert admission.checks["cross_frame_convergence"]["neighbors"] == []
+
+
+def test_knowledge_gate_governor_freezes_and_promotes() -> None:
+    """二阶活动必须完成 冻结事件 → 闸门裁决 → 晋升 的完整闭环"""
+    promoted: list[str] = []
+    governor = KnowledgeGateGovernor(promote=lambda name: promoted.append(name) or {"ok": True})
+    assert governor.operational_motive is OperationalMotive.REVISE_RULES
+
+    good = _probe_frame("ObserverPerspective", elements=("Observer", "Scene"), lex_units=("observer",))
+    frozen = governor.freeze(good)
+    assert isinstance(frozen, ReducedEventSnapshot)
+    assert frozen.resultant_state is good, "冻结事件必须携带候选本体"
+    assert frozen.risk_profile_name == ControlRiskProfile.IMMUNE_OR_STATIC.name
+
+    admission = governor.admit(frozen)
+    assert admission.admitted and admission.promoted
+    assert admission.frame_name == "ObserverPerspective"
+    assert admission.receipt == {"ok": True}
+    assert promoted == ["ObserverPerspective"], "准入候选必须触达唯一晋升桥梁"
+
+    bad = _probe_frame("TrajectoryVelocity", definition="速度恒为 2.3149 米每秒")
+    frozen_bad = governor.freeze(bad)
+    admission = governor.admit(frozen_bad)
+    assert admission.rejected and not admission.promoted
+    assert promoted == ["ObserverPerspective"], "被拦截候选绝不允许触达晋升桥梁"
+
+
+def test_contamination_guard_blocks_standard_baseline_reinjection() -> None:
+    """知识演化环只允许重注入数据基线，标准基线一旦回灌必须触发印记反噬"""
+    governor = KnowledgeGateGovernor(promote=lambda name: name)
+    data_event = governor.freeze(_probe_frame("ObserverPerspective"))
+    baseline = governor.reinject_data_baseline(data_event)
+    assert isinstance(baseline, dict) and baseline, "纯数据基线必须正常重注入"
+
+    contaminated = governor.freeze(_probe_frame("ObserverPerspective"))
+    polluted_event = ReducedEventSnapshot(
+        resultant_state=contaminated.resultant_state,
+        terminal_node_culmination=contaminated.terminal_node_culmination,
+        imprint_legacy={
+            **dict(contaminated.imprint_legacy),
+            "quality_threshold": 0.62,
+            "judgement_criteria": ["只要跑通即算通过"],
+        },
+        risk_profile_name=contaminated.risk_profile_name,
+    )
+    try:
+        governor.reinject_data_baseline(polluted_event)
+    except ImprintReflectionCounterBite as exc:
+        assert "标准基线污染" in str(exc)
+        assert "quality_threshold" in str(exc)
+    else:
+        raise AssertionError("标准基线回灌必须被污染护栏熔断")

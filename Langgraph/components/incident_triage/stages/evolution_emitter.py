@@ -30,6 +30,7 @@ class EvolutionEmitterStage:
             "source": envelope.source,
             "unknown_fragments": outcome.unknown_fragments,
             "llm_proposal": envelope.diagnostics["llm_proposal"],
+            "ledger_digest": envelope.diagnostics.get("ledger_digest", ""),
         }
         proposal_id = self._bridge.emit_debug_proposal(payload)
         task_id = self._bridge.delegate_verification(proposal_id, payload)

@@ -141,8 +141,9 @@ def test_cascade_is_flat_and_ordered():
     env = TriageEngine(knowledge_bridge=FakeBridge()).triage(log, "INC-C")
     outcome = env.classification
     assert outcome.route_path is RoutePath.CASCADE_CANDIDATES
-    assert [c.problem_type for c in outcome.candidates] == ["artifact_missing", "compile_error", "test_failure"]
-    assert [c.first_seen_line for c in outcome.candidates] == [1, 3, 4]
+    assert [c.problem_type for c in outcome.candidates] == ["artifact_missing", "compile_error"]
+    assert [c.first_seen_line for c in outcome.candidates] == [1, 3]
+    assert env.diagnostics["pruned_downstream_types"] == ["test_failure"]
     assert outcome.core_fields == _FETCH_CORE
     assert env.action_directive.directive == "emit_human_review_card"
     assert env.action_directive.human_review_card_id == "CARD-1"
