@@ -41,7 +41,7 @@ class FrameKnowledgeProtocol(Protocol):
 
     async def ingest_uris(
         self,
-        uris: Sequence[str],
+        uris: Sequence[Any],
         status: Literal["draft", "verified"] = "verified",
     ) -> Any:
         """采集外部 URI 并提炼落盘为框架"""
@@ -51,15 +51,50 @@ class FrameKnowledgeProtocol(Protocol):
         self,
         frame_name: str,
         new_lex_units: Sequence[str] = (),
+        new_relations: Sequence[Any] = (),
         new_info_ids: Sequence[str] = (),
     ) -> Any:
-        """原地增量扩充框架词元与证据"""
+        """原地增量扩充框架词元、关系边与证据"""
         ...
 
-    def delete_frame(self, frame_name: str, cascade: bool = False) -> Any:
-        """删除框架（可选级联清理孤儿出边）"""
+    def delete_frame(
+        self,
+        frame_name: str,
+        *,
+        policy: str = "restrict",
+        force_seed: bool = False,
+    ) -> Any:
+        """删除框架（restrict 阻断 / reparent 继承重挂载 / prune_edges 强制剥离）"""
+        ...
+
+    def delete_informations(self, info_ids: Sequence[str]) -> Any:
+        """删除原文切片并自动回收领域孤儿框架"""
+        ...
+
+    def find_infos_by_uri(self, uri_prefix: str) -> List[str]:
+        """按 URI 前缀模糊匹配关联的 info_id 列表"""
+        ...
+
+    def export_xml(self, output_dir: str = "") -> Any:
+        """全库已验证框架导出为 FrameNet v17 兼容 XML"""
         ...
 
     def verify_integrity(self, auto_heal_seeds: bool = True) -> Any:
         """全库完整性自愈校验"""
         ...
+
+    # protocols/knowledge.py（追加到 FrameKnowledgeProtocol 中）
+
+    def search_native_seeds(self, query: str, limit: int = 10) -> List[Any]:
+        """检索本地 framenet_v17 原生候选框架（仅预览，不落库）"""
+        ...
+
+    def import_native_seeds(
+        self,
+        frame_names: Sequence[str],
+        *,
+        include_ancestors: bool = True,
+    ) -> Any:
+        """按框架名列表从 framenet_v17 物化种子框架并落盘（可选递归补全上游依赖）"""
+        ...
+        
