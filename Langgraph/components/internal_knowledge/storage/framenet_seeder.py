@@ -74,7 +74,9 @@ def _load_native_frame(frame_name: str) -> Optional[Any]:
 
 def _extract_frame_elements(frame: Any) -> List[FrameElement]:
     elements: List[FrameElement] = []
-    for fe in getattr(frame, "FE", None) or []:
+    source = getattr(frame, "FE", None) or {}
+    items = source.values() if isinstance(source, dict) else source
+    for fe in items:
         name = getattr(fe, "name", "") or ""
         if not _FRAME_NAME_RE.match(name):
             continue
@@ -84,7 +86,6 @@ def _extract_frame_elements(frame: Any) -> List[FrameElement]:
             FrameElement(name=name, definition=definition, is_core=core_type == CORE_TYPE_VALUE)
         )
     return elements
-
 
 def _extract_lex_units(frame: Any) -> List[str]:
     source = getattr(frame, "lexUnit", None) or []
@@ -144,7 +145,7 @@ def materialize_native_frame(frame_name: str) -> Optional[FrameDefinition]:
     )
 
 def search_native_frames(query: str, limit: int = 10) -> List[Dict[str, Any]]:
-    """按词元或框架名关键词检索本地 framenet_v17 候选框架（不直接落库）"""
+    """按框架名或词元关键词检索本地 framenet_v17 候选框架（只读勘察，不落库）"""
     q = (query or "").strip()
     if not q:
         return []
@@ -155,20 +156,19 @@ def search_native_frames(query: str, limit: int = 10) -> List[Dict[str, Any]]:
     bind_nltk_data_path(load_frame_knowledge_config().storage.nltk_data_dir)
     try:
         matched: Dict[str, Any] = {}
-        # 1. 匹配框架名（如 "create" 命中 Creating, Intentionally_create）
-        for f in fn.frames(rf"(?i){re.escape(q)}"):
+        pattern = re.escape(q)
+        for f in fn.frames(rf"(?i){pattern}"):
             matched[f.name] = f
-        # 2. 匹配词元（如 "create" 命中包含 create.v / creation.n 的框架）
-        for f in fn.frames_by_lemma(rf"(?i)^{re.escape(q)}\."):
+        for f in fn.frames_by_lemma(rf"(?i){pattern}\."):
             matched.setdefault(f.name, f)
     except (LookupError, OSError, ValueError, AttributeError):
         return []
 
-    results = []
-    for name, f in list(matched.items())[:limit]:
-        results.append({
+    return [
+        {
             "frame_name": name,
-            "definition": _clean_text(getattr(f, "definition", ""))[:160],
-            "lex_units_sample": _extract_lex_units(f)[:5],
-        })
-    return results
+            "definition": _clean_text(getattr(f, "definition", ""))[:180],
+            "lex_units_sample": _extract_lex_units(f)[:6],
+        }
+        for name, f in list(matched.items())[:limit]
+    ]
