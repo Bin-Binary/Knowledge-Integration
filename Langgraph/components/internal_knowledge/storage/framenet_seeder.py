@@ -142,3 +142,33 @@ def materialize_native_frame(frame_name: str) -> Optional[FrameDefinition]:
         relations=_extract_relations(frame),
         source_info_ids=[SEED_SOURCE_ID],
     )
+
+def search_native_frames(query: str, limit: int = 10) -> List[Dict[str, Any]]:
+    """按词元或框架名关键词检索本地 framenet_v17 候选框架（不直接落库）"""
+    q = (query or "").strip()
+    if not q:
+        return []
+    try:
+        from nltk.corpus import framenet as fn
+    except ImportError:
+        return []
+    bind_nltk_data_path(load_frame_knowledge_config().storage.nltk_data_dir)
+    try:
+        matched: Dict[str, Any] = {}
+        # 1. 匹配框架名（如 "create" 命中 Creating, Intentionally_create）
+        for f in fn.frames(rf"(?i){re.escape(q)}"):
+            matched[f.name] = f
+        # 2. 匹配词元（如 "create" 命中包含 create.v / creation.n 的框架）
+        for f in fn.frames_by_lemma(rf"(?i)^{re.escape(q)}\."):
+            matched.setdefault(f.name, f)
+    except (LookupError, OSError, ValueError, AttributeError):
+        return []
+
+    results = []
+    for name, f in list(matched.items())[:limit]:
+        results.append({
+            "frame_name": name,
+            "definition": _clean_text(getattr(f, "definition", ""))[:160],
+            "lex_units_sample": _extract_lex_units(f)[:5],
+        })
+    return results
