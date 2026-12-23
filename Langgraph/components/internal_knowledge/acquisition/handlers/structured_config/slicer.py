@@ -45,12 +45,29 @@ def _slice_json_payload(
             else:
                 header_meta[k] = v
 
-        # 1. 列表型规则集合（如 patterns / cooccurrence_routes）：每个元素独立成块
+        # 1. 列表型规则集合：
+        #    - 若元素全为标量（如字符串词表），整体聚合为 1 个词表块，避免单个单词碎裂成几十条切片
+        #    - 若元素为字典/嵌套对象（如 patterns），每个元素独立成块
         for section_key, items in list_sections:
+            if not items:
+                continue
+            if all(not isinstance(x, (dict, list)) for x in items):
+                chunk_obj: Dict[str, Any] = {}
+                if header_meta:
+                    chunk_obj["_context"] = header_meta
+                chunk_obj[section_key] = items
+                blocks.append(
+                    TextBlock(
+                        anchor=f"json={section_key}",
+                        text=json.dumps(chunk_obj, ensure_ascii=False, indent=2),
+                    )
+                )
+                continue
+
             for idx, item in enumerate(items):
                 label = _extract_item_label(item)
                 anchor = f"json={section_key}[{idx}]{label}"
-                chunk_obj: Dict[str, Any] = {}
+                chunk_obj = {}
                 if header_meta:
                     chunk_obj["_context"] = header_meta
                 chunk_obj[section_key] = item
@@ -96,7 +113,6 @@ def _slice_json_payload(
             )
 
     return blocks or split_text_blocks(fallback_text, chunk_chars=fallback_chunk_chars)
-
 
 def slice_json_text(
     raw_text: str,
