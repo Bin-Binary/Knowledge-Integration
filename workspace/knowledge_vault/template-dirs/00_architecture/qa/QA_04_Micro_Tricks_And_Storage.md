@@ -376,3 +376,18 @@ Q_22：在 LangChain 适配器与本地正则清洗切面中，如何规避列�
   * 核心答案：`错误锚点滑窗区间合并 (Anchor-Window Interval Merging)` 、 `特异性升序累加覆盖 (Specificity-Ordered Incremental Update)` 、 `构造期形式化不变量校验 (Load-Time Formal Invariant Check)`
 
 ---
+
+### Q_NEW：在多轮重规划（Replan）与跨 Trace 会话观测中，如何防止 `TokenUsageRecorder` 累加器未按 `trace_id` 隔离导致的 `session_summary` 监控数据虚高失真？
+* **归属档案**：[[QA_04_Micro_Tricks_And_Storage]]（精细粒度）
+* **核心疑惑**：同一 `session_id` 下触发重规划并生成新 `trace_id` 时，若观测统计器（`TokenUsageRecorder`）仍复用会话级单例累加器而未在 Trace 边界重置或按 `(session_id, trace_id)` 复合键隔离，会导致后续 Trace 的 `session_summary` 重复叠加前序已完结 Trace 的 `llm_calls` 与 `tokens_total`，造成单次执行成本统计严重失真。
+* **核心释义**：复合键作用域隔离与增量快照差分（Composite-Key Scope Isolation & Delta Snapshotting）是指以 `(session_id, trace_id)` 作为观测指标的独立存储主键，并在子任务或重规划周期结束时采用基线差分（Delta = End - Start）计算真实资源消耗的观测存储技巧。
+* **核心答案**：在可观测性埋点层实施双重隔离防线：(1) 将 `TokenUsageRecorder` 的内部状态字典主键从单一 `session_id` 升级为 `(session_id, trace_id)` 复合元组，确保每次重规划或新请求分配新 `trace_id` 时自动初始化独立的计数器（`session_calls` 从 1 重新计数）；(2) 在任务调度器（如 `DagTaskDispatcher._budget_trace`）打包 `BudgetUsageTrace` 传给反思模块（`BudgetReflection`）前，采用入口快照基线差分（`current_snapshot - entry_snapshot`）计算本次 DAG 批次的净增 Token 消耗，防止历史轮次的 Token 污染当前预算卡的样本评估。
+* **真实正反例对比**：
+  * ❌ **反例（Anti-Pattern）**：`TokenUsageRecorder` 仅以 `session_id` 为键持续累加，新 `trace_id` 启动时既不重置也不建新桶，直接调用 `TokenUsageRecorder.shared().snapshot()` 写入 `session_summary` 与反思输入。（死穴：第 1 轮消耗 99.6 万 Token 后，第 2 轮重规划实际仅调用 2 次消耗 1.2 万 Token，却在汇总日志与反思评估中记录为 53 次调用、100.9 万 Token，直接误导预算策略调优）。
+  * ✅ **正例（Best Practice）**：以 `(session_id, trace_id)` 维护 Trace 级独立计数器，并在 `DagTaskDispatcher.execute` 入口记录 `start_usage = recorder.snapshot(session_id, trace_id)`，结束时通过差值计算净消耗。（核心收益：单次 Trace 消耗与全会话累计消耗账目分明，确保 `BudgetReflection` 样本数据 100% 真实无污染）。
+* **压缩词**：
+  * 问题描述：`观测状态作用域泄漏 (Telemetry Scope Leakage)` 、 `跨 Trace 累加器污染 (Cross-Trace Accumulator Pollution)`
+  * 核心答案：`复合键作用域隔离 (Composite-Key Scope Isolation)` 、 `入口基线差分快照 (Entry-Baseline Delta Snapshotting)`
+---
+
+
