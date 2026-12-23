@@ -69,11 +69,12 @@ class _ExtractionOutput(LLMOutputSchema):
 
 
 def normalize_frame_name(raw: str) -> str:
-    """把任意命名规整为 ^[A-Z][a-zA-Z0-9_]*$ 合规框架名"""
+    """把任意命名规整为标准 FrameNet 风格：^[A-Z][a-z0-9_]*$（如 Artifact_missing）"""
     parts = [p for p in INVALID_NAME_CHARS.sub("_", (raw or "").strip()).split("_") if p]
     if not parts:
         return FALLBACK_FRAME_NAME
-    name = "_".join(p[0].upper() + p[1:] for p in parts)
+    joined = "_".join(parts)
+    name = joined[0].upper() + joined[1:].lower()
     return name if name[0].isalpha() else f"Frame_{name}"
 
 
