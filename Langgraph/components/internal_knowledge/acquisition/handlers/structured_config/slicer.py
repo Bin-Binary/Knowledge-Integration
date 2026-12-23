@@ -114,6 +114,7 @@ def _slice_json_payload(
 
     return blocks or split_text_blocks(fallback_text, chunk_chars=fallback_chunk_chars)
 
+
 def slice_json_text(
     raw_text: str,
     *,
