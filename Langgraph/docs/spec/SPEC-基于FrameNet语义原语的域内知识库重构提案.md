@@ -223,6 +223,34 @@ R5 的三处真实 bug（R4 分隔符漂移、R5 熔断语义漂移、R6 别名�
 2. 意象图式与高阶抽象框架（Image-schematic / Abstract frames）。 用于概括跨领域的共性认知结构。例如：Reciprocality（交互性框架），它没有激活词，但作为上位框架统一了“聊天（Chatting）”中的对话双方和“交易”中的买卖双方等具有对称/交互性质的角色。
 3. 中间过渡框架（Intermediate frames）。 在构建继承树时，为了避免语义跳跃过大或用于归纳共同的框架元素而设立的中间层节点（例如某些域中的中间状态过渡节点）。
 
+#### 四、 框架实例化（Annotation Sets）与多维对齐契约
+> 备注，以下均为参考 按实际裁剪，工程落地和理论指导存在偏差、比如当前设计未考虑引入语法分析
+>在《FrameNet II》体系（第 2、3、6 章）中，静态框架（`Frame`）在结合具体触发词元（`Lexical Unit`）与真实语料切片后，生成动态的**框架实例（Frame Instance / Annotation Set）**。本系统遵循以下四项实例化存储与校验契约：
+
+##### 1. 三级绑定与词义隔离架构（Triple-Binding & Polysemy Isolation）
+
+* **挂载拓扑（`Frame -> LU -> Annotation Set`）**：框架实例严禁直接挂载于抽象 `Frame` 节点下，必须通过具体的 `Lexical Unit` 作为外键中介进行二级归档。因此，`is_lexical=False` 的非词汇拓扑枢纽在结构上**严格禁止**挂载任何实例。
+* **一词多义物理隔离（Polysemy Disambiguation）**：同形词元（如 `refactor` 或 `deploy`）在不同语义场景下注册为独立的 LU 实体并归属各自框架，其底层实例集（`Annotation Sets`）按 `Frame + LU` 联合主键隔离存储，消除跨框架语义串扰。
+
+##### 2. 核心槽位完备性与零实例化补偿（Core FE Invariant & Null Instantiation）
+* **核心槽位强制填充**：单条框架实例实例化时，目标框架定义的所有 `is_core=True` 核心框架元素（Core FEs）均须完成槽位绑定；`is_core=False` 外围元素按切片实际信息量按需填充。
+* **零实例化（Null Instantiation, NI）显式标记**：当表层文本因句法省略或上下文承前省略导致某个 `Core FE` 缺失跨度（Span）时，实例不判定为残缺丢弃，而必须显式写入三类标准 NI 枚举值之一以维持逻辑闭环：
+
+| NI 枚举原语 | 术语全称 | 触发条件与工程判定标准 |
+|:--|:--|:--|
+| **`CNI`** | Constructional Null Instantiation | **句法构式省略**：由被动语态（省略 `Agent`）或祈使句（省略主语）等语法结构导致的论元缺省。 |
+| **`DNI`** | Definite Null Instantiation | **定指语境省略**：被省略的核心论元在当前会话上下文、前置切片或系统全局状态中具有唯一确定的指代实体。 |
+| **`INI`** | Indefinite Null Instantiation | **泛指未明省略**：被省略的核心论元在语义上为泛指对象（如“正在执行构建 [某目标]”），无需指明具体实例。 |
+
+##### 3. 多层平行对齐结构（Multi-Layer Span Alignment）
+每条落盘的框架实例采用基于字符偏移量（Character Offsets `[start, end]`）的多层平行标注结构，与原始切片文本精确对齐：
+* **Target 层（触发词层）**：记录激活当前实例的 `Lexical Unit` 字符跨度（支持分离式短语词元，如 `roll ... back`）。
+* **FE 层（框架元素层）**：记录各已填充槽位对应的文本切片跨度及规范化实体值。
+* **GF / PT 层（句法功能与短语类型层）**：记录各 FE 对应的表层句法特征（如主语 `Ext`、宾语 `Obj`、名词短语 `NP`、介词短语 `PP`），作为结构化特征提取输入。
+
+##### 4. 价模式聚合与状态机追踪（Valence Pattern Aggregation & Lifecycle）
+* **价模式聚类（Valence Patterns）**：存储层后台按 `FE + GF + PT` 组合签名对同一 `LU` 下的所有实例进行频次聚合，沉淀出该词元的高频句法-语义配价模板，用于辅助后续零样本槽位抽取。
+* **实例生命周期状态机（Instance Status）**：每条实例携带确定性状态标记（`Created` -> `In_Progress` -> `Finished_Initial` -> `Verified`）；针对存在多视角重叠或句法歧义的复杂切片，允许在同一切片上并发挂载多个并列的 `Annotation Set`（独立标注集），分别映射至不同框架。
 ---
 
 ### 4.2 构建阶段 — 更新（Update Phase · `storage/frame_vault_storage.py`）
