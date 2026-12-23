@@ -139,18 +139,32 @@ class DagTaskDispatcher:
                 break
             await asyncio.gather(*(_dispatch(s) for s in ready))
         return completed, error_reason, golden_refs
+        
     async def _restore_state(self, context: RouteContext,
                              plan: ExecutionPlan) -> tuple[Dict[int, StepExecutionRecord], List[AgentStep], List[str]]:
+        # 如果是用户主动触发的重规划（is_replan=True），严禁恢复上一版计划的残留检查点
+        if getattr(plan, "is_replan", False):
+            logger.info("[DagDispatcher] 会话 %s 检测到重规划 (v%s, replan_count=%s)，跳过旧检查点恢复以强制重新执行",
+                        context.session_id, plan.plan_version, getattr(plan, "replan_count", 0))
+            return {}, [], []
+
         persisted = await self._payload.load_checkpoints(context.session_id,
                                                         [s.step_id for s in plan.steps])
+        # 如果上一轮任务的所有步骤都已经是 completed（说明上一轮已正常完结，本次是同会话下的全新 /plan 请求），也不应复用旧结果
+        if persisted and len(persisted) == len(plan.steps):
+            logger.info("[DagDispatcher] 会话 %s 历史检查点已全部完结，判定为新轮次计划，跳过检查点恢复",
+                        context.session_id)
+            return {}, [], []
+
         if persisted:
-            logger.info("[DagDispatcher] 会话 %s 恢复 %d 个检查点: %s", context.session_id,
+            logger.info("[DagDispatcher] 会话 %s 恢复 %d 个未完结检查点: %s", context.session_id,
                         len(persisted), sorted(persisted.keys()))
         steps = [AgentStep(step_index=i + 1, thought=f"Step #{sid} (检查点恢复)",
                            action=rec.assigned_node, observation=rec.inline_output or rec.brief_summary)
                  for i, (sid, rec) in enumerate(sorted(persisted.items()))]
         refs = [ref for rec in persisted.values() for ref in rec.output_memory_refs]
         return dict(persisted), steps, refs
+
     async def execute(self, context: RouteContext, decision: RouteDecision) -> AgentResponse:
         active_ids = [aid for aid in self._resolver.list_active_ids() if aid != "plan_solve_agent"]
         if not active_ids:
@@ -198,9 +212,16 @@ class DagTaskDispatcher:
                 return AgentResponse(status=AgentStatus.FAILED, final_answer="",
                                      error_message=f"超出最大重规划上限 ({self._max_replans} 次): {err_reason}",
                                      steps=all_steps)
+
             replan_count += 1
             emit_replanning_started(plan.plan_version + 1)
+            old_desc = {s.step_id: s.description for s in plan.steps}
             plan = await self._planner.replan(context, plan, all_steps, err_reason)
+            # 仅保留步骤描述完全未变的已完成记录，描述已修改的步骤必须重新执行
+            completed = {
+                sid: rec for sid, rec in completed.items()
+                if any(s.step_id == sid and s.description == old_desc.get(sid) for s in plan.steps)
+            }
             resolution = self._apply_phase_two_budget(intent, plan)
             status_map = {s.step_id: "pending" for s in plan.steps}
             await emit_plan_created(plan, status_map, session_id=context.session_id, runtime_memory=self._memory)
