@@ -1,4 +1,3 @@
-# components/internal_knowledge/organization/heuristics/code_rules.py
 import re
 from typing import Optional
 from components.internal_knowledge.schemas.information import Information
@@ -29,7 +28,11 @@ def heuristic_code_and_file(info: Information) -> Optional[float]:
     if len(meaningful_tokens) < 4:
         return 0.1
 
-    # 3. 正向快筛直通：已由结构化切片器切出的包含控制流/函数定义或领域注释的高密度切片（免 LLM 打分）
+    # 3. 正向快筛直通：已由结构化配置切片器确定性拆分的原子规则项（免 LLM 打分）
+    if info.cognizer_id == "StructuredConfigHandler":
+        return 0.85
+
+    # 4. 正向快筛直通：包含控制流/函数定义或领域注释的高密度代码切片
     has_code_logic = bool(_CODE_STRUCTURE_RE.search(joined))
     has_rich_docs = (
         any(line.startswith(("#", "//", "/*", '"""', "'''")) for line in lines)
