@@ -13,6 +13,11 @@
     "complex_plan": {
       "description": "需要拆解为多个关联子步骤、跨维度对比分析或具备先后依赖关系的复杂任务",
       "refine_by_worker_sig": true
+    },
+    "knowledge_ops": {
+      "description": "框架语义知识库治理与运维任务（含建框、裂变、词元丰富、关系拓扑调整、切片清理与一致性校验）",
+      "refine_by_worker_sig": false
     }
+
   }
 }
