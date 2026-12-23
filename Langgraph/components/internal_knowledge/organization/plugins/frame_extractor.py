@@ -37,15 +37,18 @@ SPLIT_MERGE_GUIDE = (
 SYSTEM_EXTRACT = "你是框架语义知识工程师，负责把原文切片提炼为 FrameNet 风格框架。"
 SYSTEM_CREATE = "你是 FrameNet 框架设计专家，输出严格符合 schema 的框架定义。"
 
+
 class _ElementSpec(LLMOutputSchema):
     name: str = Field(default=DEFAULT_FE_NAME)
     definition: str = Field(default=DEFAULT_FE_DEFINITION)
     is_core: bool = True
 
+
 class _RelationSpec(LLMOutputSchema):
     relation_type: str = ""
     target_frame: str = ""
     note: str = ""
+
 
 class _FrameSpec(LLMOutputSchema):
     frame_name: str
@@ -54,10 +57,16 @@ class _FrameSpec(LLMOutputSchema):
     lex_units: List[str] = Field(default_factory=list)
     frame_elements: List[_ElementSpec] = Field(default_factory=list)
     relations: List[_RelationSpec] = Field(default_factory=list)
+    source_info_ids: List[str] = Field(
+        default_factory=list,
+        description="仅填写实际支撑本框架的输入切片 info_id 列表，严禁包含无关切片 ID",
+    )
     status: Literal["draft", "verified"] = "verified"
+
 
 class _ExtractionOutput(LLMOutputSchema):
     frames: List[_FrameSpec] = Field(default_factory=list)
+
 
 def normalize_frame_name(raw: str) -> str:
     """把任意命名规整为 ^[A-Z][a-zA-Z0-9_]*$ 合规框架名"""
@@ -67,6 +76,7 @@ def normalize_frame_name(raw: str) -> str:
     name = "_".join(p[0].upper() + p[1:] for p in parts)
     return name if name[0].isalpha() else f"Frame_{name}"
 
+
 def _resolve_relation_type(raw: str) -> Optional[FrameRelationType]:
     """把 LLM 输出的关系类型映射到原生枚举（支持英文值或中文标签）"""
     text = (raw or "").strip().casefold()
@@ -74,6 +84,7 @@ def _resolve_relation_type(raw: str) -> Optional[FrameRelationType]:
         if text and text in (item.value.casefold(), item.category.casefold()):
             return item
     return None
+
 
 def _build_elements(specs: Sequence[_ElementSpec]) -> List[FrameElement]:
     """把草案元素规整为合法 FrameElement 集合并保证至少一个 Core FE"""
@@ -91,6 +102,7 @@ def _build_elements(specs: Sequence[_ElementSpec]) -> List[FrameElement]:
         elements[0] = elements[0].model_copy(update={"is_core": True})
     return elements
 
+
 def _build_relations(frame_name: str, specs: Sequence[_RelationSpec]) -> List[FrameOutgoingRelation]:
     """过滤非法与自环关系，生成主动正向出边集合"""
     relations: List[FrameOutgoingRelation] = []
@@ -105,6 +117,7 @@ def _build_relations(frame_name: str, specs: Sequence[_RelationSpec]) -> List[Fr
             )
         )
     return relations
+
 
 def build_frame_definition(
     spec: _FrameSpec,
@@ -125,6 +138,7 @@ def build_frame_definition(
         source_info_ids=list(source_info_ids),
     )
 
+
 @OrganizationPluginRegistry.register(OrgStage.EXTRACT, name="structured_llm", is_default=True)
 class FrameExtractor:
     """3.2 单步框架抽取器：以目录防重对齐，输出拆分/合并裁决后的 FrameDefinition"""
@@ -142,7 +156,7 @@ class FrameExtractor:
     def _messages_extract(
         self, infos: Sequence[Information], catalog_summary: str
     ) -> List[Dict[str, str]]:
-        """构造切片提炼提示词（携带拆分/合并准则与既有目录）"""
+        """构造切片提炼提示词（携带拆分/合并准则、既有目录与精准归因约束）"""
         blocks = [
             f"### {info.info_id} (topic={info.topic or 'general'})\n"
             f"{(info.information or '')[0:self._max_input_chars]}"
@@ -150,8 +164,10 @@ class FrameExtractor:
         ]
         user = (
             f"{SPLIT_MERGE_GUIDE}\n\n【既有框架目录（防重对齐）】\n"
-            f"{(catalog_summary or '').strip()[:MAX_CATALOG_CHARS]}\n\n【待提炼切片】\n"
-            + "\n\n".join(blocks)
+            f"{(catalog_summary or '').strip()[:MAX_CATALOG_CHARS]}\n\n"
+            f"【证据溯源约束】每个产出的框架必须在其 source_info_ids 中仅填写实际关联的输入切片 info_id，"
+            f"严禁将无关切片的 info_id 混入。\n\n"
+            f"【待提炼切片】\n" + "\n\n".join(blocks)
         )
         return [{"role": "system", "content": SYSTEM_EXTRACT}, {"role": "user", "content": user}]
 
@@ -178,17 +194,22 @@ class FrameExtractor:
     async def extract_from_infos(
         self, infos: Sequence[Information], catalog_summary: str
     ) -> List[FrameDefinition]:
-        """对比目录摘要，把切片提炼为框架集合（拆分/合并裁决已内置于提示词）"""
+        """对比目录摘要，把切片提炼为框架集合（按白名单精确绑定切片溯源 ID）"""
         if not infos:
             return []
         output: _ExtractionOutput = await self._call(
             self._messages_extract(infos, catalog_summary), _ExtractionOutput
         )
-        source_ids = [info.info_id for info in infos]
+        valid_ids = {info.info_id for info in infos}
+        fallback_ids = [info.info_id for info in infos]
         frames: List[FrameDefinition] = []
         for spec in output.frames:
+            matched_ids = [
+                sid for sid in dict.fromkeys(spec.source_info_ids) if sid in valid_ids
+            ]
+            bound_ids = matched_ids if matched_ids else fallback_ids
             try:
-                frames.append(build_frame_definition(spec, source_ids, "verified"))
+                frames.append(build_frame_definition(spec, bound_ids, "verified"))
             except ValueError as exc:
                 logger.warning("[FrameExtractor] 框架草案不合规已跳过: %s", exc)
         return frames
