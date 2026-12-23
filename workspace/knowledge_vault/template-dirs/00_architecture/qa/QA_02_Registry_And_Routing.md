@@ -453,3 +453,29 @@ stage: gold
 
 ---
 
+### Q_NEW：在 DAG 调度器的检查点恢复（Checkpoint Recovery）与重规划（Replan）场景下，如何防止同会话新计划误复用历史已完成步骤导致的“假完成”死锁？
+* **归属档案**：[[QA_02_Registry_And_Routing]]（中观粒度）
+* **核心疑惑**：同一 `session_id` 下发起多轮 `/plan` 或触发 `is_replan` 时，新生成的计划步骤编号（`step_id=1..N`）若直接复用 SQLite 中按 `(session_id, step_id)` 索引的历史已完结检查点，会导致调度器跳过所有 Worker 执行并瞬间返回 `COMPLETED`。
+* **核心释义**：计划版本与生命周期门控（Plan-Version & Lifecycle Gating）是指在断点恢复阶段对计划重规划标记、步骤完结度及步骤描述一致性进行前置校验，隔离不同轮次计划状态流转的控制机制。
+* **核心答案**：在 `DagTaskDispatcher._restore_state` 中执行两道拦截门控：(1) 若 `plan.is_replan` 为 `True`，直接返回空状态强制重新执行，禁止加载上一版计划的残留检查点；(2) 若从存储中加载的检查点数量等于当前计划总步数（`len(persisted) == len(plan.steps)`），判定为同会话下的全新完结后轮次，同样跳过恢复。同时，在 `execute` 循环内的异常重规划（`replan`）分支中，必须比对新旧步骤的 `description`，仅保留描述未发生变更的已完成记录，强制重跑已修改的步骤。
+* **真实正反例对比**：
+  * ❌ **反例（Anti-Pattern）**：在 `execute` 生成新 `plan` 后无条件调用 `load_checkpoints(context.session_id, [s.step_id for s in plan.steps])`，且在 `replan` 后原样保留 `prior_completed=completed`。（死穴：同会话重规划的 `step_id` 与历史记录碰撞，导致调度器 0 秒恢复旧结果，物理落盘等新动作完全不执行）。
+  * ✅ **正例（Best Practice）**：在 `_restore_state` 入口显式拦截 `is_replan=True` 与全量已完结检查点集合，并在 `replan` 回调后基于 `{s.step_id: s.description}` 过滤 `completed` 字典。（核心收益：进程异常崩溃后的真断点续传依然有效，同会话多轮重规划与步骤改写 100% 真实触发执行）。
+* **压缩词**：
+  * 问题描述：`检查点键空间碰撞 (Checkpoint Key Collision)` 、 `状态机假完成短路 (Stale-State Short-Circuit)`
+  * 核心答案：`重规划状态隔离门控 (Replan State Isolation)` 、 `步骤语义指纹比对 (Step-Description Diffing)`
+---
+
+### Q_NEW：在多级动态预算路由（Budget Resolve）与上下文控熵剪切（Context Window Trimming）架构中，如何防止阈值倒挂引发的“失忆重读”与 Prefix Cache 全失效？
+* **归属档案**：[[QA_02_Registry_And_Routing]]（中观粒度）
+* **核心疑惑**：当策略卡片（`budget_policy.json`）中的 `max_context_bytes` 远小于单轮并发工具读取增量（`max_parallel_reads * max_read_file_chars`），且 `tool_msg_threshold` 过低时，上下文窗口会在 1~2 轮内触顶并频繁折叠历史消息，导致大模型反复重读同一批文件且 KV Cache 命中率归零。
+* **核心释义**：吞吐量对齐的窗口水位控制（Throughput-Aligned Window Watermark Control）是指根据单轮最大并发数据增量与模型输出上限，协同配置策略卡片中的上下文字节上限、工具消息保留阈值与递归步数预算的路由调控策略。
+* **核心答案**：(1) 将重型读写任务的 `max_context_bytes` 从 32KB/48KB 提升至 192KB~256KB（折合 48K~64K tokens），确保能够完整容纳 4 路并发读取（`4 * 8000 chars`）的多轮探索历史，消除高频控熵剪切；(2) 将 `tool_msg_threshold` 上调至 4096 字节，保护完整代码片段不被误折叠；(3) 在 `budget_policy.json` 中补齐动态子类签名（如 `complex_plan/write|2-3`）的 `medium` 与 `high` 梯度卡片，避免复杂度漂移（Complexity Drift）导致降级错配或窗口倒挂；(4) 同步放大 `executor.max_tokens`（至 4096）与全局 `recursion_limit`（至 160，大于 `36 * 4`），防止长输出截断与递归保护误杀。
+* **真实正反例对比**：
+  * ❌ **反例（Anti-Pattern）**：主配置设为 192KB，但策略文件 `budget_policy.json` 中复杂写任务硬编码为 `max_context_bytes: 49152`、`tool_msg_threshold: 500`，且缺失 `medium` 档位卡片。（死穴：简单任务拿到 192KB 窗口而复杂任务被锁死在 48KB，模型每两轮遗忘已读文件，单任务轮次飙升至 124 次且缓存命中率为 0%）。
+  * ✅ **正例（Best Practice）**：按任务复杂度建立 64KB→128KB→192KB→256KB 梯度配额，显式覆盖所有细粒度签名卡片的 `medium/high` 档位，并使上下文上限满足单轮最大并发读取量的 6~8 倍冗余。（核心收益：单次复杂任务 LLM 调用次数下降 80%，消除中间前缀扰动以恢复 KV Cache 复用能力）。
+* **压缩词**：
+  * 问题描述：`预算配额梯度倒挂 (Budget Quota Inversion)` 、 `高频剪切失忆循环 (High-Frequency Trimming Amnesia)` 、 `前缀缓存抖动失效 (Prefix Cache Thrashing)`
+  * 核心答案：`并发吞吐量对齐配额 (Concurrency-Aligned Quota)` 、 `细粒度签名梯度路由 (Fine-Grained Signature Routing)`
+---
+
