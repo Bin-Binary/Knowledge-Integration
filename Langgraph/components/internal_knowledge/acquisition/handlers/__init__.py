@@ -1,3 +1,4 @@
+# acquisition/handlers/__init__.py
 """自动扫描并加载当前包下的所有采集处理器模块，触发 @AcquisitionPluginRegistry.register 装饰器。"""
 
 import importlib
