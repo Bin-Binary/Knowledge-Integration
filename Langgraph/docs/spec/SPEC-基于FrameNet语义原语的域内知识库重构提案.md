@@ -176,6 +176,21 @@ R5 的三处真实 bug（R4 分隔符漂移、R5 熔断语义漂移、R6 别名�
 | `relations` | **条件必填 / 可缺省** | 复用/继承/裂变新建时**必须填充**父指向边（禁自环）；独立根框架**可缺省（`[]`）**；`note` **可缺省（`None`）**。 |
 | `source_info_ids` | **必填** | 自动注入当前切片 `info_id`（NLTK 种子固定填 `["seed:framenet_v17"]`）。 |
 
+#### 非词汇框架（Non-lexical frames）
+> 不包含任何激活词（Lexical Units，简称 LUs）的框架被称为非词汇框架（Non-lexical frames）
+它们在数据库中的框架元信息（Framal Type）上被明确标记为 Non-lexical。
+
+核心作用与特征
+
+• 纯概念连接作用。 非词汇框架本身不与任何具体词汇关联，也没有对应的语料库例句标注集（Annotation sets）。它们存在的唯一目的是在语义网络中连接两个或多个其他框架，维持整个框架层级结构的完整性和逻辑连贯性。
+• 充当上位抽象节点。 在框架间关系（如继承关系 Inheritance 或视角关系 Perspective on）中，非词汇框架通常处于更抽象的上位位置。具体的词汇化框架（Lexical frames）会向下继承它们的框架元素（FEs），或者作为观察该抽象场景的特定视角。
+
+常见类型与典型示例
+
+手册及后续的 FrameNet 实践中，非词汇框架主要体现在以下几种场景中：
+1. 复合场景框架（Scenario frames）。 用于统筹一整个复杂事件序列或宏观域的抽象背景，其名称往往带有 Scenario 后缀。例如：Commercial_transaction（商业交易）或 Employment_scenario（雇佣场景），人类在表达时通常会从“买（Commerce_buy）”、“卖（Commerce_sell）”或“雇佣”、“受雇”等具体视角切入，而不会用单个词直接激活整个宏观交易背景。
+2. 意象图式与高阶抽象框架（Image-schematic / Abstract frames）。 用于概括跨领域的共性认知结构。例如：Reciprocality（交互性框架），它没有激活词，但作为上位框架统一了“聊天（Chatting）”中的对话双方和“交易”中的买卖双方等具有对称/交互性质的角色。
+3. 中间过渡框架（Intermediate frames）。 在构建继承树时，为了避免语义跳跃过大或用于归纳共同的框架元素而设立的中间层节点（例如某些域中的中间状态过渡节点）。
 ---
 
 ### 4.2 构建阶段 — 更新（Update Phase · `storage/frame_vault_storage.py`）
