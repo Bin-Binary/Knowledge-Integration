@@ -7,7 +7,8 @@
       "max_worker_rounds": 8,
       "max_step_relays": 2,
       "max_replans": 0,
-      "max_concurrency": 2
+      "max_concurrency": 2,
+      "max_context_bytes": 65536
     },
     {
       "task_type": "general_qa",
@@ -15,19 +16,46 @@
       "max_worker_rounds": 10,
       "max_step_relays": 2,
       "max_replans": 2,
-      "max_concurrency": 4
+      "max_concurrency": 4,
+      "max_context_bytes": 131072
+    },
+    {
+      "task_type": "complex_plan",
+      "complexity": "medium",
+      "max_worker_rounds": 16,
+      "max_step_relays": 3,
+      "max_replans": 2,
+      "max_concurrency": 4,
+      "max_context_bytes": 196608,
+      "max_probe_obs_chars": 4000,
+      "memory_recall_top_k": 5,
+      "max_read_file_chars": 8000,
+      "max_parallel_reads": 4
     },
     {
       "task_type": "complex_plan",
       "complexity": "high",
-      "max_worker_rounds": 16,
+      "max_worker_rounds": 20,
       "max_step_relays": 3,
       "max_replans": 3,
       "max_concurrency": 6,
-      "max_context_bytes": 49152,
-      "max_probe_obs_chars": 3000,
+      "max_context_bytes": 262144,
+      "max_probe_obs_chars": 4000,
       "memory_recall_top_k": 5,
-      "max_read_file_chars": 6000,
+      "max_read_file_chars": 8000,
+      "max_parallel_reads": 4
+    },
+    {
+      "task_type": "complex_plan/write|2-3",
+      "complexity": "medium",
+      "max_worker_rounds": 24,
+      "max_step_relays": 3,
+      "max_replans": 2,
+      "max_concurrency": 4,
+      "max_context_bytes": 262144,
+      "max_probe_obs_chars": 4000,
+      "memory_recall_top_k": 5,
+      "max_read_file_chars": 8000,
       "max_parallel_reads": 4
     },
     {
@@ -37,10 +65,10 @@
       "max_step_relays": 3,
       "max_replans": 3,
       "max_concurrency": 6,
-      "max_context_bytes": 49152,
-      "max_probe_obs_chars": 3000,
+      "max_context_bytes": 262144,
+      "max_probe_obs_chars": 4000,
       "memory_recall_top_k": 5,
-      "max_read_file_chars": 6000,
+      "max_read_file_chars": 8000,
       "max_parallel_reads": 4
     },
     {
@@ -49,7 +77,8 @@
       "max_worker_rounds": 20,
       "max_step_relays": 3,
       "max_replans": 2,
-      "max_concurrency": 4
+      "max_concurrency": 4,
+      "max_context_bytes": 131072
     },
     {
       "task_type": "knowledge_ops",
@@ -57,8 +86,8 @@
       "max_worker_rounds": 24,
       "max_step_relays": 3,
       "max_replans": 2,
-      "max_concurrency": 4
+      "max_concurrency": 4,
+      "max_context_bytes": 196608
     }
-
   ]
 }
