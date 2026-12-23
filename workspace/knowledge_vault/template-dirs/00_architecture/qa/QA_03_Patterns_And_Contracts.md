@@ -419,3 +419,16 @@ stage: gold
   * 核心答案：`多对一增量归并契约 (N-to-1 Delta Merge Contract)` 、 `双下划线确定性寻址 (Double-Underscore Prefix Routing)` 、 `事务级校验回滚 (Transactional Lint Rollback)`
 
 ---
+
+### Q_NEW：在多智能体（Plan-Solve + Worker）分层存储架构中，如何消除“工作记忆落盘”与“物理文件系统落盘”之间的语义契约歧义？
+* **归属档案**：[[QA_03_Patterns_And_Contracts]]（细粒度）
+* **核心疑惑**：执行器调用 `memory__store_note` 将中间数据写入运行时记忆库（生成 `MemoryRef`）后，常误判为已完成目标文件的“物理落盘”，导致终检阶段发现目标路径下文件物理不存在而返回 `BLOCKED / FAIL`。
+* **核心释义**：存储介质契约显式隔离（Storage-Medium Contract Disambiguation）是指在任务指令与步骤数据契约中严格区分运行时内存引用（Runtime Memory Reference）与持久化文件系统写入（Filesystem Write），并强制执行写后回读校验的契约规范。
+* **核心答案**：在编排提示词与步骤描述契约中必须明确两项隔离约束：(1) 禁止将 `memory__store_note`（工作记忆暂存）等效为交付产物落盘，涉及目标文件的生成必须显式调用文件系统写入工具（如 `write_file` / `create_file`）；(2) 写入动作必须绑定原子回读断言（Read-After-Write Verification），要求在同一执行器或终检步骤中调用 `read_file` 校验目标路径物理存在、字节非空且满足目标 Schema（如顶层字段顺序与数组类型约束），否则判定步骤未完成。
+* **真实正反例对比**：
+  * ❌ **反例（Anti-Pattern）**：步骤描述仅写“完成数据组装并落盘”，执行器调用 `memory__store_note` 获得 `[MemoryRef: info_xxx]` 后即宣告 `TARGET_ACHIEVED`。（死穴：数据仅停留在 `10_inbox/runtime_memory` 笔记中，工作区根目录的 `/taxonomy_v2.json` 物理缺失）。
+  * ✅ **正例（Best Practice）**：在步骤契约中显式声明介质边界（“严禁仅写入工作记忆，必须调用 `write_file` 写入磁盘路径”），并串联写后回读与逐字段 Diff 终检节点。（核心收益：彻底消除中间态记忆与最终交付物的介质混淆，保证落盘结果可验证、可收敛）。
+* **压缩词**：
+  * 问题描述：`存储介质语义混淆 (Storage-Medium Ambiguity)` 、 `虚假完成契约漂移 (Premature Completion Drift)`
+  * 核心答案：`存储边界显式契约 (Explicit Storage-Boundary Contract)` 、 `写后回读完整性断言 (Read-After-Write Assertion)`
+---
