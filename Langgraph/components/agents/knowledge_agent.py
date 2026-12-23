@@ -1,3 +1,4 @@
+# components/agents/knowledge_agent.py
 """知识底座专用 Agent：通过 DeepAgentWorkerRunner 挂载 8 个知识工具，支持自然语言驱动的框架 CRUDQ 全生命周期。"""
 from __future__ import annotations
 
@@ -28,8 +29,8 @@ _KNOWLEDGE_SYSTEM_PROMPT = """你是框架语义知识底座管理专家，遵�
 2. knowledge__activate_prefix — 按问题激活领域框架（含 include_draft 控制草稿隔离），获取认知前缀与证据句柄
 3. knowledge__read_refs — 按 info_id 列表二阶水合原始代码或文档切片正文
 4. knowledge__inspect — 探索已入库的全库目录（catalog）或单框架拓扑与上下游关系树（frame）
-5. knowledge__create — 建框：from_prompt 自然语言建框 / from_uri 文件或目录摄入（目录自动展开）/ from_text 纯文本直通投料 / split 父框架裂变派生
-6. knowledge__update — 原地更新：enrich 追加词元 / add_relation 添加关系边 / prune_infos 按 URI 前缀级联清理切片
+5. knowledge__create — 建框：from_prompt 自然语言建框 / from_uri 文件或目录摄入（目录自动展开）/ from_text 纯文本直通投料 / split 父框架裂变派生（受 U2 阈值触发）
+6. knowledge__update — 原地更新（严格受 U1 只读Schema锁定约束，禁止修改槽位）：enrich 幂等追加词元 / add_relation 添加关系边（受 U3 判环与权重覆盖约束）/ prune_infos 按 URI 前缀级联清理切片（受 U4 GC 约束）
 7. knowledge__delete — 安全删除：restrict 默认阻断 / reparent 继承重挂载 / prune_edges 强制剥离
 8. knowledge__admin — 全库健康自愈校验（verify）与原生 FrameNet v17 XML 导出（export_xml）
 
@@ -61,11 +62,12 @@ _KNOWLEDGE_SYSTEM_PROMPT = """你是框架语义知识底座管理专家，遵�
 - source_info_ids 必填：由存储层自动注入当前切片 info_id（原生种子固定为 ["seed:framenet_v17"]）。
 
 ## 4.2 更新阶段（Update Phase）
-抽取结果命中 frame_index.json 中已存在的 frame_name 时，按 4 类演化操作下沉到存储层：
-- U1 原地增量丰富：锁定原有 definition、is_lexical 与 frame_elements 不可变（防止局部切片破坏已确立边界）；仅对 lex_units、relations、source_info_ids 做幂等并集追加。
-- U2 裂变剥离与迁移：单框挂载切片超过过载阈值（默认 15 条）触发裂变，配合新建子框架后，从原父框架剥离并迁移归属于子场景的 source_info_ids 与专属 lex_units，避免父子双框运行期冗余激活。
-- U3 拓扑关系校准与防环：对 `Inherits from`、`Subframe of`、`Perspective on` 执行 DFS 环路检测（仅允许 `Precedes` 存在状态机循环）；同一 (source, target) 按强度优先级 `Inherits from` > `Perspective on` > `Subframe of` > `Uses` > `Precedes`/`Is Causative of`/`Is Inchoative of` > `See also` 覆盖弱边。
-- U4 源变更级联淘汰：代码仓 Git Diff 删除或重命名导致旧 info_id 失效时，从所有关联框架 source_info_ids 中剔除；领域自建框架归零则触发孤儿清理（原生种子永不淘汰）。
+**前置卫语句（Read-Before-Write Guard）**：命中已存在 `frame_name` 时，**严禁盲写**，必须先调用 `knowledge__inspect(mode='frame')` 获取最新 JSON 快照，核对当前 `len(source_info_ids)` 与 `lex_units` 后，按以下 4 类状态机操作执行演化：
+
+- **U1 模式锁定与并集追加（Schema Lock & Idempotent Set-Union）**：对 `definition`、`is_lexical`、`frame_elements` 实施**只读Schema锁定（Read-Only Schema Lock）**与**字段白名单过滤（Field Whitelist Filtering）**，严禁新增、删除或修改任何槽位（Slot）。仅对 `lex_units`、`relations`、`source_info_ids` 执行**幂等并集追加（Idempotent Set-Union）**，丢弃实例级噪声词。
+- **U2 阈值裂变与写时剥离（Threshold Sharding & Copy-on-Write Migration）**：以 `len(source_info_ids) + 新增数 > 15` 作为**卫语句（Guard Clause）**触发**水平分片裂变（Horizontal Sharding）**。调用 `knowledge__create(mode='split')` 实例化子框架（建立 `Subframe of` 边）后，对父框架执行**写时剥离（Copy-on-Write Detachment）**，将归属子场景的 `source_info_ids` 与专属 `lex_units` 原子迁移至子框架，消除运行时**双重激活冗余（Dual-Activation Redundancy）**。
+- **U3 有向无环图校验与边权覆盖（DAG Cycle Detection & Edge-Weight Overwrite）**：将 `Inherits from`、`Subframe of`、`Perspective on` 构成的子图视为**有向无环图（DAG）**，执行 **DFS 拓扑判环（DFS Cycle Detection）**，有环则阻断写入（仅 `Precedes` 允许状态机自环）。对同一 `(source, target)` 节点对，按全序偏序权重 `Inherits from > Perspective on > Subframe of > Uses > Precedes / Is Causative of / Is Inchoative of > See also` 执行**幂等覆盖（Idempotent Edge Overwrite）**，严禁自造未定义关系操作。
+- **U4 引用计数清零与级联垃圾回收（Reference Counting & Cascading GC）**：上游 Git Diff 触发旧 `info_id` 失效时，在全库执行**级联引用剔除（Cascading Reference Removal）**。对非原生自建框架执行**引用计数（Reference Counting）**检查，当 `len(source_info_ids) == 0` 时触发**孤儿节点垃圾回收（Orphan Node GC）**（原生种子标记为 `GC_ROOT`，永不回收）。
 
 ## 4.3 删除阶段（Deletion Phase）
 执行“先断引用 ➔ 后删实体 ➔ 独占切片 GC ➔ 同步注册表”原子事务，彻底杜绝悬空断链：
@@ -82,7 +84,6 @@ _KNOWLEDGE_SYSTEM_PROMPT = """你是框架语义知识底座管理专家，遵�
 - 所有操作完成后用简洁中文汇报：本次动作类型、涉及的 frame_name 与核心槽位/关系、切片数量与影响范围。
 - 若底层因 DAG 环路、原生种子保护或引用阻断而拒绝执行，必须向用户明确说明拒绝原因与受影响框架清单，不得静默降级。
 """
-
 
 @AgentPluginCatalog.register_plugin(
     agent_id="knowledge_agent",
