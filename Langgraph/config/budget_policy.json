@@ -42,6 +42,23 @@
       "memory_recall_top_k": 5,
       "max_read_file_chars": 6000,
       "max_parallel_reads": 4
+    },
+    {
+      "task_type": "knowledge_ops",
+      "complexity": "low",
+      "max_worker_rounds": 20,
+      "max_step_relays": 3,
+      "max_replans": 2,
+      "max_concurrency": 4
+    },
+    {
+      "task_type": "knowledge_ops",
+      "complexity": "medium",
+      "max_worker_rounds": 24,
+      "max_step_relays": 3,
+      "max_replans": 2,
+      "max_concurrency": 4
     }
+
   ]
 }
