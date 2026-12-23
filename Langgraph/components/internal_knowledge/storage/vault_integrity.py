@@ -3,12 +3,14 @@
 from __future__ import annotations
 
 import json
+import logging
 from collections import deque
-from typing import Deque, List, Set, Tuple
+from typing import Deque, Dict, List, Set, Tuple
 
 from components.internal_knowledge.schemas.frame import (
     SEED_SOURCE_ID,
     FrameDefinition,
+    FrameOutgoingRelation,
     HealthReport,
 )
 from components.internal_knowledge.storage import vault_io
@@ -18,29 +20,65 @@ from components.internal_knowledge.storage.information_archive import (
     information_path,
 )
 
+logger = logging.getLogger(__name__)
+
 
 def _heal_relations(
     layout: vault_io.VaultLayout, frames: List[FrameDefinition], auto_heal_seeds: bool
 ) -> Tuple[List[str], List[str]]:
-    """出边目标缺失时懒加载物化补全（含新补全框架的递归出边）；仍缺失则登记断链"""
+    """出边目标缺失时自动大小写纠偏或懒加载物化补全；仍缺失则登记断链（绝不抛异常中断校验）"""
     queue: Deque[FrameDefinition] = deque(frames)
     known: Set[str] = {frame.frame_name for frame in frames}
+    known_lower: Dict[str, str] = {frame.frame_name.casefold(): frame.frame_name for frame in frames}
     healed: List[str] = []
     dangling: List[str] = []
+
     while queue:
         frame = queue.popleft()
+        updated_relations: List[FrameOutgoingRelation] = []
+        seen_edges: Set[Tuple[str, str]] = set()
+        dirty = False
+
         for relation in frame.relations:
             target = relation.target_frame
-            if target in known:
-                continue
-            seed = materialize_native_frame(target) if auto_heal_seeds else None
-            if seed is None:
-                dangling.append(f"{frame.frame_name} -> {target}")
-                continue
-            vault_io.write_frame(layout.frames_dir, seed)
-            known.add(target)
-            healed.append(target)
-            queue.append(seed)
+            if target not in known:
+                # 1. 大小写归一化自愈（如 Link_error -> Link_Error）
+                canonical = known_lower.get(target.casefold())
+                if canonical is not None:
+                    target = canonical
+                    relation = relation.model_copy(update={"target_frame": canonical})
+                    dirty = True
+                elif auto_heal_seeds:
+                    # 2. 安全懒加载原生种子，捕获底层 FramenetError 防止未知领域词炸穿校验
+                    try:
+                        seed = materialize_native_frame(target)
+                    except Exception as exc:
+                        logger.debug("[VaultIntegrity] 原生种子检索跳过 '%s': %s", target, exc)
+                        seed = None
+
+                    if seed is not None:
+                        vault_io.write_frame(layout.frames_dir, seed)
+                        known.add(seed.frame_name)
+                        known_lower[seed.frame_name.casefold()] = seed.frame_name
+                        healed.append(seed.frame_name)
+                        queue.append(seed)
+                    else:
+                        dangling.append(f"{frame.frame_name} -> {target}")
+                else:
+                    dangling.append(f"{frame.frame_name} -> {target}")
+
+            edge_key = (relation.relation_type.value, target)
+            if edge_key not in seen_edges:
+                seen_edges.add(edge_key)
+                updated_relations.append(relation)
+            else:
+                # 大小写纠偏后若与已有出边重复（如 Link_error 与 Link_Error 合并），自动去重
+                dirty = True
+
+        if dirty:
+            healed_frame = frame.model_copy(update={"relations": updated_relations})
+            vault_io.write_frame(layout.frames_dir, healed_frame)
+
     return healed, dangling
 
 
