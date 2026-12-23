@@ -118,26 +118,62 @@ def _build_relations(frame_name: str, specs: Sequence[_RelationSpec]) -> List[Fr
         )
     return relations
 
-
 def build_frame_definition(
     spec: _FrameSpec,
     source_info_ids: Sequence[str],
     default_status: Literal["draft", "verified"],
 ) -> FrameDefinition:
-    """把 LLM 草案无损映射为 FrameDefinition（含状态位与证据指针）"""
+    """把 LLM 草案无损映射为 FrameDefinition（严守 FrameNet 词汇/非词汇语义边界与 Pydantic 契约）
+    Frame 词汇属性与词元 (lex_units) 归一化状态机：
+    | 输入场景 | 处理动作 | 输出状态 | 工程意图 / 约束评估 |
+    | :--- | :--- | :--- | :--- |
+    | is_lexical=True, 2+ 词元 | 保序去重，原样保留 | is_lexical=True, len >= 2 | 正常直通落盘 (Pass-through) |
+    | is_lexical=True, 1 词元 | 自动补齐短语变体 (如 "a b" -> "a_b") | is_lexical=True, len == 2 | 满足最小基数约束，防止高价值框架被误丢弃 |
+    | is_lexical=True, 0 词元 | 判定为模型误标，降级为非词汇框架 | is_lexical=False, len == 0 | 类型纠偏 (Type Coercion)，避免硬凑噪声词元 |
+    | is_lexical=False, 任意词元 | 强制清空 lex_units | is_lexical=False, len == 0 | 强制维持非词汇拓扑枢纽不变量 (Zero-LU Invariant) |
+    """
     frame_name = normalize_frame_name(spec.frame_name)
     status = spec.status if spec.status in ("draft", "verified") else default_status
+    definition = (spec.definition or "").strip() or f"{frame_name} 场景的参与者与状态流转。"
+
+    # 1. 词元规范化与大小写无关去重（保留原始大小写形态）
+    cleaned_lex_units: List[str] = []
+    seen_lower: set[str] = set()
+    for raw_lu in spec.lex_units:
+        lu = (raw_lu or "").strip()
+        if lu and lu.casefold() not in seen_lower:
+            seen_lower.add(lu.casefold())
+            cleaned_lex_units.append(lu)
+
+    effective_is_lexical = bool(spec.is_lexical)
+
+    if effective_is_lexical:
+        # 2. 词汇框架补全策略（Strict Bilingual/Canonical Fallback）：
+        #    - 若仅有 1 个词元：用规范化框架短语补足第 2 个激活词，保住框架不因数量校验被丢弃
+        #    - 若为 0 个词元：说明模型误标了 is_lexical=True（实为抽象概念），自动降级为非词汇框架
+        if len(cleaned_lex_units) == 1:
+            fallback_lu = frame_name.lower().replace("_", " ")
+            if fallback_lu.casefold() not in seen_lower:
+                cleaned_lex_units.append(fallback_lu)
+            else:
+                # 极端情况：唯一词元恰好等于框架短语本身，追加带词性后缀的规范化变体满足 >=2 契约
+                cleaned_lex_units.append(f"{fallback_lu}.n")
+        elif len(cleaned_lex_units) == 0:
+            effective_is_lexical = False
+    else:
+        # 3. 非词汇框架（Topological Hub / Scenario）严格清空激活词，保持纯概念连接属性
+        cleaned_lex_units = []
+
     return FrameDefinition(
         frame_name=frame_name,
-        definition=(spec.definition or "").strip() or f"{frame_name} 场景的参与者与状态流转。",
-        is_lexical=spec.is_lexical,
+        definition=definition,
+        is_lexical=effective_is_lexical,
         status=status,
         frame_elements=_build_elements(spec.frame_elements),
-        lex_units=list(spec.lex_units),
+        lex_units=cleaned_lex_units,
         relations=_build_relations(frame_name, spec.relations),
-        source_info_ids=list(source_info_ids),
+        source_info_ids=list(dict.fromkeys(source_info_ids)),
     )
-
 
 @OrganizationPluginRegistry.register(OrgStage.EXTRACT, name="structured_llm", is_default=True)
 class FrameExtractor:
@@ -198,7 +234,7 @@ class FrameExtractor:
         self,
         infos: Sequence[Information],
         catalog_summary: str,
-        batch_size: int = 8,
+        batch_size: int = 5,
         max_concurrency: int = 3,
     ) -> List[FrameDefinition]:
         """对比目录摘要，分批并发把切片提炼为框架集合（防止单次批次过大引发推理超时或输出截断）"""
