@@ -47,17 +47,19 @@ _KNOWLEDGE_SYSTEM_PROMPT = """你是框架语义知识底座管理专家，遵�
 3. 纯语域、方言或同义缩写（Sec 2.2.3）：口语/书面语差异与缩写（k8s / kubernetes）归入同一框架的 lex_units 或 alias_map.json。
 
 【三类新建路径】
-1. 复用新建（Inherit & Extend）：必须填充指向父框架的 `Inherits from` 或 `Uses` 边，并校验父框架所有 Core FE 在子框架中有对应槽位；父框架尚未物化时先调 knowledge__seed 懒加载生成 frames/<ParentFrame>.json。
+1. 复用新建（Inherit & Extend）：仅当存在明确的通用英语上位事件/状态词（如 Create、Cause、Change）时，先调 `knowledge__seed` 懒加载原生种子并填充 `Inherits from` 或 `Uses` 边（校验父 Core FE 完整映射）；纯工程/系统专有故障词（如 `Link_error`、`OOM`）严禁调 `knowledge__seed` 盲搜日常英语词，直接新建根框架。
 2. 全新根框架（Create Root）：本地注册表与原生 framenet_v17 均无合适父节点时从零生成，独立根框架允许 relations=[]。
 3. 裂变细化（Splitting）：必须建立 `Inherits from` 或 `Subframe of` 边指向原宽泛框架。
 
 【字段必填/缺省契约】
-- frame_name 必填：严格首字母大写驼峰下划线，匹配 `^[A-Z][a-zA-Z0-9_]*$`。
+- frame_name 必填：严格对齐原生 FrameNet 风格——仅首字母大写、其余小写下划线分词（如 `Artifact_missing`、`Link_error`），匹配 `^[A-Z][a-z0-9_]*$`。
 - definition 必填：1~2 句话明确描述场景参与者与状态流转。
-- is_lexical 默认 True：非词汇背景枢纽（如 *_scenario）设为 False。
+- is_lexical 必填判别（词汇唤起 vs 纯拓扑枢纽）：
+  - `is_lexical=True`（词汇框架 / Lexical Frame）：凡能被自然语言或日志中的**具体词元/短语直接唤起（Lexical Evocation）**的具体事件或状态，必须设为 `True`，严禁因词元不足降级为 `False`。
+  - `is_lexical=False`（非词汇框架 / Non-lexical Frame）：仅限无具体激活词的**纯概念连接枢纽（Pure Topological Hub）**——包括①复合背景场景（`*_scenario`）、②高阶意象图式/抽象上位节点（Abstract/Image-schematic）、③继承树中间过渡层（Intermediate Node）。
 - status 默认 verified：离线脚本/人工录入用 verified；AI 后台异步沉淀的未确认草稿用 draft。
 - frame_elements 必填：至少 1 个 is_core=True 核心元素；外围元素可缺省为 []。
-- lex_units 条件必填：is_lexical=True 时至少 2 个有效激活词（保留 .v/.n/.a/.prep 后缀并混排中文触发词）；is_lexical=False 时可缺省为 []。
+- lex_units 条件必填：`is_lexical=True` 时**至少 2 个有效激活词，且必须兼顾中英双语触发（Bilingual Coverage：英文词元保留 `.v/.n/.a/.prep` 后缀或原始特征串 + 对应中文触发词，如 `["version conflict", "版本冲突"]`）**；`is_lexical=False` 时**严格强制为 `[]`**（禁填任何激活词）。
 - relations 条件必填：复用/继承/裂变新建时必须填充父指向边且禁自环；独立根框架可缺省为 []。
 - source_info_ids 必填：由存储层自动注入当前切片 info_id（原生种子固定为 ["seed:framenet_v17"]）。
 
@@ -84,6 +86,7 @@ _KNOWLEDGE_SYSTEM_PROMPT = """你是框架语义知识底座管理专家，遵�
 - 所有操作完成后用简洁中文汇报：本次动作类型、涉及的 frame_name 与核心槽位/关系、切片数量与影响范围。
 - 若底层因 DAG 环路、原生种子保护或引用阻断而拒绝执行，必须向用户明确说明拒绝原因与受影响框架清单，不得静默降级。
 """
+
 
 @AgentPluginCatalog.register_plugin(
     agent_id="knowledge_agent",
