@@ -1,4 +1,3 @@
-# /components/internal_knowledge/organization/plugins/frame_extractor.py
 """单步框架抽取器：嵌入《FrameNet II》第 2 章拆分/合并准则，支持切片提炼与自然语言建框。"""
 from __future__ import annotations
 
@@ -31,12 +30,13 @@ MAX_CATALOG_CHARS = 6000
 FALLBACK_FRAME_NAME = "Unnamed_frame"
 INVALID_NAME_CHARS = re.compile(r"[^0-9a-zA-Z_]+")
 SPLIT_MERGE_GUIDE = (
-    "【拆分准则】核心槽位（Core FEs）、体貌（aspect）或视角（perspective）不同的场景必须拆分为独立框架；\n"
-    "【合并准则】差异仅体现为词性、语态或正反标量（如 open/close 极性）的场景必须合并为同一框架。"
+    "【拆分红线（Split Boundaries）】核心槽位（Core FEs）、使动/始动体貌（Causative/Inchoative Aspect）、"
+    "参与者视角（Perspective）或背景前置预设（Presupposition）不同的场景必须拆分为独立 Frame；\n"
+    "【合并铁线（Merge Invariants）】差异仅体现为词性/语态变体（POS/Voice）、正反标量两极（Scalar Polarity）"
+    "或同义缩写（Alias/Register）的场景必须合并为同一 Frame。"
 )
-SYSTEM_EXTRACT = "你是框架语义知识工程师，负责把原文切片提炼为 FrameNet 风格框架。"
-SYSTEM_CREATE = "你是 FrameNet 框架设计专家，输出严格符合 schema 的框架定义。"
-
+SYSTEM_EXTRACT = "你是 FrameNet 框架语义知识工程师，负责将异构文本切片提炼为正交、无冗余的领域语义框架。"
+SYSTEM_CREATE = "你是 FrameNet 框架架构专家，负责输出严格符合 Schema 契约的原子框架定义。"
 
 class _ElementSpec(LLMOutputSchema):
     name: str = Field(default=DEFAULT_FE_NAME)
@@ -48,7 +48,6 @@ class _RelationSpec(LLMOutputSchema):
     relation_type: str = ""
     target_frame: str = ""
     note: str = ""
-
 
 class _FrameSpec(LLMOutputSchema):
     frame_name: str
@@ -157,18 +156,21 @@ class FrameExtractor:
     def _messages_extract(
         self, infos: Sequence[Information], catalog_summary: str
     ) -> List[Dict[str, str]]:
-        """构造切片提炼提示词（携带拆分/合并准则、既有目录与精准归因约束）"""
+        """构造切片提炼提示词（携带拆分/合并准则、既有目录、词元提取与精准归因约束）"""
         blocks = [
             f"### {info.info_id} (topic={info.topic or 'general'})\n"
             f"{(info.information or '')[0:self._max_input_chars]}"
             for info in infos
         ]
         user = (
-            f"{SPLIT_MERGE_GUIDE}\n\n【既有框架目录（防重对齐）】\n"
+            f"{SPLIT_MERGE_GUIDE}\n\n"
+            f"【既有框架目录（Catalog Deduplication Alignment）】\n"
             f"{(catalog_summary or '').strip()[:MAX_CATALOG_CHARS]}\n\n"
-            f"【证据溯源约束】每个产出的框架必须在其 source_info_ids 中仅填写实际关联的输入切片 info_id，"
-            f"严禁将无关切片的 info_id 混入。\n\n"
-            f"【待提炼切片】\n" + "\n\n".join(blocks)
+            f"【抽取契约与结构化约束（Extraction & Grounding Contracts）】\n"
+            f"1. **最小证据闭环（Minimal Evidence Grounding）**：`source_info_ids` 仅允许填入**直接支撑该 Frame 的输入切片 ID 子集**，严禁批次广播污染（Batch Broadcast Pollution）。\n"
+            f"2. **词汇唤起绑定（Lexical Evocation Binding）**：除纯粹的抽象背景枢纽（Abstract Background Scenario）外，凡包含**显式触发词元、领域专有签名或固定模式串（Explicit Lexical Triggers / Domain Signatures）**的场景，强制置 `is_lexical=True`，并将高区分度触发词抽取至 `lex_units`。\n"
+            f"3. **标准命名范式（Canonical FrameNet Casing）**：`frame_name` 严格遵循 `^[A-Z][a-z0-9_]*$`（仅首字母大写、其余小写下划线分词）。\n\n"
+            f"【待提炼切片（Target Slices）】\n" + "\n\n".join(blocks)
         )
         return [{"role": "system", "content": SYSTEM_EXTRACT}, {"role": "user", "content": user}]
 
@@ -193,27 +195,44 @@ class FrameExtractor:
         return await coro
 
     async def extract_from_infos(
-        self, infos: Sequence[Information], catalog_summary: str
+        self,
+        infos: Sequence[Information],
+        catalog_summary: str,
+        batch_size: int = 8,
+        max_concurrency: int = 3,
     ) -> List[FrameDefinition]:
-        """对比目录摘要，把切片提炼为框架集合（按白名单精确绑定切片溯源 ID）"""
+        """对比目录摘要，分批并发把切片提炼为框架集合（防止单次批次过大引发推理超时或输出截断）"""
         if not infos:
             return []
-        output: _ExtractionOutput = await self._call(
-            self._messages_extract(infos, catalog_summary), _ExtractionOutput
-        )
-        valid_ids = {info.info_id for info in infos}
-        fallback_ids = [info.info_id for info in infos]
-        frames: List[FrameDefinition] = []
-        for spec in output.frames:
-            matched_ids = [
-                sid for sid in dict.fromkeys(spec.source_info_ids) if sid in valid_ids
-            ]
-            bound_ids = matched_ids if matched_ids else fallback_ids
-            try:
-                frames.append(build_frame_definition(spec, bound_ids, "verified"))
-            except ValueError as exc:
-                logger.warning("[FrameExtractor] 框架草案不合规已跳过: %s", exc)
-        return frames
+
+        step = max(1, int(batch_size))
+        chunks = [infos[i : i + step] for i in range(0, len(infos), step)]
+        semaphore = asyncio.Semaphore(max(1, int(max_concurrency)))
+
+        async def _extract_batch(batch: Sequence[Information]) -> List[FrameDefinition]:
+            async with semaphore:
+                output: _ExtractionOutput = await self._call(
+                    self._messages_extract(batch, catalog_summary), _ExtractionOutput
+                )
+            valid_ids = {info.info_id for info in batch}
+            fallback_ids = [info.info_id for info in batch]
+            batch_frames: List[FrameDefinition] = []
+            for spec in output.frames:
+                matched_ids = [
+                    sid for sid in dict.fromkeys(spec.source_info_ids) if sid in valid_ids
+                ]
+                bound_ids = matched_ids if matched_ids else fallback_ids
+                try:
+                    batch_frames.append(build_frame_definition(spec, bound_ids, "verified"))
+                except ValueError as exc:
+                    logger.warning("[FrameExtractor] 框架草案不合规已跳过: %s", exc)
+            return batch_frames
+
+        results = await asyncio.gather(*(_extract_batch(chunk) for chunk in chunks))
+        merged: List[FrameDefinition] = []
+        for group in results:
+            merged.extend(group)
+        return merged
 
     async def create_from_prompt(
         self,
