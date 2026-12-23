@@ -1,3 +1,4 @@
+# internal_knowledge/acquisition/plain_text_handler.py
 """纯文本文件采集处理器：FILE 协议通配兜底，切片算法复用 direct_source 的确定性切块。"""
 from __future__ import annotations
 
