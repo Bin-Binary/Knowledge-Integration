@@ -14,7 +14,6 @@ class DistilledUnit:
     text: str             # 清洗并变量泛化后的高纯度单句/事件模板
     weight: int           # 统一语义权重（日志为频次 freq，文档/代码/配置为位置或级别权重）
     source_kind: SourceKind  # 来源类别标识（log / doc / code / config）
-    anchor: str           # 原始位置锚点（如 rank=1, sec=arch_mismatch, line=42）
 
 
 @dataclass(frozen=True)
