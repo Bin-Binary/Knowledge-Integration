@@ -12,7 +12,6 @@ from components.internal_knowledge.config import (
 from components.internal_knowledge.schemas.frame import (
     FRAME_NAME_PATTERN,
     MIN_LEX_UNITS_FOR_LEXICAL,
-    SEED_SOURCE_ID,
     FrameDefinition,
     FrameElement,
     FrameOutgoingRelation,
@@ -141,8 +140,10 @@ def materialize_native_frame(frame_name: str) -> Optional[FrameDefinition]:
         frame_elements=elements,
         lex_units=lex_units,
         relations=_extract_relations(frame),
-        source_info_ids=[SEED_SOURCE_ID],
+        source_info_ids=[],
+        is_seed=True,
     )
+
 
 def search_native_frames(query: str, limit: int = 10) -> List[Dict[str, Any]]:
     """按框架名或词元关键词检索本地 framenet_v17 候选框架（只读勘察，不落库）"""

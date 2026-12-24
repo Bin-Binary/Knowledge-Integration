@@ -2,18 +2,30 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import List, Literal
+from typing import List, Literal, Optional, Tuple
 
 SourceKind = Literal["log", "doc", "code", "config"]
 
 
 @dataclass(frozen=True)
 class DistilledUnit:
-    """跨源统一蒸馏单元（Stage 1 标准化输出 -> 映射为 Information）"""
+    """跨源统一蒸馏单元（Stage 1 标准化输出 -> 映射为 Information）
+
+    weight 与 freq 语义严格分离，禁止混用：
+      * weight：排序/重要性权重（log 恒为 1.0；doc 为位置权重 50/25/15/4；code/config 为级别权重）
+      * freq  ：该模板/句子在源批次内的真实出现次数（doc/code/config 恒为 1）
+
+    info_id / line_no / span 构成证据句柄：text 是泛化模板，逐字原文由
+    information/<info_id>.md 的 line_no 行（或 span 字符区间）水合还原。
+    """
 
     text: str             # 清洗并变量泛化后的高纯度单句/事件模板
-    weight: int           # 统一语义权重（日志为频次 freq，文档/代码/配置为位置或级别权重）
+    weight: float         # 排序/重要性权重（非出现次数）
     source_kind: SourceKind  # 来源类别标识（log / doc / code / config）
+    freq: int = 1         # 真实出现次数（日志为模板聚合频次，其余恒为 1）
+    info_id: str = ""     # 源信息单元标识（对应 information/<info_id>.md）
+    line_no: int = 0      # 源文件行号锚点（1-based，0 表示不可定位）
+    span: Optional[Tuple[int, int]] = None  # 源文本字符区间 [start, end)（doc 为源行区间），不可定位时 None
 
 
 @dataclass(frozen=True)

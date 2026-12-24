@@ -1,5 +1,5 @@
 # /components/internal_knowledge/storage/vault_io.py
-"""双层归档共享 I/O 原语：路径契约、原子落盘、框架读写、派生索引与软删除隔离区。"""
+"""三层归档共享 I/O 原语：路径契约、原子落盘、框架读写、派生索引与软删除隔离区。"""
 from __future__ import annotations
 
 import json
@@ -13,9 +13,16 @@ from typing import Any, Dict, Iterable, List, Optional
 from components.internal_knowledge.schemas.frame import FrameDefinition
 
 FRAMES_DIR_NAME = "frames"
+LEX_UNITS_DIR_NAME = "lex_units"
+INSTANCES_DIR_NAME = "instances"
 INFORMATION_DIR_NAME = "information"
+PUBLISH_DIR_NAME = "publish"
+SHADOW_DIR_NAME = ".shadow"
 FRAME_INDEX_FILENAME = "frame_index.json"
+ANNO_INDEX_FILENAME = "anno_index.json"
 FRAME_FILE_SUFFIX = ".json"
+LEX_UNIT_FILE_SUFFIX = ".json"
+INSTANCE_FILE_SUFFIX = ".jsonl"
 INDEX_SCHEMA_VERSION = "v1"
 TEMP_FILE_SUFFIX = ".tmp"
 TRASH_DIR_NAME = ".trash"
@@ -28,12 +35,46 @@ SUMMARY_ELLIPSIS = "..."
 
 @dataclass(frozen=True)
 class VaultLayout:
-    """库根目录布局契约：所有读写算子共用同一份路径事实源"""
+    """库根目录布局契约：三层归档（场景 / 链接 / 实例）+ 证据层 + 影子发布区共用一份路径事实源"""
 
     root: Path
     frames_dir: Path
     information_dir: Path
     index_path: Path
+    lex_units_dir: Optional[Path] = None
+    instances_dir: Optional[Path] = None
+    publish_dir: Optional[Path] = None
+    shadow_dir: Optional[Path] = None
+
+    def __post_init__(self) -> None:
+        """新增目录缺省时按库根推导，保持旧调用点（仅传四字段）继续可用"""
+        root = Path(self.root)
+        derived = {
+            "lex_units_dir": root / LEX_UNITS_DIR_NAME,
+            "instances_dir": root / INSTANCES_DIR_NAME,
+            "publish_dir": root / PUBLISH_DIR_NAME,
+            "shadow_dir": root / SHADOW_DIR_NAME,
+        }
+        for name, value in derived.items():
+            if getattr(self, name) is None:
+                object.__setattr__(self, name, value)
+
+    @property
+    def anno_index_path(self) -> Path:
+        """反向索引 `publish/anno_index.json`：anno_id ➔ 实例定位（C3 校验锚点）"""
+        return self.publish_dir / ANNO_INDEX_FILENAME
+
+    def ensure_dirs(self) -> None:
+        """幂等物化全部归档目录与影子发布区"""
+        for path in (
+            self.frames_dir,
+            self.information_dir,
+            self.lex_units_dir,
+            self.instances_dir,
+            self.publish_dir,
+            self.shadow_dir,
+        ):
+            path.mkdir(parents=True, exist_ok=True)
 
 
 def frame_path(frames_dir: Path, frame_name: str) -> Path:
@@ -41,10 +82,24 @@ def frame_path(frames_dir: Path, frame_name: str) -> Path:
     return frames_dir / f"{frame_name}{FRAME_FILE_SUFFIX}"
 
 
-def write_atomic(path: Path, text: str) -> None:
-    """单文件写入：.tmp 落盘后 os.replace 原子替换"""
+def lex_unit_path(lex_units_dir: Path, lu_name: str) -> Path:
+    """词元主键 ➔ lex_units/<lu>.json 物理路径（文件名与 name 严格同名绑定）"""
+    return lex_units_dir / f"{lu_name}{LEX_UNIT_FILE_SUFFIX}"
+
+
+def instance_path(instances_dir: Path, source_info_id: str) -> Path:
+    """切片主键 ➔ instances/<source_info_id>.jsonl 物理路径（文件名即外键）"""
+    return instances_dir / f"{source_info_id}{INSTANCE_FILE_SUFFIX}"
+
+
+def write_atomic(path: Path, text: str, staging_dir: Optional[Path] = None) -> None:
+    """单文件写入：临时文件落盘后 os.replace 原子替换；staging_dir 存在时经影子区中转"""
     path.parent.mkdir(parents=True, exist_ok=True)
-    temp_path = path.with_name(path.name + TEMP_FILE_SUFFIX)
+    if staging_dir is None:
+        temp_path = path.with_name(path.name + TEMP_FILE_SUFFIX)
+    else:
+        staging_dir.mkdir(parents=True, exist_ok=True)
+        temp_path = staging_dir / f"{path.parent.name}__{path.name}{TEMP_FILE_SUFFIX}"
     temp_path.write_text(text, encoding="utf-8")
     os.replace(temp_path, path)
 

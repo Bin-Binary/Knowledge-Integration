@@ -6,7 +6,7 @@
 """
 from __future__ import annotations
 
-from typing import Dict, List, Literal, Optional, Tuple
+from typing import Any, Dict, List, Literal, Optional, Tuple
 
 from pydantic import Field, field_validator, model_validator
 
@@ -65,7 +65,19 @@ class FrameDefinition(ImmutableSchema):
         default_factory=list, description="主动正向出边集合（禁止自环）"
     )
     source_info_ids: List[str] = Field(
-        default_factory=list, description="证据切片主键指针（新建时必填非空）"
+        default_factory=list,
+        json_schema_extra={"derived": True},
+        description=(
+            "派生只读缓存：唯一逐字事实源是 instances/<info_id>.jsonl，由实例层聚合、启动期重建；"
+            "写入侧禁止直接修改，缓存漂移由 verify_integrity() 兜底校正"
+        ),
+    )
+    is_seed: bool = Field(
+        default=False,
+        description=(
+            "原生 framenet_v17 种子标记（独立持久化布尔，禁止由 source_info_ids 派生）；"
+            "实例层落地后种子指针为空，派生判定会恒为 False，将击穿 D4 保护与 GC_ROOT"
+        ),
     )
 
     @field_validator("frame_elements")
@@ -100,14 +112,32 @@ class FrameDefinition(ImmutableSchema):
     def _dedupe_source_ids(cls, ids: List[str]) -> List[str]:
         return list(dict.fromkeys(info_id.strip() for info_id in ids if info_id and info_id.strip()))
 
+    @model_validator(mode="before")
+    @classmethod
+    def _migrate_legacy_seed_marker(cls, data: Any) -> Any:
+        """v1 迁移：旧盘文件用 source_info_ids 内的 'seed:framenet_v17' 标记种子，落盘即归一为 is_seed"""
+        if isinstance(data, dict) and "is_seed" not in data:
+            ids = data.get("source_info_ids") or []
+            if SEED_SOURCE_ID in ids:
+                return {
+                    **data,
+                    "is_seed": True,
+                    "source_info_ids": [i for i in ids if i != SEED_SOURCE_ID],
+                }
+        return data
+
     @model_validator(mode="after")
     def _validate_invariants(self) -> "FrameDefinition":
         if self.is_lexical and len(self.lex_units) < MIN_LEX_UNITS_FOR_LEXICAL:
             raise ValueError(
                 f"is_lexical=True 时 lex_units 去重后至少需要 {MIN_LEX_UNITS_FOR_LEXICAL} 个有效词元"
             )
-        if not self.source_info_ids:
-            raise ValueError("source_info_ids 新建时必须非空（原生种子填 'seed:framenet_v17'）")
+        if not self.source_info_ids and not self.is_seed:
+            raise ValueError("非种子框架的 source_info_ids 新建时必须非空（证据不可压缩，只压缩索引）")
+        if SEED_SOURCE_ID in self.source_info_ids:
+            raise ValueError(
+                f"source_info_ids 是派生只读缓存，不得混入种子标记 '{SEED_SOURCE_ID}'，请改用 is_seed=True"
+            )
         if any(relation.target_frame == self.frame_name for relation in self.relations):
             raise ValueError(f"框架 '{self.frame_name}' 的关系禁止自环")
         return self
@@ -122,10 +152,6 @@ class FrameDefinition(ImmutableSchema):
         """外围框架元素（时间/手段等按需补充槽位）"""
         return [element for element in self.frame_elements if not element.is_core]
 
-    @property
-    def is_seed(self) -> bool:
-        """是否由本地 framenet_v17 语料懒加载物化的原生种子框架"""
-        return SEED_SOURCE_ID in self.source_info_ids
 
 class DeletePolicy(DocumentedEnum):
     """删除阶段策略：默认阻断，显式声明才允许破坏性重写上游拓扑"""
@@ -167,3 +193,14 @@ class HealthReport(ImmutableSchema):
         default_factory=list, description="框架引用的缺失切片 ID"
     )
     index_rebuilt: bool = Field(default=False, description="是否触发 frame_index.json 自愈重建")
+    layer_violations: List[str] = Field(
+        default_factory=list,
+        description="跨层完整性校验 C1–C5 失败明细（链接层 / 实例层 / 反向索引）",
+    )
+    derived_cache_fixed: List[str] = Field(
+        default_factory=list,
+        description="由实例层重建并覆盖 source_info_ids 派生缓存的框架名",
+    )
+    anno_index_rebuilt: bool = Field(
+        default=False, description="是否触发 publish/anno_index.json 反向索引重建"
+    )

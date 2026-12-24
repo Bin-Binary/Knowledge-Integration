@@ -24,11 +24,15 @@ class _ReadRefsInput(BaseModel):
     info_ids: List[str] = Field(description="要水合原文的 info_id 列表")
 
 class _InspectInput(BaseModel):
-    target: str = Field(default="", description="框架名或目录关键词（空串列出全库目录）")
-    mode: Literal["frame", "catalog"] = Field(default="catalog", description="catalog=全库目录 / frame=单框架拓扑")
+    target: str = Field(default="", description="框架名 / 目录关键词 / source_info_id（instances 模式）")
+    mode: Literal["frame", "catalog", "instances", "lex"] = Field(
+        default="catalog",
+        description="catalog=全库目录 / frame=单框架拓扑 / instances=实例层逐字记录 / lex=链接层词元",
+    )
+    limit: int = Field(default=0, ge=0, description="instances 模式下单份实例最多返回条数（0=全量）")
 
 class _CreateInput(BaseModel):
-    mode: Literal["from_prompt", "from_uri", "from_text", "split"] = Field(default="from_prompt")
+    mode: Literal["from_prompt", "from_uri", "from_text", "split", "from_instances"] = Field(default="from_prompt")
     instruction: str = Field(default="", description="自然语言建框需求（from_prompt / split）")
     uri: str = Field(default="", description="本地文件或目录路径（from_uri，目录由采集层自动逐文件展开）")
     text: str = Field(default="", description="已就绪纯文本正文（from_text 直通投料，可含 <!-- page=N --> 页标或 Markdown 标题）")
@@ -36,6 +40,9 @@ class _CreateInput(BaseModel):
     source: str = Field(default="", description="来源定位串（from_text 可选，默认 direct/manual_text）")
     parent_frame: str = Field(default="", description="父框架名（split）")
     child_frames_json: str = Field(default="", description="子框架 JSON（split 可选）")
+    corpus_path: str = Field(default="", description="清洗后语料文件路径（from_instances）")
+    source_info_id: str = Field(default="", description="实例层主键（from_instances 可选，默认取文件名去后缀）")
+    min_log_freq: int = Field(default=1, ge=1, description="日志模板最小出现频次（from_instances 可选）")
 
 class _UpdateInput(BaseModel):
     action: Literal["enrich", "add_relation", "prune_infos"] = Field(description="更新动作")
@@ -45,13 +52,22 @@ class _UpdateInput(BaseModel):
     relation_type: str = Field(default="", description="关系类型如 Uses / Inherits from")
     target_uri_prefix: str = Field(default="", description="URI 前缀（prune_infos）")
 
+class _ModelInput(BaseModel):
+    lex_units_json: str = Field(
+        description=(
+            "词元定义 JSON 数组字符串：每项含 name(带 .v/.n/.a 后缀) / pos / definition / "
+            "bound_frames[{frame_name, allowed_fes}] / valences[{frame_name, fe_realizations{FE:[{pattern,syntax_type}]}}]；"
+            "pattern 必须带 (?P<FE>...) 命名捕获组，且只能命中实例层逐字行，禁止内联任何逐字文本"
+        )
+    )
+
 class _DeleteInput(BaseModel):
     frame_name: str = Field(description="要删除的框架名")
     policy: Literal["restrict", "reparent", "prune_edges"] = Field(default="restrict")
     force_seed: bool = Field(default=False, description="是否强制删除原生种子框架")
 
 class _AdminInput(BaseModel):
-    action: Literal["verify", "export_xml"] = Field(default="verify")
+    action: Literal["verify", "export_xml", "backfill", "rebuild"] = Field(default="verify")
     output_dir: str = Field(default="../workspace/knowledge_vault/xml_export")
 
 class _SeedInput(BaseModel):
@@ -105,12 +121,24 @@ class FrameKnowledgeToolProvider:
             return "参数错误: info_ids 不能为空"
         return self._engine.load_contents(info_ids)
 
-    async def _inspect(self, target: str = "", mode: str = "catalog") -> str:
+    async def _inspect(self, target: str = "", mode: str = "catalog", limit: int = 0) -> str:
         if self._engine is None:
             return _DISABLED
         if mode == "catalog":
             entries = self._engine.search_catalog(target, top_k=10000)
             return json.dumps({"mode": "catalog", "total": len(entries), "frames": entries}, ensure_ascii=False)
+        if mode == "lex":
+            units = self._engine.list_lex_units()
+            payload = [unit.model_dump(mode="json") for unit in units]
+            return json.dumps({"mode": "lex", "total": len(payload), "lex_units": payload}, ensure_ascii=False)
+        if mode == "instances":
+            sid = (target or "").strip()
+            if not sid:
+                sources = self._engine.list_instance_sources()
+                return json.dumps({"mode": "instances", "total": len(sources), "sources": sources}, ensure_ascii=False)
+            records = self._engine.load_instance_lines(sid, limit=limit)
+            payload = [record.model_dump(mode="json") for record in records]
+            return json.dumps({"mode": "instances", "source_info_id": sid, "total": len(payload), "records": payload}, ensure_ascii=False)
         name = (target or "").strip()
         if not name:
             return "参数错误: frame 模式下 target 不能为空"
@@ -118,9 +146,13 @@ class FrameKnowledgeToolProvider:
 
     async def _create(self, mode: str = "from_prompt", instruction: str = "", uri: str = "",
                       text: str = "", topic: str = "", source: str = "",
-                      parent_frame: str = "", child_frames_json: str = "") -> str:
+                      parent_frame: str = "", child_frames_json: str = "",
+                      corpus_path: str = "", source_info_id: str = "",
+                      min_log_freq: int = 1) -> str:
         if self._engine is None:
             return _DISABLED
+        if mode == "from_instances":
+            return await self._land_corpus(corpus_path, source_info_id, min_log_freq)
         if mode == "from_text":
             if not (text or "").strip():
                 return "参数错误: from_text 模式下 text 不能为空"
@@ -152,6 +184,53 @@ class FrameKnowledgeToolProvider:
         emit_component_status(f"🧩 **[框架建框]** {frame.frame_name}\n", phase="knowledge_create")
         return json.dumps({"mode": mode, "frame_name": frame.frame_name, "status": frame.status,
                            "lex_units": list(frame.lex_units)}, ensure_ascii=False)
+
+    async def _land_corpus(self, corpus_path: str, source_info_id: str = "", min_log_freq: int = 1) -> str:
+        if not (corpus_path or "").strip():
+            return "参数错误: from_instances 模式下 corpus_path 不能为空"
+        try:
+            report = self._engine.land_corpus(
+                corpus_path.strip(), source_info_id=source_info_id.strip(),
+                min_log_freq=min_log_freq)
+        except (FileNotFoundError, ValueError) as exc:
+            return f"❌ 投料被拒绝: {exc}"
+        emit_component_status(
+            f"🧾 **[语料投料]** {', '.join(str(item) for item in (report.get('source_info_ids') or [report.get('source_info_id', '')]))} -> {report.get('landed_records')} 条实例\n",
+            phase="knowledge_create")
+        return json.dumps({"mode": "from_instances", **report}, ensure_ascii=False)
+
+    async def _model(self, lex_units_json: str = "") -> str:
+        if self._engine is None:
+            return _DISABLED
+        try:
+            payload = json.loads(lex_units_json or "[]")
+        except json.JSONDecodeError as exc:
+            return f"❌ lex_units_json 不是合法 JSON: {exc}"
+        if not isinstance(payload, list) or not payload:
+            return "参数错误: lex_units_json 必须是非空 JSON 数组"
+        try:
+            names = self._engine.save_lex_units(payload)
+        except ValueError as exc:
+            return f"❌ 词元建模落盘被拒绝: {exc}"
+        emit_component_status(f"🔗 **[链接层建模]** {names}\n", phase="knowledge_model")
+        result: Dict[str, Any] = {"mode": "lex_units", "saved": names}
+        try:
+            result["backfill"] = self._engine.backfill_instances()
+            report = self._engine.rebuild_projections()
+            result["rebuild"] = {
+                "is_clean": report.is_clean,
+                "anno_index_rebuilt": report.anno_index_rebuilt,
+                "updated_frames": list(report.updated_frames),
+                "updated_lex_units": list(report.updated_lex_units),
+                "orphan_frames": list(report.orphan_frames),
+                "violations": list(report.violations),
+            }
+            emit_component_status(
+                f"🧩 **[投影重建]** frames+{len(report.updated_frames)} lex+{len(report.updated_lex_units)} clean={report.is_clean}\n",
+                phase="knowledge_model")
+        except Exception as exc:
+            result["finalize_error"] = str(exc)
+        return json.dumps(result, ensure_ascii=False)
 
     async def _update(self, action: str = "enrich", frame_name: str = "",
                       new_lex_units: Optional[List[str]] = None, target_frame: str = "",
@@ -213,6 +292,17 @@ class FrameKnowledgeToolProvider:
         if action == "export_xml":
             return json.dumps({"action": "export_xml", **self._engine.export_xml(output_dir)},
                               ensure_ascii=False)
+        if action == "backfill":
+            return json.dumps({"action": "backfill", **self._engine.backfill_instances()},
+                              ensure_ascii=False)
+        if action == "rebuild":
+            report = self._engine.rebuild_projections()
+            return json.dumps({"action": "rebuild", "is_clean": report.is_clean,
+                               "anno_index_rebuilt": report.anno_index_rebuilt,
+                               "updated_frames": report.updated_frames,
+                               "updated_lex_units": report.updated_lex_units,
+                               "orphan_frames": report.orphan_frames,
+                               "violations": report.violations}, ensure_ascii=False)
         return f"未知 action: {action}"
     async def _seed(
         self,
@@ -261,11 +351,14 @@ class FrameKnowledgeToolProvider:
                 description="【原文切片水合】按 info_id 列表调取关联的原始代码/文档切片原文。",
                 args_schema=_ReadRefsInput),
             StructuredTool.from_function(coroutine=self._inspect, name="knowledge__inspect",
-                description="【框架勘察与目录探索】catalog=全库目录, frame=单框架完整定义与上下游关系树。",
+                description="【勘察】catalog=全库目录, frame=单框架拓扑, instances=实例层逐字记录(target 传 source_info_id 或留空列清单), lex=链接层词元定义。",
                 args_schema=_InspectInput),
             StructuredTool.from_function(coroutine=self._create, name="knowledge__create",
-                description="【建框】from_prompt=自然语言建框, from_uri=源码文件摄入, from_text=已就绪纯文本直通投料(跳过采集层), split=从父框架裂变派生子框架。",
+                description="【建框】from_prompt=自然语言建框, from_uri=源码文件摄入, from_text=已就绪纯文本直通投料(跳过采集层), split=从父框架裂变派生子框架, from_instances=清洗后语料确定性落盘到实例层并返回候选词元与逐字样本(供建模)。",
                 args_schema=_CreateInput),
+            StructuredTool.from_function(coroutine=self._model, name="knowledge__model",
+                description="【链接层建模落盘+收口】把 AI 产出的词元定义（路由表 bound_frames + 配价正则 valences）确定性写入 lex_units/，落盘后自动执行实例回填(backfill)与三层投影重建(rebuild)并返回报告。",
+                args_schema=_ModelInput),
             StructuredTool.from_function(coroutine=self._update, name="knowledge__update",
                 description="【框架更新】enrich=追加词元, add_relation=添加关系(含DAG防环), prune_infos=按URI前缀清理切片。",
                 args_schema=_UpdateInput),
@@ -273,7 +366,7 @@ class FrameKnowledgeToolProvider:
                 description="【框架删除】restrict=阻断, reparent=继承重挂载, prune_edges=强制剥离。种子框架默认受保护。",
                 args_schema=_DeleteInput),
             StructuredTool.from_function(coroutine=self._admin, name="knowledge__admin",
-                description="【知识库运维】verify=全库健康自愈检查, export_xml=导出FrameNet v17兼容XML。",
+                description="【知识库运维】verify=全库健康自愈检查, export_xml=导出FrameNet v17兼容XML, backfill=按链接层路由确定性回填实例, rebuild=全量重建三层投影。",
                 args_schema=_AdminInput),
             StructuredTool.from_function(
                 coroutine=self._seed,

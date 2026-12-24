@@ -2,7 +2,7 @@
 """知识底座对外协议：屏蔽 InternalKnowledgeEngine 具体实现，供工具层与规划层依赖注入。"""
 from __future__ import annotations
 
-from typing import Any, List, Literal, Optional, Protocol, Sequence, runtime_checkable
+from typing import Any, Dict, List, Literal, Optional, Protocol, Sequence, runtime_checkable
 
 
 @runtime_checkable
@@ -108,4 +108,43 @@ class FrameKnowledgeProtocol(Protocol):
         include_ancestors: bool = True,
     ) -> Any:
         """按框架名列表从 framenet_v17 物化种子框架并落盘（可选递归补全上游依赖）"""
+        ...
+
+    def land_corpus(
+        self,
+        corpus_path: str,
+        *,
+        source_info_id: str = "",
+        min_log_freq: int = 1,
+        merge: bool = True,
+    ) -> Dict[str, Any]:
+        """清洗后语料（文件或目录）确定性落盘到实例层（阶段一），返回落盘事实与建模调度清单"""
+        ...
+
+    def save_lex_units(self, units: Sequence[Dict[str, Any]]) -> List[str]:
+        """AI 建模产出的链接层词元定义落盘（阶段二写侧），返回词元主键列表"""
+        ...
+
+    def backfill_instances(self) -> Dict[str, Any]:
+        """按链接层路由表确定性回填草稿实例（阶段三），返回回填统计"""
+        ...
+
+    def list_instance_sources(self) -> List[str]:
+        """枚举实例层文件名（即 source_info_id），按字典序稳定排序"""
+        ...
+
+    def load_instance_lines(self, source_info_id: str, limit: int = 0) -> List[Any]:
+        """按 source_info_id 水合实例逐字记录（limit=0 表示全量）"""
+        ...
+
+    def rebuild_projections(self) -> Any:
+        """全量重建三层投影（场景层指针 / 链接层代表样本 / 反向索引），幂等可重复执行"""
+        ...
+
+    def list_lex_units(self) -> List[Any]:
+        """全量加载链接层词元定义（按主键稳定排序）"""
+        ...
+
+    def load_anno_index(self) -> Dict[str, Any]:
+        """读取 `publish/anno_index.json` 反向索引（派生只读缓存，缺失返回空字典）"""
         ...

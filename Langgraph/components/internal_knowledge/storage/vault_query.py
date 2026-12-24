@@ -1,12 +1,12 @@
 # /components/internal_knowledge/storage/vault_query.py
-"""Q2/Q3/Q4 只读查询层：Copy-on-Write 内存快照 + 原文水合 + 拓扑探索 + 注册表检索。"""
+"""Q2/Q3/Q4 只读查询层：Copy-on-Write 内存快照 + 实例水合 + 拓扑探索 + 注册表检索。"""
 from __future__ import annotations
 
 from dataclasses import dataclass
 from typing import Any, Dict, List, Literal, Optional, Sequence, Tuple
 
 from components.internal_knowledge.schemas.frame import FrameDefinition, FrameRelationType
-from components.internal_knowledge.storage import vault_io
+from components.internal_knowledge.storage import instance_vault, vault_io
 from components.internal_knowledge.storage.information_archive import (
     information_path,
     parse_information,
@@ -16,6 +16,7 @@ Edge = Tuple[str, str]
 CONTENTS_TRUNCATION_MARK = "..."
 SEE_ALSO_VALUE = FrameRelationType.SEE_ALSO.value
 DEFAULT_MAX_CHARS_PER_INFO = 4000
+INSTANCE_LINE_SEPARATOR = "\n"
 
 
 @dataclass(frozen=True)
@@ -86,7 +87,7 @@ class VaultQueryLayer:
 
     def __init__(self, layout: vault_io.VaultLayout) -> None:
         self._layout = layout
-        self._contents_cache: Dict[str, Tuple[float, str]] = {}
+        self._contents_cache: Dict[str, Tuple[float, Any]] = {}
         self._snapshot = build_snapshot(layout)
 
     @property
@@ -107,13 +108,16 @@ class VaultQueryLayer:
     def load_contents(
         self, info_ids: Sequence[str], max_chars_per_info: int = DEFAULT_MAX_CHARS_PER_INFO
     ) -> str:
-        """Q2：按主键水合原文切片，拼接结构化卡片，缺失 ID 显式标注"""
+        """Q2：按主键水合逐字事实，拼接结构化卡片，缺失 ID 显式标注"""
         blocks = [
             self._render_info_block(info_id, max_chars_per_info) for info_id in info_ids
         ]
         return "\n\n".join(blocks)
 
     def _render_info_block(self, info_id: str, max_chars: int) -> str:
+        """实例层就绪时从 instances/<source_info_id>.jsonl 水合；否则回落 legacy 信息层"""
+        if instance_vault.instance_layer_active(self._layout):
+            return self._render_instance_block(info_id, max_chars)
         path = information_path(self._layout.information_dir, info_id)
         if not path.is_file():
             return f"[NOT_FOUND: {info_id}]"
@@ -127,6 +131,25 @@ class VaultQueryLayer:
         if len(body) > max_chars:
             body = body[:max_chars] + CONTENTS_TRUNCATION_MARK
         return f"### Information: {info_id}\n\n{body}"
+
+    def _render_instance_block(self, source_info_id: str, max_chars: int) -> str:
+        """渲染单个实例文件：逐字 text_raw 平铺，附带绑定状态与框架归属便于消费"""
+        path = vault_io.instance_path(self._layout.instances_dir, source_info_id)
+        if not path.is_file():
+            return f"[NOT_FOUND: {source_info_id}]"
+        mtime = path.stat().st_mtime
+        cached = self._contents_cache.get(source_info_id)
+        if cached is None or cached[0] != mtime:
+            cached = (mtime, instance_vault.read_instances(self._layout, source_info_id))
+            self._contents_cache[source_info_id] = cached
+        lines = [
+            f"- [{record.bind_status.value}] {record.frame_name or '-'} | {record.text_raw}"
+            for record in cached[1]
+        ]
+        body = INSTANCE_LINE_SEPARATOR.join(lines)
+        if len(body) > max_chars:
+            body = body[:max_chars] + CONTENTS_TRUNCATION_MARK
+        return f"### Instance: {source_info_id}\n\n{body}"
 
     def inspect_frame(
         self,

@@ -1,8 +1,10 @@
 """InternalKnowledgeEngine 统一门面：采集->评估->抽取->落盘路由，并代理查询/生产/运维三域能力。"""
 from __future__ import annotations
 
+import hashlib
 import inspect
 import logging
+from pathlib import Path
 from typing import Any, Dict, List, Literal, Optional, Sequence
 from uuid import uuid4
 
@@ -29,9 +31,12 @@ from components.internal_knowledge.schemas.frame import (
     HealthReport,
 )
 from components.internal_knowledge.schemas.information import Information
+from components.internal_knowledge.schemas.instance import InstanceRecord
+from components.internal_knowledge.schemas.lex_unit import LexUnitDefinition
 from components.internal_knowledge.schemas.pipeline_envelope import PipelineEnvelope, StorageReceipt
 from components.internal_knowledge.schemas.source_uri import SourceScheme, SourceURI
 from components.internal_knowledge.storage.frame_vault_storage import FrameVaultStorage
+from components.internal_knowledge.storage.vault_projection import ProjectionReport
 from components.internal_knowledge.storage.vault_query import FrameTopologyView
 from components.internal_knowledge.utils import generate_info_id
 from protocols.llm import StructuredLLMProtocol
@@ -41,6 +46,7 @@ logger = logging.getLogger(__name__)
 ORGANIZATION_PACKAGE = "components.internal_knowledge.organization.plugins"
 MANUAL_INFO_LOCATION = "internal-knowledge/manual"
 MANUAL_INFO_TOPIC = "manual_frame_creation"
+DIRECT_TEXT_STEM = "direct_text"
 
 
 class InternalKnowledgeEngine:
@@ -67,8 +73,9 @@ class InternalKnowledgeEngine:
         deps = self._organization_deps(llm_client)
         self._evaluator = OrganizationPluginRegistry.resolve_single(OrgStage.EVALUATE, shared_deps=deps)
         self._extractor = OrganizationPluginRegistry.resolve_single(OrgStage.EXTRACT, shared_deps=deps)
+        self._workspace_root = str(workspace_root or ".")
         self._acquirer = AcquisitionPluginRegistry.build_acquirer(
-            shared_deps={"workspace_root": workspace_root or "."},
+            shared_deps={"workspace_root": self._workspace_root},
             max_concurrency=self._organization.max_concurrency,
             handler_timeout_seconds=self._organization.organize_timeout_seconds,
         )
@@ -91,9 +98,13 @@ class InternalKnowledgeEngine:
         envelope = PipelineEnvelope(trace_id=f"ingest_{uuid4().hex[:12]}", source_locators=list(uris))
         acquired = await self._acquirer.acquire(envelope)
         kept = await self._filter_quality(acquired.raw_infos)
-        if kept:
-            self._storage.save_informations(kept)
-        frames = await self._extractor.extract_from_infos(kept, self._storage.get_frame_catalog())
+        mapping = self._land_infos_into_instances(kept)
+        frames = self._remap_frame_sources(
+            await self._extractor.extract_from_infos(
+                kept, self._storage.get_frame_catalog()
+            ),
+            mapping,
+        )
         receipts = [self._route_frame(frame, status) for frame in frames]
         return PipelineEnvelope(
             trace_id=acquired.trace_id,
@@ -119,7 +130,10 @@ class InternalKnowledgeEngine:
         if not blocks:
             raise ValueError("直通投料失败：正文为空或未切出任何有效文本块")
         infos = build_informations(blocks, source=source, topic=topic, cognizer_id=cognizer_id)
-        self._storage.save_informations(infos)
+        digest = hashlib.sha1(text.encode("utf-8")).hexdigest()[:8]
+        mapping = self._land_infos_into_instances(
+            infos, source_id=f"{Path(source).stem or DIRECT_TEXT_STEM}_{digest}"
+        )
         kept_infos: List[Information] = []
         extracted: List[FrameDefinition] = []
         receipts: List[StorageReceipt] = []
@@ -130,8 +144,11 @@ class InternalKnowledgeEngine:
             kept_infos.extend(kept)
             if not kept:
                 continue
-            frames = await self._extractor.extract_from_infos(
-                kept, self._storage.get_frame_catalog()
+            frames = self._remap_frame_sources(
+                await self._extractor.extract_from_infos(
+                    kept, self._storage.get_frame_catalog()
+                ),
+                mapping,
             )
             extracted.extend(frames)
             receipts.extend(self._route_frame(frame, status) for frame in frames)
@@ -155,6 +172,54 @@ class InternalKnowledgeEngine:
             if float(score) >= self._organization.quality_threshold:
                 kept.append(info)
         return kept
+
+    def _land_infos_into_instances(
+        self, infos: Sequence[Information], *, source_id: str = ""
+    ) -> Dict[str, str]:
+        """采集切片 ➔ 实例层逐字落盘（阶段一），返回 info_id ➔ source_info_id 映射
+
+        实例层是唯一逐字事实源：正文按来源聚合为清洗后语料正文，逐字行由确定性切分产生，
+        AI 与蒸馏模板均不参与实例文本生成（I2 铁律）。
+        """
+        groups: Dict[str, List[Information]] = {}
+        for info in infos:
+            groups.setdefault(source_id or self._source_id_of(info), []).append(info)
+        mapping: Dict[str, str] = {}
+        for sid, group in groups.items():
+            body = "\n\n".join(item.information for item in group)
+            if body.strip():
+                self._storage.land_lines(sid, body)
+            for item in group:
+                mapping[item.info_id] = sid
+        return mapping
+
+    @staticmethod
+    def _source_id_of(info: Information) -> str:
+        """实例主键：优先取来源文件名（文件名即主键），虚拟来源按正文哈希派生稳定主键"""
+        location = (info.source.location if info.source else "") or ""
+        suffix = Path(location).suffix
+        stem = Path(location).stem.strip() if location else ""
+        if stem and suffix:
+            return stem
+        digest = hashlib.sha1(info.information.encode("utf-8")).hexdigest()[:8]
+        return f"{stem or DIRECT_TEXT_STEM}_{digest}"
+
+    @staticmethod
+    def _remap_frame_sources(
+        frames: Sequence[FrameDefinition], mapping: Dict[str, str]
+    ) -> List[FrameDefinition]:
+        """把框架证据句柄从切片 info_id 重写为实例层 source_info_id（派生只读缓存）"""
+        if not mapping:
+            return list(frames)
+        remapped: List[FrameDefinition] = []
+        for frame in frames:
+            ids = list(
+                dict.fromkeys(
+                    mapping.get(info_id, info_id) for info_id in frame.source_info_ids
+                )
+            )
+            remapped.append(frame.model_copy(update={"source_info_ids": ids}))
+        return remapped
 
     def _route_frame(self, frame: FrameDefinition, status: Literal["draft", "verified"]) -> StorageReceipt:
         target = frame.model_copy(update={"status": status})
@@ -182,8 +247,13 @@ class InternalKnowledgeEngine:
     ) -> List[StorageReceipt]:
         if not infos:
             return []
-        self._storage.save_informations(infos)
-        frames = await self._extractor.extract_from_infos(infos, self._storage.get_frame_catalog())
+        mapping = self._land_infos_into_instances(infos)
+        frames = self._remap_frame_sources(
+            await self._extractor.extract_from_infos(
+                infos, self._storage.get_frame_catalog()
+            ),
+            mapping,
+        )
         receipts: List[StorageReceipt] = []
         for frame in frames:
             target = frame.model_copy(update={"status": status})
@@ -213,9 +283,8 @@ class InternalKnowledgeEngine:
             SourceURI(scheme=SourceScheme.CHAT, location=MANUAL_INFO_LOCATION, anchor=f"turn:{uuid4().hex}"),
             slice_identity=topic,
         )
-        self._storage.save_informations(
-            [Information(info_id=info_id, information=content, topic=topic or None, cognizer_id=cognizer_id)]
-        )
+        if (content or "").strip():
+            self._storage.land_lines(info_id, content)
         return info_id
 
     def promote_frame(self, frame_name: str) -> FrameDefinition:
@@ -277,3 +346,59 @@ class InternalKnowledgeEngine:
         return engine_ops.materialize_native_seeds(
             self._storage, frame_names, include_ancestors=include_ancestors
         )
+
+    def land_corpus(
+        self,
+        corpus_path: str,
+        *,
+        source_info_id: str = "",
+        min_log_freq: int = 1,
+        merge: bool = True,
+    ) -> Dict[str, Any]:
+        """清洗后语料文件或目录 ➔ 实例层草稿（阶段一）；目录逐文件展开并聚合建模清单"""
+        paths = engine_ops.expand_corpus_paths(corpus_path, self._workspace_root)
+        if len(paths) == 1:
+            return self._storage.land_corpus(
+                str(paths[0]),
+                source_info_id=source_info_id,
+                min_log_freq=min_log_freq,
+                merge=merge,
+            )
+        if (source_info_id or "").strip():
+            raise ValueError("目录投料不支持统一 source_info_id：每份文件以文件名作为实例主键")
+        reports = [
+            self._storage.land_corpus(str(path), min_log_freq=min_log_freq, merge=merge)
+            for path in paths
+        ]
+        return engine_ops.merge_landing_reports(corpus_path, reports)
+
+    def backfill_instances(self) -> Dict[str, Any]:
+        return self._storage.backfill_instances()
+
+    def list_instance_sources(self) -> List[str]:
+        return self._storage.list_instance_sources()
+
+    def load_instance_lines(
+        self, source_info_id: str, limit: int = 0
+    ) -> List[InstanceRecord]:
+        return self._storage.load_instance_lines(source_info_id, limit=limit)
+
+    def list_lex_units(self) -> List[LexUnitDefinition]:
+        return self._storage.list_lex_units()
+
+    def save_lex_units(self, units: Sequence[Dict[str, Any]]) -> List[str]:
+        """AI 建模产出的链接层词元落盘（路由表 + 配价正则），实例层逐字文本零回写"""
+        names: List[str] = []
+        for payload in units:
+            unit = LexUnitDefinition.model_validate(
+                engine_ops.normalize_lex_payload(payload)
+            )
+            self._storage.save_lex_unit(unit)
+            names.append(unit.name)
+        return names
+
+    def load_anno_index(self) -> Dict[str, Any]:
+        return self._storage.load_anno_index()
+
+    def rebuild_projections(self) -> ProjectionReport:
+        return self._storage.rebuild_projections()

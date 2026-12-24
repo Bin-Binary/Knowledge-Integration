@@ -12,7 +12,7 @@ from components.internal_knowledge.schemas.frame import (
     FrameOutgoingRelation,
     FrameRelationType,
 )
-from components.internal_knowledge.storage import vault_io
+from components.internal_knowledge.storage import instance_vault, vault_io
 from components.internal_knowledge.storage.frame_topology import merge_relations
 from components.internal_knowledge.storage.information_archive import information_path
 
@@ -97,19 +97,35 @@ def _remove_frame_file(
     vault_io.move_to_trash(layout.root, path, vault_io.FRAMES_DIR_NAME)
 
 
+def _slice_path(layout: vault_io.VaultLayout, info_id: str):
+    """证据切片路径：实例层启用时指向 instances/<id>.jsonl，否则回落 legacy 信息层"""
+    if instance_vault.instance_layer_active(layout):
+        return vault_io.instance_path(layout.instances_dir, info_id)
+    return information_path(layout.information_dir, info_id)
+
+
+def _slice_dir_name(layout: vault_io.VaultLayout) -> str:
+    return (
+        vault_io.INSTANCES_DIR_NAME
+        if instance_vault.instance_layer_active(layout)
+        else vault_io.INFORMATION_DIR_NAME
+    )
+
+
 def _gc_informations(
     layout: vault_io.VaultLayout, info_ids: Sequence[str], hard_delete: bool
 ) -> List[str]:
     """D3 独占切片回收：全局引用计数归零的切片移入隔离区或物理删除"""
     collected: List[str] = []
+    dir_name = _slice_dir_name(layout)
     for info_id in info_ids:
-        path = information_path(layout.information_dir, info_id)
+        path = _slice_path(layout, info_id)
         if not path.exists():
             continue
         if hard_delete:
             path.unlink()
         else:
-            vault_io.move_to_trash(layout.root, path, vault_io.INFORMATION_DIR_NAME)
+            vault_io.move_to_trash(layout.root, path, dir_name)
         collected.append(info_id)
     return collected
 
@@ -147,15 +163,16 @@ def delete_frame(
 def delete_informations(
     layout: vault_io.VaultLayout, info_ids: Sequence[str], *, hard_delete: bool = False
 ) -> List[str]:
-    """原文切片删除入口：物理回收后自动触发 U4 级联淘汰，返回被回收的孤儿框架名"""
+    """证据切片删除入口：物理回收后自动触发 U4 级联淘汰，返回被回收的孤儿框架名"""
     from components.internal_knowledge.storage.frame_updater import on_informations_removed
 
+    dir_name = _slice_dir_name(layout)
     for info_id in dict.fromkeys(info_ids):
-        path = information_path(layout.information_dir, info_id)
+        path = _slice_path(layout, info_id)
         if not path.exists():
             continue
         if hard_delete:
             path.unlink()
         else:
-            vault_io.move_to_trash(layout.root, path, vault_io.INFORMATION_DIR_NAME)
+            vault_io.move_to_trash(layout.root, path, dir_name)
     return on_informations_removed(layout, info_ids)

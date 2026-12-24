@@ -1,10 +1,9 @@
 # /components/internal_knowledge/storage/frame_vault_storage.py
-"""双层归档存储门面：新建/更新/删除/自愈四类事务共享同一把写锁与同一套 I/O 原语。"""
+"""三层归档存储门面：新建/更新/删除/自愈四类事务共享同一把写锁与同一套 I/O 原语。"""
 from __future__ import annotations
 
-import threading
 from pathlib import Path
-from typing import Any, Dict, List, Sequence, Set
+from typing import Any, Dict, List, Sequence, Set, Tuple
 
 from components.internal_knowledge.schemas.frame import (
     DeletePolicy,
@@ -13,21 +12,20 @@ from components.internal_knowledge.schemas.frame import (
     FrameRelationType,
     HealthReport,
 )
-from components.internal_knowledge.schemas.information import Information
-from components.internal_knowledge.storage import frame_deleter, frame_updater, vault_integrity
+from components.internal_knowledge.storage import (
+    frame_deleter,
+    frame_updater,
+    vault_integrity,
+)
 from components.internal_knowledge.storage import vault_io
 from components.internal_knowledge.storage.framenet_seeder import materialize_native_frame
-from components.internal_knowledge.storage.information_archive import (
-    information_path,
-    load_informations,
-    render_information,
-    search_information_ids,
-)
+from components.internal_knowledge.storage.vault_layer_api import VaultLayerAPI
+from components.internal_knowledge.storage.vault_lock import VaultFileLock
 from components.internal_knowledge.storage.vault_query import VaultQueryLayer
 
 
-class FrameVaultStorage(VaultQueryLayer):
-    """双层归档存储：<vault_root>/information/ 与 <vault_root>/frames/ + Q2/Q3/Q4 查询"""
+class FrameVaultStorage(VaultQueryLayer, VaultLayerAPI):
+    """三层归档存储：<vault_root>/{frames,lex_units,instances,information}/ + Q2/Q3/Q4 查询"""
 
     def __init__(self, vault_root: Path | str) -> None:
         self._root = Path(vault_root)
@@ -37,32 +35,11 @@ class FrameVaultStorage(VaultQueryLayer):
             information_dir=self._root / vault_io.INFORMATION_DIR_NAME,
             index_path=self._root / vault_io.FRAME_INDEX_FILENAME,
         )
-        self._lock = threading.RLock()
-        self._layout.information_dir.mkdir(parents=True, exist_ok=True)
-        self._layout.frames_dir.mkdir(parents=True, exist_ok=True)
+        self._lock = VaultFileLock(self._root)
+        self._layout.ensure_dirs()
         with self._lock:
             vault_io.ensure_index(self._layout.index_path, self._layout.frames_dir)
         VaultQueryLayer.__init__(self, self._layout)
-
-    def save_informations(self, infos: Sequence[Information]) -> List[str]:
-        """幂等写入 information/<info_id>.md，返回落盘路径列表"""
-        paths: List[str] = []
-        with self._lock:
-            for info in infos:
-                path = information_path(self._layout.information_dir, info.info_id)
-                vault_io.write_atomic(path, render_information(info))
-                paths.append(str(path))
-        return paths
-
-    def load_informations(self, info_ids: Sequence[str]) -> List[Information]:
-        """按主键批量水合离散原文切片（只读，缺失项静默跳过）"""
-        with self._lock:
-            return load_informations(self._layout.information_dir, info_ids)
-
-    def search_informations(self, query: str, top_k: int) -> List[str]:
-        """原文切片关键词基线检索：返回命中的 info_id 列表"""
-        with self._lock:
-            return search_information_ids(self._layout.information_dir, query, top_k)
 
     def create_frame(self, frame: FrameDefinition, cascade_seed: bool = True) -> FrameDefinition:
         """新建框架：禁止覆盖已存在框架，父框架缺失时按需级联懒加载物化"""

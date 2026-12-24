@@ -5,7 +5,7 @@
 > **协同模块**：`infra/budget`（预算解析）、`components/reflection`（反思冒泡）、`skills/okl-authoring`（ingest 模板）  
 > **状态**：**里程碑 1 定稿（Milestone 1 Frozen · v1.0）**  
 > **v1.0 里程碑变更**：  
-> 1. 解决 v0.4 §9 全部 5 项待决问题（Q1–Q5），彻底锁定**极简两层归档形态（`information/` + `frames/<FrameName>.json` + 派生 `frame_index.json`）**与出边分布式内聚结构；  
+> 1. 解决 v0.4 §9 全部 5 项待决问题（Q1–Q5），锁定**三层归档形态（`frames/` + `lex_units/` + `instances/` + 派生 `publish/anno_index.json`）**与出边分布式内聚结构（`information/` 已于 v2 退役，见 §0.2/§0.3 修订）；  
 > 2. 剥离组件内部重型求解（`application/` 阶段），确立**“一阶静态认知前缀激活（零 LLM） ➔ 二阶原文切片惰性水合”**的渐进式披露检索范式；  
 > 3. 明确 `nltk` / `nltk_data` 的离线种子源与运行期零 I/O 词形还原边界（彻底废除外部测试 Markdown 索引表依赖）；  
 > 4. 引入《FrameNet II: Extended Theory and Practice》第 2 章拆分与合并准则，固化构建期（新建/更新）、删除期与查询期的全生命周期工程契约；  
@@ -25,8 +25,11 @@ project_root/
 ├── lex_units/                               # 【链接层】文件名即 lu 自标识
 │   ├── download.v.json
 │   └── link.v.json
-└── instances/                               # 【实例层】文件名即 source_info_id 自标识（内部每行一个 anno_id）
-    └── info_3709839d757f4966.jsonl
+├── instances/                               # 【实例层】文件名即 source_info_id 自标识（内部每行一个 anno_id）
+│   └── info_3709839d757f4966.jsonl
+├── publish/                                 # 【派生投影区】可全量重建，禁止手工编辑
+│   └── anno_index.json                      # anno_id ➔ 实例定位反向索引（C3 校验锚点）
+└── .shadow/                                 # 【影子发布区】派生投影先写此处再原子换入，避免读到半截文件
 
 ```
 ### 场景层: 
@@ -62,7 +65,8 @@ project_root/
       "target_frame": "Download_failure",
       "note": "正常发起下载流程后，若网络或权限异常可能演变为下载失败"
     }
-  ]
+  ],
+  "source_info_ids": ["info_3709839d757f4966"]
 }
 ```
 ```
@@ -97,7 +101,8 @@ project_root/
       "target_frame": "Build_failure",
       "note": "关键依赖下载失败会直接导致后续构建中断"
     }
-  ]
+  ],
+  "source_info_ids": ["info_998123aabbccdde0"]
 }
 
 ```
@@ -123,6 +128,10 @@ project_root/
   * **`relation_type`**：语义关系类型（如 `Precedes` 时序先导、`Is Causative of` 因果驱动）。
   * **`target_frame`**：指向关联场景的 `frame_name` 外键。
   * **`note`**：推理逻辑业务注释，用于生成最终故障诊断报告中的根因解释链路。
+
+## 四、 派生只读缓存与种子标记字段
+* **`source_info_ids` (`["info_3709839d757f4966"]`)**：**派生只读缓存，非事实源**。唯一逐字事实源是 `instances/<source_info_id>.jsonl`；本字段由 `lu → instances` 聚合、**启动期重建**，写入侧禁止直接修改。仅供读侧使用：句柄渲染（`_collect_source_ids`）、`load_contents` 批量水合、U4 孤儿 GC 引用计数、U2 裂变阈值计算。缓存漂移由 `verify_integrity()` 兜底校正。
+* **`is_seed`（独立持久化布尔，`source: "framenet_v17"`）**：**原生种子标记，禁止由 `source_info_ids` 派生**。若继续从指针派生，实例层落地后种子判定恒为 `False`，将同时击穿 D4 原生种子保护、GC_ROOT 永不回收、`delete_informations` 种子豁免三条机制。
 
 ---
 
@@ -266,7 +275,82 @@ project_root/
 * **`labels[].span`**：**槽位抽取结果值**。记录从原句中切分出的具体参数或错误信息，是下游故障诊断规则引擎和根因分析（RCA）的直接输入变量。
 
 
+#### 链接层定稿契约（跨层关联 · 双投影 · 三跳链路）
+
+**三跳链路（`anno_id` 为全局 join key）**
+
+```text
+valences[].fe_realizations[].anno_ids
+        │ ① 同文件指针（指向 annotations[].anno_id）
+        ▼
+annotations[].anno_id ──② source_info_id──▶ instances/<source_info_id>.jsonl
+        ▲                                              │
+        └────────── ③ anno_id 反向回指（实例行内必带） ───┘
+```
+
+* **① 正向指针**：`valences[].anno_ids` 只存指针，不复制数据副本。
+* **② 文件级外键**：`annotations[].source_info_id` 直接等于实例层文件名；实例行内**不重复写** `source_info_id`。
+* **③ 反向回指**：实例行内必须带 `anno_id`，否则链路单向（链接层可下钻到实例，实例回不到链接层）。**这是 v1 缺失的一环，v2 必须补齐。**
+
+**双投影契约（同一批事实的两个投影，不是两份事实）**
+
+| 维度 | 链接层 `annotations[]` | 实例层 `instances/*.jsonl` |
+|:--|:--|:--|
+| 分组键 | `lu` | `source_info_id`（文件名） |
+| 文本形态 | **模板化**（`Downloading from <URL>`） | **逐字原文**（`Downloading from https://...`） |
+| span 形态 | 占位符值（`<URL>` / `<NUM>`） | **字符偏移 `[start, end]`** |
+| 用途 | 模式归纳 / Few-Shot 注入 / valence 聚合 | 溯源复核 / 闸门参数密度校验 / 回填 |
+| 可重建 | ✅ 由实例层投影重建 | ❌ 唯一事实源 |
+
+**三条不变量（缺失即漂移）**
+
+| # | 不变量 | 缺失后果 |
+|:--|:--|:--|
+| **I1** | `instances/*.jsonl` 是**唯一逐字事实源**；`annotations[]` 是**派生投影**（带 `derived_from: "instances"`，可全量重建） | 两边各写一半，谁对谁错无法判定 |
+| **I2** | 占位符（`<URL>`/`<NUM>`/`<*>`）**只允许出现在链接层投影**，严禁出现在实例层 | 闸门 `token not in evidence_text` 逐字比对 → 带占位符的参数全量误拒 |
+| **I3** | `annotations[]` 只存**代表样本**（每 `(lu, frame_name)` 上限 `max_annotations_per_lu`，默认 20）；全集在实例层，`total_annotated` 记真实总数 | 高频 LU 文件无限膨胀，激活期读取拖慢路由（违背 `<1ms` 确定性匹配） |
+
+**`LexUnitDefinition` 定稿字段（`lex_units/<lu>.json`）**
+
+| 字段 | 类型 | 说明 |
+|:--|:--|:--|
+| `name` | `str` | 词元主键（含 `.v/.n/.a` 后缀），= 文件名，全局唯一 |
+| `pos` | `str` | 词性消歧约束 |
+| `definition` | `str` | 语义边界说明书（注入 LLM） |
+| `bound_frames` | `List[BoundFrame]` | `frame_name` + `allowed_fes` 白名单，**非空** |
+| `valences` | `List[Valence]` | `frame_name` + `total_annotated` + `fe_realizations`（`pattern` / `syntax_type` / `count` / `anno_ids`） |
+| `annotations` | `List[LexAnnotation]` | **模板化代表样本**（`anno_id` / `source_info_id` / `frame_name` / `text` / `labels[]`），数量 ≤ `max_annotations_per_lu` |
+| `derived_from` | `Literal["instances"]` | 投影来源声明；重建入口据此全量重算 |
+
+> `count` / `total_annotated` 为**派生聚合值**，以实例层实时计算为准；落盘值仅作缓存，重建时必须由实例层覆盖。
+
+**反向索引 `publish/anno_index.json`（必需，非可选）**
+
+```json
+{
+  "anno_001": {"lu": "download.v", "source_info_id": "info_3709839d757f4966", "line_no": 12, "frame_name": "File_download"}
+}
+```
+
+无此索引时，从 `anno_id` 定位实例需全表扫描所有 `.jsonl`，闸门每次参数密度校验退化为 `O(N)` 全库扫描。索引由写入侧维护，随发布快照原子切换。
+
+**五条跨层完整性校验（并入 `verify_integrity()`）**
+
+| # | 校验 | 失败含义 |
+|:--|:--|:--|
+| C1 | `valences[].anno_ids ⊆ annotations[].anno_id` | 价模式指向不存在的标注（断指针） |
+| C2 | `annotations[].(lu=name, frame_name) ∈ bound_frames` | 标注挂到未绑定框架（越界） |
+| C3 | `annotations[].anno_id` 在 `anno_index.json` 中可解析 | 投影与实例层失联（投影过期） |
+| C4 | `instances[].(lu, frame_name) ∈ lex_units[lu].bound_frames` | 实例挂到未绑定框架（跨层串扰） |
+| C5 | `text_raw[start:end] == span_text` | 偏移与文本不符（偏移漂移，闸门会静默放行错误参数） |
+
+---
+
 ### 实例层
+
+> **定稿口径（v2）**：本节 v1 示例（`status` 两态 + `labels[].span` 存值字符串 + `text` 为泛化模板）已过时，下方以 HTML 注释保留供追溯；生效契约为「形态三 · 逐字事实源」。
+
+<!-- ========== 以下为 v1 过时示例（勿参考） ==========
 > 形态一：阶段一初始落地态（status: "draft"）
 ```
 {"anno_id": "inst_0001", "text": "Downloading from <*> <URL>", "freq": 220, "lu": null, "frame_name": null, "status": "draft", "labels": []}
@@ -282,6 +366,38 @@ project_root/
 {"anno_id": "inst_0003", "text": "patching file <*>", "freq": 447, "lu": "patch.v", "frame_name": "Code_patching", "status": "verified", "labels": [{"target": "patching", "lu": "patch.v"}, {"frame": "Code_patching", "fe": "Target_file", "span": "<*>"}]}
 
 ```
+========== v1 过时示例结束 ========== -->
+
+#### 实例层定稿契约（v2 · 逐字事实源 · 字符偏移）
+
+> 形态三：定稿落地态（一行一条标注实例；`source_info_id` 由文件名派生，行内不重复写）
+
+```json
+{"anno_id": "anno_001", "lu": "download.v", "frame_name": "File_download", "bind_status": "Verified", "text_raw": "Downloading from https://registry.npmjs.org/pkg.tar.gz", "line_no": 12, "template_id": "tpl_0001", "freq": 220, "weight": 1.0, "target": {"lu": "download.v", "span_text": "Downloading", "start": 0, "end": 11}, "labels": [{"fe": "Source", "span_text": "https://registry.npmjs.org/pkg.tar.gz", "start": 20, "end": 56}]}
+{"anno_id": "anno_002", "lu": "download.v", "frame_name": "File_download", "bind_status": "Verified", "text_raw": "Start to download files, artifact list size: 37", "line_no": 31, "template_id": "tpl_0002", "freq": 67, "weight": 1.0, "target": {"lu": "download.v", "span_text": "download", "start": 14, "end": 22}, "labels": [{"fe": "Theme", "span_text": "files", "start": 23, "end": 28}, {"fe": "Count", "span_text": "37", "start": 54, "end": 56}]}
+{"anno_id": "anno_003", "lu": "download.v", "frame_name": "Download_failure", "bind_status": "Verified", "text_raw": "Failed to download https://cdn.example.com/a.tgz: connection refused", "line_no": 88, "template_id": "tpl_0003", "freq": 5, "weight": 1.0, "target": {"lu": "download.v", "span_text": "download", "start": 13, "end": 21}, "labels": [{"fe": "Target_resource", "span_text": "https://cdn.example.com/a.tgz", "start": 22, "end": 52}, {"fe": "Error_reason", "span_text": "connection refused", "start": 54, "end": 72}]}
+```
+
+**`InstanceRecord` 定稿字段（`instances/<source_info_id>.jsonl`，一行一条）**
+
+| 字段 | 类型 | 说明 |
+|:--|:--|:--|
+| `anno_id` | `str` | **全局 join key**；被链接层 `valences[].anno_ids` 与 `annotations[].anno_id` 双向引用 |
+| `lu` | `str \| null` | 链接层词元外键；`bind_status=Created` 时为 `null` |
+| `frame_name` | `str \| null` | 场景层框架外键；必须 ∈ `lex_units[lu].bound_frames`（校验 C4） |
+| `bind_status` | 四态枚举 | `Created → In_Progress → Finished_Initial → Verified`。**与场景层 `status`（draft/verified）不同名、不共用**，避免污染护栏误读 |
+| `text_raw` | `str` | **逐字原文行**（严禁含 `<URL>`/`<NUM>`/`<*>` 占位符，见 I2）。闸门逐字复核的唯一依据 |
+| `line_no` | `int` | 原始切片行号锚点；与文件名 `source_info_id` 共同构成精确证据句柄 |
+| `template_id` | `str \| null` | 上游 Drain3 模板 ID，仅用于回溯模板聚合，不参与闸门判定 |
+| `freq` | `int` | **模板聚合频次**（该模板在源批次内出现次数），作用于本条代表行，**不是本条出现次数** |
+| `weight` | `float` | **排序权重**（来自 `DistilledUnit.weight`；doc 源为位置权重 50/25/15/4）。**严禁与 `freq` 混用**——把标题权重当出现次数写库会污染抽样与统计 |
+| `target` | `SpanLabel` | 触发词跨度（`lu` + `span_text` + `start`/`end`），支持分离式短语词元（`roll ... back`） |
+| `labels` | `List[SpanLabel]` | FE 层跨度（`fe` + `span_text` + `start`/`end`），逐字原文 + 精确字符偏移 |
+
+> **文件级约束**：文件名 = `source_info_id`（外键），行内不重复写该字段；`.jsonl` 支持流式逐行读取与原子级状态回填。
+> **预留未启用**：NI 三枚举（`CNI`/`DNI`/`INI`）与 GF/PT 句法层（见 §4.1 四）在 v2 **不落盘**，字段位置保留。
+
+<!-- ========== 以下为 v1 字段说明（已过时，由上方定稿契约取代） ==========
 #### 实例层（instances/<source_info_id>.jsonl）字段工程作用说明
 ```
 ## 0. 文件级自标识与结构约束（File-Level Identity）
@@ -304,25 +420,52 @@ project_root/
 * **`labels`**：**语义角色切分结果序列（与链接层 `annotations[].labels` 结构 100% 同构）**。阶段一为空数组 `[]`；阶段三回填后填入 `target`/`lu` 触发词锚点及带 `frame` 命名空间的 `fe`/`span` 槽位键值对，直接作为结构化故障诊断特征与模型微调（SFT）标签。
 
 ```
+========== v1 字段说明结束 ========== -->
 ---
 
 ### 四阶段演进流程
 ```
+【阶段〇：投料去噪（不入库）】
+原始投料（ANSI 转义 / 时间戳前缀 / Markdown 围栏 / 表格噪声）
+  ──(仅删除式去噪 + 空白归一)──> 清洗后语料
+  ⚠️ 原始投料**不归档**：仅记录 `source` URI + `raw_sha256` 指纹，保留"清洗是否失真"的事后审计能力
+
 【阶段一：自底向上清洗（冷启动）】
-原始日志 ──(Drain聚类)──> 文件一 ──> 落地【实例层初始态 (status: "draft")】
-              │
-              └──(词元挖掘)──> 文件二（候选词元表）
+清洗后语料 ──> 按批落盘【实例层 instances/<source_info_id>.jsonl】
+                （source_info_id = sha256(清洗后语料批次)，同批恒同主键；批头元数据记 distiller_version + clean_rules_hash）
+          ├──(逐行/逐句切分 + span 定位)──> 文件一【事实语料 DistilledUnit】
+          │                              └──> 逐行转 InstanceRecord（bind_status: "Created"）写入同一批文件
+          └──(词元挖掘)──> 文件二【候选词元表 CandidateLU】
+                            └──> 仅作阶段二提示词素材：不落盘、不进库、不作证据、可由 DistilledUnit 确定性重算
 
 【阶段二：AI 语义建模】
-AI Agent 读取文件二 + draft 实例 ──> 自动生成【场景层 frames/*.json】与【链接层 lex_units/*.json】 ──> JSON Schema 自动校验门禁
+AI Agent 读入两条通道，分工不同：
+  ├─ 文件二（候选 LU 清单）──> 回答"该建哪些 lu、路由到哪些候选框架"
+  └─ 实例层 draft 逐字行 ──> 回答"证据是什么"
+  ──> 产出【场景层 frames/*.json】+【链接层 lex_units/*.json（bound_frames / valences / 模板化 annotations）】
+  ──> JSON Schema 校验门禁（LU 白名单 / allowed_fes 越界即判幻觉拦截）
+  ⚠️ AI 禁止直接写 instances/、publish/anno_index.json、frames.source_info_ids —— 三者只接受投影重建
 
 【阶段三：自动化语义回填（Backfill）】
-加载校验通过的 frames & lex_units ──> 匹配实例层 draft 记录 ──> 填充 lu / frame_name / labels ──> 翻转为【最终态 (status: "verified")】
+加载校验通过的 frames & lex_units ──> 按 source_info_id + line_no + span 在 instances/ 内水合逐字行（文件自足，无外部证据层依赖）
+  ──> 填充 lu / frame_name / target / labels ──> bind_status: Created → In_Progress → Finished_Initial
+  ──> 投影重建：frames.source_info_ids（实例聚合）+ lex_units.annotations（模板化代表样本，每 (lu, frame) ≤ 20）+ publish/anno_index.json
+  ──> 闸门双校验（参数密度 + 跨框架收敛）通过后才翻转为 Verified
 
 【阶段四：稳态增量运行】
-新清洗语料进入 ──> 命中规则直接输出 verified 实例；未命中的新 draft 实例累积到阈值后，自动触发阶段二重新建模
+新清洗语料进入 ──> 命中规则先落 draft（不得跳过闸门直接 verified）
+  ──> 闸门校验后翻转 Verified
+  ──> 未命中 draft 累积到阈值 ──> 触发阶段二重新建模 ──> 触发投影重建
 
 ```
+> **⚠️ v2 修订（阶段三/四）**：① 状态字段改名为 `bind_status`，四态 `Created → In_Progress → Finished_Initial → Verified`，与场景层 `status` **不共用**；② **命中规则不得跳过闸门**直接输出 `Verified`——规则命中结果一律先落 `draft`，经闸门双校验（参数密度 + 跨框架收敛）后才可翻转 `Verified`；否则二阶自指约束会从后门失效。
+>
+> **⚠️ v2 修订（阶段〇/一/二）**：③ **归档对象是「清洗后语料」，不是投料本身**——投料含大量噪音，入库只保留去噪产物，`source_info_id = sha256(清洗后语料批次)` 且**即实例文件名**；原始投料仅留 `source` + `raw_sha256` 指纹，既不存噪音又不丢失失真审计能力。
+> ④ **「清洗」必须区分两类操作，否则自相矛盾**：*删除式去噪*（剥离 ANSI / 时间戳 / 围栏 / 表格噪声，产物仍是逐字原文的子集）唯一落点是实例层 `text_raw`；*替换式泛化*（`<NUM>` / `<URL>` / `<*>`）**只能进链接层投影**，进实例层即违反 I2。日志源的 Drain3 模板（带 `<*>`）因此只能作 `LexAnnotation.text`，实例层必须落"每条真实日志行去噪后的逐字形态"。
+> ⑤ **lu候选不落盘**：`CandidateLU` 是纯提示词素材，可由 `DistilledUnit` 确定性重算（同批 units 必得同份 candidates），因此不进任何归档目录、不参与任何校验输入。
+> ⑥ **两条通道分工不可互换**：事实语料决定"证据是什么"（固化进 `instances/` 唯一事实源）；lu候选只决定"要建哪些 lu 文件、路由到哪些候选框架"（调度清单，用后即弃）。链接层 `derived_from="instances"`，**不接受由 lu候选 直接生成的证据**，否则 C1/C3 立即报违规。
+> ⑦ **阶段一写入入口（唯一合法路径）**：`FrameVaultStorage.land_distilled_instances(source_info_id, body, units)` ➔ 内部走 `instance_ingest.hydrate_verbatim_lines()`，用 `DistilledUnit.line_no` 回到 `body`（清洗后语料正文）取逐字行，`weight` / `freq` 逐行取自指向该行的单元；`anno_id = sha256(source_info_id + line_no + text_raw)[:16]`，因此**同批重跑恒得同主键、`merge=True` 增量落盘幂等**。只有"已有清洗后逐字行、无蒸馏单元"的场景才用 `land_draft_instances(source_info_id, lines)` 直接落盘。
+
 ---
 
 ### 异构原始数据源处理
@@ -359,28 +502,39 @@ AI Agent 读取文件二 + draft 实例 ──> 自动生成【场景层 frames/
 | ① | 天然的场景内聚与鲜明特征 | **成立，但代码域是多对多** | 一个函数常同时参与多个流程，不能「一页一框架」。采用 **Perspective 框架**（交易场景中 `Commerce_buy` / `Commerce_sell` 各自通过 `Perspective on` 挂接中性场景枢纽 `Commerce_scenario`）。 |
 | ② | 最小的场景完备性 | **半成立，且有层级边界** | FE 集是「够**识别**场景」，不是「够**填**字段」。核心 FE（`is_core=True`）定义场景唯一性；外围 FE（`is_core=False`，如时间/手段）按需补充。最小性在**场景层**成立。 |
 | ③ | 可生长的场景关联（框架间关系） | **最强，且是决定性优势** | 相对现行 `3 生命周期 × 4 粒度` 网格：**加维度=重建**（所有路径失效）；**加边=追加**（只影响局部）。关系边内聚于起点框架 JSON，是自迭代系统唯一能承受的生长方式。 |
-| ④ | 结构性基本正确的语义压缩 | **成立，但方向必须改** | `information/` 中的原文切片是**证据**，不可压。可压的是「哪一页在说什么」➔ `Frame + Core FEs` 静态前缀，压缩比约 **8–100 : 1**。 |
+| ④ | 结构性基本正确的语义压缩 | **成立，但方向必须改** | `instances/<source_info_id>.jsonl` 中的逐字事实是**证据**，不可压。可压的是「哪一页在说什么」➔ `Frame + Core FEs` 静态前缀，压缩比约 **8–100 : 1**。 |
 | ⑤ | 统一的激活方式 | **成立，且是闭环的必要条件** | 写（构建对齐）与读（运行期激活）共用同一套「标识符拆分 ➔ 别名映射 ➔ 双轨归一化（LU 词形 + 中文子串/Bigram）➔ 向量兜底」管道。 |
 
-**一句话边界**：框架层压缩的是**索引**，不是**证据**。证据必须留指针（`info_id` + `SourceURI` 行号锚点），否则 R5 中「501 次事后折叠 → 取证丢失 → 重读」的循环会原样重演。
+**一句话边界**：框架层压缩的是**索引**，不是**证据**。证据必须留指针（`source_info_id` + 行号/偏移锚点），否则 R5 中「501 次事后折叠 → 取证丢失 → 重读」的循环会原样重演。
 
 ### 0.2 「双轨」的准确含义：单一事实源，两个投影
 
 R5 的三处真实 bug（R4 分隔符漂移、R5 熔断语义漂移、R6 别名腰斩预算）证明**同一事实存在两套维护约定必然导致漂移**。因此双轨严格定义为：
 
 ```text
-单一事实源（frames/<FrameName>.json + information/<info_id>.md）
+单一事实源（逐字标注事实 = instances/<source_info_id>.jsonl）
+        ├──► 场景层投影 frames/<FrameName>.json（Definition + FE + lex_units + 派生 source_info_ids）
+        ├──► 链接层投影 lex_units/<lu>.json（bound_frames + valences + 模板化 annotations）
         ├──► 人向投影（离线导出原生 FrameNet XML / 网页渲染视图 / 拓扑检查报告）
-        └──► 机器向投影（派生 frame_index.json + 内存 LU 倒排索引 + L0/L1 静态认知前缀）
+        └──► 机器向投影（派生 frame_index.json + lu_index + anno_index + L0/L1 静态认知前缀）
 ```
+
+> **v2 修订**：v1 曾把 `frames/<FrameName>.json` 与 `information/<info_id>.md` 并列声明为「单一事实源」，导致标注事实存在两个可写落点。v2 将**逐字标注事实的唯一事实源收敛至实例层**，框架层与链接层降级为投影（框架层 `source_info_ids` 为派生只读缓存）。
 
 ### 0.3 三层信息粒度：证据 / 槽位 / 叙述
 
 | 层 | 物理载体 | 性质 | 可否压缩 |
 |:--|:--|:--|:--|
-| **L2 证据（Evidence）** | `information/<info_id>.md`（一手代码 / 日志 / 文档原文） | 不可归一化，带确定性行号锚点 | **不可压**，运行期惰性水合 |
+| **L2 证据（Evidence）** | `instances/<source_info_id>.jsonl`（清洗后语料逐字行 + 字符偏移） | 不可归一化，带确定性行号/偏移锚点 | **不可压**，运行期惰性水合 |
 | **L1 槽位（Frame & FE）** | `frames/<FrameName>.json`（`Core/Peripheral FE` + `LU` + `Relations`） | 类型化、归一化、带 `source_info_ids` 指针 | 可压至 8–100 : 1（编译为静态前缀） |
 | **L0 全局骨架（Skeleton）** | 运行期固定系统模板前缀 | 字节级稳定，跨棒/跨会话 100% 共享 | **唯一参与 KV Cache 共享的前缀层** |
+
+> **v2 三层归档补充**：标注事实（逐字原文 + 字符偏移）的物理载体由框架 JSON 的 `source_info_ids` 迁移至 `instances/<source_info_id>.jsonl`；框架层仅保留**派生只读句柄**，链接层保留**模板化代表样本**。三者关系见「schema设计 · 链接层定稿契约」。
+>
+> **v2 修订（L2 载体迁移）**：`information/` 不再是 L2 证据的载体。**投料本身含大量噪音**（ANSI 转义 / 时间戳前缀 / Markdown 围栏 / 表格噪声），且日志类语料的「文本体量」与「实际消费速度」严重背离——实践中从未发生对原始投料的回溯，维护它的成本纯属沉没。因此：
+> ① **只归档清洗后语料**：`instances/<source_info_id>.jsonl` 即唯一逐字事实源，`source_info_id` 就是该文件名，`source_info_ids` 因此指向清洗后实例；
+> ② **原始投料不落盘**：仅保留 `source` + `raw_sha256` 指纹，既不存噪音又不丢失「清洗是否失真」的事后审计能力；
+> ③ **运行期记忆不受影响**：`memory/` 会话池使用独立 `runtime_root/notes/`，与知识底座物理隔离。
 
 ---
 
@@ -405,6 +559,9 @@ R5 的三处真实 bug（R4 分隔符漂移、R5 熔断语义漂移、R6 别名�
 
 ### 2.1 归档目录布局（Vault Layout）
 
+> **⚠️ 已过时（v1 两层布局）**：权威布局见文首「schema设计 · 三层架构目录」（`frames/` + `lex_units/` + `instances/` + `publish/`）。**`information/` 已退役**（投料噪音不入库、运行期记忆走独立 `runtime_root/notes/`），L2 证据载体统一为 `instances/<source_info_id>.jsonl`。本节内容保留供追溯，**勿据此实现**。
+
+<!-- ========== v1 两层布局说明（过时） ==========
 存储根目录 `<vault_root>/` 仅保留两个平级核心目录与两个轻量辅助文件，彻底删除旧版 `labeling/`、`relating/`、`ontology/` 及 `debug/release/gold` 三层子目录：
 
 ```text
@@ -420,6 +577,7 @@ R5 的三处真实 bug（R4 分隔符漂移、R5 熔断语义漂移、R6 别名�
     ├── Translating.json                  # 按需从 nltk.corpus.framenet 懒加载物化的原生种子框架
     └── Code_refactoring.json             # 领域增量抽取的框架（与原生结构 100% 同构）
 ```
+========== v1 两层布局说明结束 ========== -->
 
 ### 2.2 `frames/<FrameName>.json` 标准结构示例
 
@@ -560,6 +718,8 @@ R5 的三处真实 bug（R4 分隔符漂移、R5 熔断语义漂移、R6 别名�
 
 #### 四、 框架实例化（Annotation Sets）与多维对齐契约
 > 备注，以下均为参考 按实际裁剪，工程落地和理论指导存在偏差、比如当前设计未考虑引入语法分析
+
+> **v2 定稿口径**：本节的 **三级绑定（`Frame → LU → Instance`）**、**字符偏移 `[start, end]` 多层对齐**、**四态生命周期状态机** 三项已并入「schema设计 · 实例层定稿契约」，成为 v2 生效契约。**零实例化（`CNI/DNI/INI`）与 GF/PT 句法层为预留未启用**（v2 不落盘，字段位置保留）。本节其余内容仅作理论参考。
 >在《FrameNet II》体系（第 2、3、6 章）中，静态框架（`Frame`）在结合具体触发词元（`Lexical Unit`）与真实语料切片后，生成动态的**框架实例（Frame Instance / Annotation Set）**。本系统遵循以下四项实例化存储与校验契约：
 
 ##### 1. 三级绑定与词义隔离架构（Triple-Binding & Polysemy Isolation）
@@ -607,9 +767,9 @@ R5 的三处真实 bug（R4 分隔符漂移、R5 熔断语义漂移、R6 别名�
 
 | 删除场景 | 触发条件 | 级联策略（`DeletePolicy`）与不变量 |
 |:--|:--|:--|
-| **D1. 叶子/孤立框架删除** | 目标框架无任何上游入边（`in_edges[target]` 为空） | 直接移入 `.trash/<timestamp>/`（或硬删除），并回收全局引用计数归零（`ref_count == 0`）的独占 `information/<info_id>.md`；共享切片绝不误删。 |
+| **D1. 叶子/孤立框架删除** | 目标框架无任何上游入边（`in_edges[target]` 为空） | 直接移入 `.trash/<timestamp>/`（或硬删除），并回收全局引用计数归零（`ref_count == 0`）的独占 `instances/<source_info_id>.jsonl`；共享切片绝不误删。 |
 | **D2. 被引用框架删除** | 存在上游入边（如 `Child --[Inherits from]--> Target`） | 支持 3 种显式策略：<br>1. **`RESTRICT`（默认）**：阻断删除并抛出 `FrameInUseError`（附上游引用清单）。<br>2. **`REPARENT`（跨级重挂载）**：若被删节点 `B` 继承自 `A`，自动将所有 `C -> B` 的继承边重写为 `C -> A`。<br>3. **`PRUNE_EDGES`（强制剥离入边）**：删除 `B` 前先从上游框架 JSON 中移除指向 `B` 的边。 |
-| **D3. 原文切片级联删除** | 显式删除某 `info_id` 或源文件删除 | 回收 `information/<info_id>.md` ➔ 从关联框架剥离该 ID ➔ 领域自建框架 `source_info_ids` 归零时按 `D1/D2` 触发孤儿回收。 |
+| **D3. 实例切片级联删除** | 显式删除某 `source_info_id` 或源语料批次删除 | 回收 `instances/<source_info_id>.jsonl` ➔ 从关联框架剥离该 ID ➔ 领域自建框架 `source_info_ids` 归零时按 `D1/D2` 触发孤儿回收。 |
 | **D4. 原生种子保护** | `source == "framenet_v17"` | 默认受保护，孤儿 GC 自动跳过；显式删除需传入 `force_seed=True` 且满足 `D2` 引用约束。 |
 
 ---
@@ -621,9 +781,11 @@ R5 的三处真实 bug（R4 分隔符漂移、R5 熔断语义漂移、R6 别名�
 | 查询算子 | 接口签名 | 执行机制与边界控制 |
 |:--|:--|:--|
 | **Q1. 静态认知前缀激活（主入口）** | `activate_prefix(query, max_hops=2, include_draft=False) -> ActivationResult` | 执行五步分级归一化 ➔ 四步收敛裁决 ➔ 沿**正向出边白名单**（排除 `See also`，严禁沿入边向下扩散防爆炸）BFS 扩散。仅返回激活框架的 `definition`、`Core FEs` 必填槽位清单、背景约束与 `source_info_ids` 句柄（`300~800` Tokens）。 |
-| **Q2. 原文事实按需水合** | `load_contents(info_ids, max_chars_per_info=4000) -> str` | 根据 Q1 返回的引用句柄，按主键读取 `information/<info_id>.md`（命中 `mtime` 缓存 `<1ms`）；缺失 ID 显式标注 `[NOT_FOUND]`。 |
+| **Q2. 逐字事实按需水合** | `load_contents(source_info_ids, max_chars_per_info=4000) -> str` | 根据 Q1 返回的引用句柄，按主键读取 `instances/<source_info_id>.jsonl`（命中 `mtime` 缓存 `<1ms`），逐字行平铺输出并附带 `bind_status` / `frame_name`；缺失 ID 显式标注 `[NOT_FOUND]`。 |
 | **Q3. 拓扑邻域与谱系探索** | `inspect_frame(frame_name, direction="both", hops=1) -> FrameTopologyView` | 查询内存双向邻接表，返回完整 `FrameDefinition`（含 `Peripheral FEs`）及上下游关系（含 `See also` 易混边界对比提示）。 |
 | **Q4. 注册表与元数据检索** | `search_catalog(keyword=None, scheme=None, domain=None) -> List[FrameSummary]` | 毫秒级扫描内存派生注册表 `frame_index.json` 或按 `SourceURI` 协议/路径前缀反查关联框架。 |
+
+> **投影重建入口（写入侧唯一合法路径）**：`FrameVaultStorage.rebuild_projections() -> ProjectionReport`，幂等可重复执行，链路为 `instances/` ➔ 场景层 `source_info_ids` + 链接层 `annotations[]`（每 `(lu, frame)` ≤ 20，按 `weight` 择优）与 `valences[].total_annotated` + `publish/anno_index.json`。返回 `violations`（C1–C5 硬违规）与 `orphan_frames`（**派生归零且缓存句柄也无可解析实例文件**，即完全无证据可消费，待 `D1/D2` 回收）；`is_clean` = 两者皆空。阶段一 draft 未回填的过渡态（框架缓存句柄仍可解析、只是尚无绑定记录）**不算违规也不算孤儿**，避免合法过渡期误判。实例层未启用时直接返回空报告，存量库零副作用。链接层模板化文本由实例逐字原文确定性折叠生成（FE 槽位值 ➔ `<*>`，URL/TS/NUM ➔ 占位符），因此 AI 无需也无法手写该字段。
 
 ---
 
@@ -670,7 +832,7 @@ R5 的三处真实 bug（R4 分隔符漂移、R5 熔断语义漂移、R6 别名�
 2. **单写者多读者并发锁（Single-Writer / Lock-Free Reader）**：
    * 所有构建写操作（新建/更新/删除）通过 Vault 级写锁串行化执行，单文件采用 `.tmp ➔ os.replace()` 原子落盘，并在提交末尾通过 Copy-on-Write 原子切换内存索引快照（`lu_index`、双向邻接表、向量矩阵）；所有读操作（Q1–Q4）全程无锁并发读取不可变内存快照，杜绝跨文件拓扑竞态。
 3. **启动期与周期自愈校验（`verify_integrity() -> HealthReport`）**：
-   * 启动时执行 `<20ms` 全量确定性健康扫描：① 校验所有 `relations.target_frame` 存在性（缺失且属原生 `framenet_v17` 则自动懒加载自愈，否则报告断链）；② 校验 `source_info_ids` 在 `information/` 中的物理存在性；③ 校验 `frame_index.json` 与 `frames/*.json` 的一致性并在漂移时自动重建。
+   * 启动时执行 `<20ms` 全量确定性健康扫描：① 校验所有 `relations.target_frame` 存在性（缺失且属原生 `framenet_v17` 则自动懒加载自愈，否则报告断链）；② 校验 `source_info_ids` 在 `instances/` 中的物理存在性（实例层未启用时回落 legacy `information/`，保证存量库兼容）；③ 校验 `frame_index.json` 与 `frames/*.json` 的一致性并在漂移时自动重建；④ 实例层启用后追加 C1–C5 跨层完整性校验（断指针 / 越界绑定 / 投影失联 / 跨层串扰 / 偏移漂移）。
 
 ---
 

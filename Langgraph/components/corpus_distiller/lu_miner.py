@@ -38,7 +38,7 @@ class CandidateLUMiner:
 
             for lu_name, category in merged_pairs:
                 entry = stats[lu_name]
-                entry["freq"] += unit.weight
+                entry["freq"] += int(unit.freq * unit.weight)
                 if not entry["category"]:
                     entry["category"] = category
                 entry["sources"].add(unit.source_kind)

@@ -8,10 +8,11 @@
 
 本层仅约束业务接口与数据流转契约，与具体采集工具、抽取算子及持久化介质完全隔离。
 """
-from typing import List, Protocol, Sequence, runtime_checkable
+from typing import Any, Dict, List, Protocol, Sequence, Tuple, runtime_checkable
 
 from components.internal_knowledge.schemas.frame import FrameDefinition
 from components.internal_knowledge.schemas.information import Information
+from components.internal_knowledge.schemas.instance import InstanceRecord
 from components.internal_knowledge.schemas.pipeline_envelope import PipelineEnvelope
 
 
@@ -49,6 +50,44 @@ class FrameVaultStorageProtocol(Protocol):
         """原文切片检索，返回命中的 info_id 列表。"""
         ...
 
+    def save_instances(self, source_info_id: str, records: Sequence[InstanceRecord]) -> str:
+        """整份原子重写实例层（唯一逐字事实源），返回落盘路径。"""
+        ...
+
+    def load_instances(self, source_info_id: str) -> List[InstanceRecord]:
+        """按文件主键水合实例逐字行（缺失返回空列表）。"""
+        ...
+
+    def land_draft_instances(
+        self, source_info_id: str, lines: Sequence[Tuple[int, str]], merge: bool = True
+    ) -> int:
+        """清洗后逐字行落盘为实例草稿（`anno_id` 确定性派生，`merge` 时幂等增量），返回新增条数。"""
+        ...
+
+    def land_distilled_instances(
+        self, source_info_id: str, body: str, units: Sequence[Any], merge: bool = True
+    ) -> int:
+        """蒸馏单元 + 清洗后语料正文 ➔ 实例草稿（逐字行从正文水合，模板只供调度）。"""
+        ...
+
+    def rebuild_projections(self) -> Any:
+        """全量重建三层投影（场景层指针 / 链接层代表样本 / 反向索引），幂等可重复执行。"""
+        ...
+
+    def land_corpus(
+        self,
+        corpus_path: str,
+        *,
+        source_info_id: str = "",
+        min_log_freq: int = 1,
+        merge: bool = True,
+    ) -> Dict[str, Any]:
+        """清洗后语料文件 ➔ 蒸馏 ➔ 逐字落盘（阶段一），返回建模调度清单。"""
+        ...
+
+    def backfill_instances(self) -> Dict[str, Any]:
+        """按链接层路由表确定性回填草稿实例（阶段三），幂等可重复执行。"""
+        ...
     def create_frame(self, frame: FrameDefinition, cascade_seed: bool = True) -> FrameDefinition:
         """新建框架事实源（已存在则抛 FileExistsError）。"""
         ...

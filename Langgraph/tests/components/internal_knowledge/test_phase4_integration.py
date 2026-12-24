@@ -233,7 +233,7 @@ def test_bridge_solutions_and_draft_evolution_loop(tmp_path: Path) -> None:
     assert solutions[0].solution_id == "Build_dependency_conflict"
     assert "升级依赖版本" in solutions[0].content
     card_id = bridge.save_debug_card({"incident_id": "INC-P4"})
-    assert (tmp_path / "vault" / "information" / f"{card_id}.md").is_file()
+    assert (tmp_path / "vault" / "instances" / f"{card_id}.jsonl").is_file()
     payload = {
         "unknown_fragments": ["mysteryerror while assembling"],
         "llm_proposal": {"proposal_type": "new_problem_type", "problem_type": "mystery_failure",

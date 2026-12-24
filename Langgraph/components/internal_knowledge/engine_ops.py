@@ -1,6 +1,8 @@
 """InternalKnowledgeEngine 查询、原生种子初始化与运维辅助实现（内部模块，外部零感知）。"""
 from __future__ import annotations
 
+import re
+from pathlib import Path
 from typing import Any, Dict, List, Sequence
 
 from components.internal_knowledge.config import FrameKnowledgeConfig, resolve_repo_relative_path
@@ -88,3 +90,136 @@ def materialize_native_seeds(
             pass
         imported.append(frame_def.frame_name)
     return imported
+
+
+POS_SUFFIX_MAP = {
+    "V": "v", "VERB": "v", "N": "n", "NOUN": "n", "A": "a", "ADJ": "a",
+    "ADJECTIVE": "a", "R": "r", "ADV": "adv", "ADVERB": "adv", "S": "s",
+}
+_LU_SUFFIX_RE = re.compile(r"\.(?:v|n|a|r|s|adv)$")
+
+
+def normalize_lex_payload(payload: Dict[str, Any]) -> Dict[str, Any]:
+    """词元载荷确定性归一：小写化 / 空白与非法字符转下划线 / 缺失词性后缀按 pos 补齐"""
+    data = dict(payload)
+    raw_name = str(data.get("name") or "").strip()
+    cleaned = re.sub(r"[^A-Za-z0-9_'\-.]", "_", raw_name).strip("_")
+    if not cleaned:
+        raise ValueError(
+            f"词元 name 非法（需 ASCII 词形，如 pivot.n）: {raw_name!r}"
+        )
+    if not _LU_SUFFIX_RE.search(cleaned):
+        pos = str(data.get("pos") or "").strip().upper()
+        cleaned = f"{cleaned}.{POS_SUFFIX_MAP.get(pos, 'n')}"
+    data["name"] = cleaned
+    return data
+
+
+CORPUS_TEXT_SUFFIXES = frozenset(
+    {
+        ".md",
+        ".markdown",
+        ".txt",
+        ".text",
+        ".log",
+        ".out",
+        ".rst",
+        ".adoc",
+        ".csv",
+        ".json",
+        ".jsonl",
+        ".yaml",
+        ".yml",
+    }
+)
+
+
+def expand_corpus_paths(corpus_path: str, workspace_root: str = ".") -> List[Path]:
+    """语料路径 ➔ 确定性文件清单（相对路径按工作区根解析；目录按相对路径字典序展开，仅收文本后缀）"""
+    candidate = Path(corpus_path).expanduser()
+    path = (
+        candidate.resolve()
+        if candidate.is_absolute()
+        else (Path(workspace_root).expanduser().resolve() / candidate).resolve()
+    )
+    if path.is_file():
+        return [path]
+    if not path.is_dir():
+        raise FileNotFoundError(f"语料路径不存在: {corpus_path}")
+    files = sorted(
+        (
+            item
+            for item in path.rglob("*")
+            if item.is_file() and item.suffix.lower() in CORPUS_TEXT_SUFFIXES
+        ),
+        key=lambda item: item.relative_to(path).as_posix(),
+    )
+    if not files:
+        raise FileNotFoundError(f"目录中未找到可投料文本语料: {corpus_path}")
+    stems = [item.stem for item in files]
+    duplicates = sorted({stem for stem in stems if stems.count(stem) > 1})
+    if duplicates:
+        raise ValueError(
+            f"目录内存在同名语料文件（文件名即实例主键），请先重命名: {duplicates}"
+        )
+    return files
+
+
+def merge_landing_reports(
+    corpus_path: str, reports: Sequence[Dict[str, Any]]
+) -> Dict[str, Any]:
+    """多份投料结果聚合：候选词元按权重跨文件合并，逐字样本按权重取样，供 AI 一次建模决策"""
+    samples: List[Dict[str, Any]] = []
+    candidates: Dict[str, Dict[str, Any]] = {}
+    for report in reports:
+        sid = str(report.get("source_info_id", ""))
+        for sample in report.get("samples", []):
+            samples.append({**sample, "source_info_id": sid})
+        for item in report.get("lu_candidates", []):
+            lu = str(item.get("lu", ""))
+            if not lu:
+                continue
+            current = candidates.get(lu)
+            if current is None:
+                candidates[lu] = {
+                    **item,
+                    "sources": list(item.get("sources", [])),
+                    "examples": list(item.get("examples", [])),
+                }
+                continue
+            current["weighted_freq"] = int(current.get("weighted_freq", 0)) + int(
+                item.get("weighted_freq", 0)
+            )
+            current["sources"] = list(
+                dict.fromkeys([*current["sources"], *item.get("sources", [])])
+            )
+            current["examples"] = list(
+                dict.fromkeys([*current["examples"], *item.get("examples", [])])
+            )[:2]
+    merged = sorted(
+        candidates.values(),
+        key=lambda item: (-int(item.get("weighted_freq", 0)), item["lu"]),
+    )
+    samples.sort(
+        key=lambda row: (
+            -float(row.get("weight", 1.0)),
+            str(row.get("source_info_id", "")),
+            int(row.get("line_no", 0)),
+        )
+    )
+    return {
+        "corpus_path": corpus_path,
+        "source_info_ids": [str(report.get("source_info_id", "")) for report in reports],
+        "total_units": sum(int(report.get("total_units", 0)) for report in reports),
+        "landed_records": sum(int(report.get("landed_records", 0)) for report in reports),
+        "lu_candidates": merged[:20],
+        "samples": samples[:12],
+        "files": [
+            {
+                key: value
+                for key, value in report.items()
+                if key not in ("samples", "lu_candidates")
+            }
+            for report in reports
+        ],
+    }
