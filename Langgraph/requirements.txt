@@ -20,3 +20,5 @@ deepagents
 langchain-mcp-adapters
 pytest
 pytest-asyncio
+drain3
+spacy
