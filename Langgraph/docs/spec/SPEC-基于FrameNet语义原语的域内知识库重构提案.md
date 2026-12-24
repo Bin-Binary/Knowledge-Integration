@@ -15,6 +15,341 @@
 
 ---
 
+## schema设计
+### 三层架构目录
+```
+project_root/
+├── frames/                                  # 【场景层】文件名即 frame_name 自标识
+│   ├── File_download.json
+│   └── Code_linking.json
+├── lex_units/                               # 【链接层】文件名即 lu 自标识
+│   ├── download.v.json
+│   └── link.v.json
+└── instances/                               # 【实例层】文件名即 source_info_id 自标识（内部每行一个 anno_id）
+    └── info_3709839d757f4966.jsonl
+
+```
+### 场景层: 
+```
+{
+  "frame_name": "File_download",
+  "definition": "从远程源获取文件、依赖包或构建产物的正常下载执行流程。",
+  "is_lexical": true,
+  "status": "verified",
+  "frame_elements": [
+    {
+      "name": "Source",
+      "definition": "下载文件的远程源地址或仓库（如 <URL>）。",
+      "is_core": true
+    },
+    {
+      "name": "Theme",
+      "definition": "被下载的具体文件、依赖包或产物对象。",
+      "is_core": true
+    },
+    {
+      "name": "Count",
+      "definition": "待下载文件列表的数量或规模（如 <NUM>）。",
+      "is_core": false
+    }
+  ],
+  "lex_units": [
+    "download.v"
+  ],
+  "relations": [
+    {
+      "relation_type": "Precedes",
+      "target_frame": "Download_failure",
+      "note": "正常发起下载流程后，若网络或权限异常可能演变为下载失败"
+    }
+  ]
+}
+```
+```
+{
+  "frame_name": "Download_failure",
+  "definition": "在尝试从远程源获取文件或资源时发生中断、拒绝连接或找不到的异常场景。",
+  "is_lexical": true,
+  "status": "verified",
+  "frame_elements": [
+    {
+      "name": "Target_resource",
+      "definition": "下载失败的目标文件或资源路径（如 <URL>）。",
+      "is_core": true
+    },
+    {
+      "name": "Error_reason",
+      "definition": "导致下载失败的具体错误原因或状态描述（如 connection refused）。",
+      "is_core": true
+    },
+    {
+      "name": "Source",
+      "definition": "发生下载失败的远程服务器或源仓库。",
+      "is_core": false
+    }
+  ],
+  "lex_units": [
+    "download.v"
+  ],
+  "relations": [
+    {
+      "relation_type": "Is Causative of",
+      "target_frame": "Build_failure",
+      "note": "关键依赖下载失败会直接导致后续构建中断"
+    }
+  ]
+}
+
+```
+#### 字段工程作用说明
+
+## 一、 核心身份与控制字段
+* **`frame_name` (`"File_download"` / `"Download_failure"`)**：**全局场景唯一主键**。与链接层 `bound_frames[].frame_name` 及 `annotations[].frame_name` 严格一致，作为知识图谱节点 ID 和文件命名依据（`frames/<frame_name>.json`）。
+* **`definition`**：**场景语义边界定义**。用于在多场景冲突消解时（例如同一个 `download.v` 既绑定了正常下载又绑定了下载失败），注入大模型（LLM）提示词中，辅助模型判断当前日志行究竟属于正常流程还是异常报错。
+* **`is_lexical` (`true`)**：**词元触发模式开关**。标识该场景必须由 `lex_units` 列表中的具体词汇显式触发，避免无触发词的抽象框架在日志解析时被全量扫描，降低计算开销。
+* **`status` (`"verified"`)**：**规则生命周期门禁**。用于解析引擎启动时的加载过滤，确保只有经过校验的 `verified` 场景才会在线上生效，隔离草稿（`draft`）或已废弃（`deprecated`）的规则。
+
+## 二、 语义槽位契约字段（`frame_elements`）
+* **`frame_elements`**：**结构化信息抽取的 Schema 契约**。与链接层 `allowed_fes` 形成一对一映射，规定了该场景下允许提取的全部语义角色。
+* **`frame_elements[].name`**：**标准化槽位属性名**（如 `Source`、`Theme`、`Count`、`Target_resource`、`Error_reason`）。直接对应下游故障诊断数据库字段及链接层 `labels[].fe` 的取值范围。
+* **`frame_elements[].definition`**：**槽位抽取说明**。在构建大模型 Prompt 或编写正则捕获组时，作为字段语义边界的解释文档，防止模型混淆相似槽位（例如区分 `Source` 仓库源与 `Target_resource` 具体失败资源）。
+* **`frame_elements[].is_core` (`true`/`false`)**：**事件完整性判定与置信度权重**。
+  * **`true`（核心槽位）**：构成该场景不可或缺的要素（如 `Download_failure` 必须明确 `Target_resource` 和 `Error_reason`）。若正则或模型未提取出核心槽位，系统可降低该条解析结果的置信度或触发二次补抓。
+  * **`false`（外围/非核心槽位）**：补充修饰信息（如 `File_download` 中的 `Count` 数量），日志中未出现时不影响事件成立。
+
+## 三、 双向路由与推理边字段
+* **`lex_units` (`["download.v"]`)**：**正向词元索引数组**。与链接层文件的主键 `name` 严格对应，实现“场景 → 词元”的正向导航（与链接层 `bound_frames` 的“词元 → 场景”形成双向闭环）。
+* **`relations`**：**跨场景知识图谱推理边**。定义当前场景与其他场景之间的时序或因果逻辑，支撑整份构建日志的根因分析（RCA）。
+  * **`relation_type`**：语义关系类型（如 `Precedes` 时序先导、`Is Causative of` 因果驱动）。
+  * **`target_frame`**：指向关联场景的 `frame_name` 外键。
+  * **`note`**：推理逻辑业务注释，用于生成最终故障诊断报告中的根因解释链路。
+
+---
+
+### 链接层:
+```
+{
+  "name": "download.v",
+  "pos": "V",
+  "definition": "从远程源获取文件、依赖包或构建产物的动作，涵盖正常下载流程与下载异常场景。",
+  "bound_frames": [
+    {
+      "frame_name": "File_download",
+      "allowed_fes": ["Source", "Theme", "Count"]
+    },
+    {
+      "frame_name": "Download_failure",
+      "allowed_fes": ["Target_resource", "Error_reason", "Source"]
+    }
+  ],
+  "valences": [
+    {
+      "frame_name": "File_download",
+      "total_annotated": 2,
+      "fe_realizations": {
+        "Source": [
+          {
+            "pattern": "from (?P<Source>\\S+)",
+            "syntax_type": "PP[from]",
+            "count": 1,
+            "anno_ids": ["anno_001"]
+          }
+        ],
+        "Theme": [
+          {
+            "pattern": "download (?P<Theme>\\w+),",
+            "syntax_type": "NP_Obj",
+            "count": 1,
+            "anno_ids": ["anno_002"]
+          }
+        ],
+        "Count": [
+          {
+            "pattern": "size: (?P<Count><NUM>|\\d+)",
+            "syntax_type": "KV_Pair",
+            "count": 1,
+            "anno_ids": ["anno_002"]
+          }
+        ]
+      }
+    },
+    {
+      "frame_name": "Download_failure",
+      "total_annotated": 1,
+      "fe_realizations": {
+        "Target_resource": [
+          {
+            "pattern": "download (?P<Target_resource>\\S+):",
+            "syntax_type": "NP_Obj",
+            "count": 1,
+            "anno_ids": ["anno_003"]
+          }
+        ],
+        "Error_reason": [
+          {
+            "pattern": ": (?P<Error_reason>.+)$",
+            "syntax_type": "Colon_Clause",
+            "count": 1,
+            "anno_ids": ["anno_003"]
+          }
+        ]
+      }
+    }
+  ],
+  "annotations": [
+    {
+      "anno_id": "anno_001",
+      "source_info_id": "info_3709839d757f4966",
+      "frame_name": "File_download",
+      "text": "Downloading from <URL>",
+      "labels": [
+        {"target": "Downloading", "lu": "download.v"},
+        {"frame": "File_download", "fe": "Source", "span": "<URL>"}
+      ]
+    },
+    {
+      "anno_id": "anno_002",
+      "source_info_id": "info_3709839d757f4966",
+      "frame_name": "File_download",
+      "text": "Start to download files, artifact list size: <NUM>",
+      "labels": [
+        {"target": "download", "lu": "download.v"},
+        {"frame": "File_download", "fe": "Theme", "span": "files"},
+        {"frame": "File_download", "fe": "Count", "span": "<NUM>"}
+      ]
+    },
+    {
+      "anno_id": "anno_003",
+      "source_info_id": "info_998123aabbccdde0",
+      "frame_name": "Download_failure",
+      "text": "Failed to download <URL>: connection refused",
+      "labels": [
+        {"target": "download", "lu": "download.v"},
+        {"frame": "Download_failure", "fe": "Target_resource", "span": "<URL>"},
+        {"frame": "Download_failure", "fe": "Error_reason", "span": "connection refused"}
+      ]
+    }
+  ]
+}
+```
+#### 字段工程作用说明
+
+## 1. 顶层元信息字段（Metadata）
+* **`name` (`"download.v"`)**：**全局词元唯一主键与文件名索引**。用于倒排索引匹配（当日志出现该词根时快速定位本文件），同时作为跨文件引用的外键 ID。
+* **`pos` (`"V"`)**：**词性消歧约束**。用于前置 NLP 流水线（如 spaCy/词性标注器）过滤同名异义词（区分动词 `download` 与名词 `download`），降低误触发率。
+* **`definition` (`"从远程源获取..."`)**：**语义边界说明书**。在调用大模型（LLM）进行零样本/少样本语义抽取或歧义消解时，直接注入 System Prompt 作为判定该词元是否命中的语义依据。
+
+## 2. 框架路由与约束字段（`bound_frames`）
+* **`bound_frames`**：**多框架分发路由表**。解决单触发词对应多业务场景的问题，限定扫描到该词时只需加载列表内的候选框架，避免全库遍历。
+* **`bound_frames[].frame_name`**：**目标框架外键**。指向 `frames/<frame_name>.json` 定义文件，建立词元层与框架本体层的关联。
+* **`bound_frames[].allowed_fes`**：**合法槽位校验白名单（Schema Guardrail）**。用于后处理校验器（Validator）——无论正则还是大模型提取出结果，只要 `fe` 不在此列表中即判定为幻觉或提取越界并拦截。
+
+## 3. 配价统计与规则特征索引（`valences`）
+* **`valences`**：**按框架分组的特征提取引擎配置库**。将历史语料规律沉淀为可执行的匹配优先级与句法线索。
+* **`valences[].frame_name`**：**配价所属框架命名空间**。确保不同框架下的同名槽位（如两个框架都有 `Source`）使用各自独立的匹配规则，互不干扰。
+* **`valences[].total_annotated`**：**框架先验概率分母**。记录该词元在各框架下的历史总命中数，用于计算多框架冲突时的先验概率权重（例如 `File_download` 占 2/3，优先匹配）。
+* **`valences[].fe_realizations`**：**按槽位聚合的倒排特征字典**。回答“如何从句子里抓出特定 `FE`”，支持针对单个缺失槽位进行定向正则补抓。
+* **`fe_realizations.<FE>[].pattern`**：**可执行命名捕获组正则**。线上解析流水线的第一道防线（毫秒级提取），利用 `(?P<FE>...)` 语法实现匹配即结构化赋值，减少大模型算力消耗。
+* **`fe_realizations.<FE>[].syntax_type`**：**句法结构分类标签**。不参与正则执行，主要用于规则聚合统计（防止重复添加同质正则）以及作为结构化线索提示大模型（如提示模型关注冒号从句或介词短语）。
+* **`fe_realizations.<FE>[].count`**：**规则命中频次与调度权重**。用于引擎运行时的规则排序——优先执行高频 `pattern` 以提升整体吞吐量，同时辅助定期清理长期为 0 的僵尸规则。
+* **`fe_realizations.<FE>[].anno_ids`**：**双向溯源证据指针数组**。建立“抽象规则”到“具体样本”的映射，便于规则调优时一键调取所有触发该正则的历史日志，或动态抽取 Few-Shot 示例。
+
+## 4. 实例标注与语料证据池（`annotations`）
+* **`annotations`**：**真值标注实例库（Ground Truth）**。既是 `valences` 统计的数据源，也是模型微调（SFT）与动态少样本检索（Dynamic Few-Shot）的语料池。
+* **`annotations[].anno_id`**：**单条标注记录的局部唯一主键**。被上方 `valences` 中的 `anno_ids` 引用，也是构建跨日志行因果关系图谱（如 `anno_001` 导致 `anno_002`）的节点 ID。
+* **`annotations[].source_info_id`**：**原始日志源外键**。指向原始日志文件/构建任务记录，实现从语义抽取结果到原始构建上下文的端到端溯源。
+* **`annotations[].frame_name`**：**该日志句实际归属的事件框架**。标明在当前具体语境下，该词元最终激活的是哪一个候选框架。
+* **`annotations[].text`**：**标准化日志模板文本**。保留脱敏/泛化占位符（如 `<URL>`、`<NUM>`）后的原句，用于文本相似度检索（RAG）与训练语料输入。
+* **`annotations[].labels`**：**结构化语义角色序列**。将非结构化文本转化为机器可读的键值三元组，直接对应下游数据库入库字段或 NER/SRL 模型训练标签。
+* **`labels[].target` & `labels[].lu`**：**触发词锚点对**。`target` 记录句中实际出现的词形变体（如 `Downloading`），`lu` 归一化映射回标准词元（`download.v`），解决时态与词形变化带来的匹配碎片化。
+* **`labels[].frame` & `labels[].fe`**：**带命名空间的槽位标签**。显式声明该文本片段所属框架及语义角色，支持单句同时触发多框架槽位时的无歧义解析。
+* **`labels[].span`**：**槽位抽取结果值**。记录从原句中切分出的具体参数或错误信息，是下游故障诊断规则引擎和根因分析（RCA）的直接输入变量。
+
+
+### 实例层
+> 形态一：阶段一初始落地态（status: "draft"）
+```
+{"anno_id": "inst_0001", "text": "Downloading from <*> <URL>", "freq": 220, "lu": null, "frame_name": null, "status": "draft", "labels": []}
+{"anno_id": "inst_0002", "text": "Linking <*> shared library <*>", "freq": 67, "lu": null, "frame_name": null, "status": "draft", "labels": []}
+{"anno_id": "inst_0003", "text": "patching file <*>", "freq": 447, "lu": null, "frame_name": null, "status": "draft", "labels": []}
+
+```
+
+> 形态二：阶段三回填完全体（status: "verified"）
+```
+{"anno_id": "inst_0001", "text": "Downloading from <*> <URL>", "freq": 220, "lu": "download.v", "frame_name": "File_download", "status": "verified", "labels": [{"target": "Downloading", "lu": "download.v"}, {"frame": "File_download", "fe": "Source", "span": "<URL>"}]}
+{"anno_id": "inst_0002", "text": "Linking <*> shared library <*>", "freq": 67, "lu": "link.v", "frame_name": "Code_linking", "status": "verified", "labels": [{"target": "Linking", "lu": "link.v"}, {"frame": "Code_linking", "fe": "Artifact", "span": "<*>"}]}
+{"anno_id": "inst_0003", "text": "patching file <*>", "freq": 447, "lu": "patch.v", "frame_name": "Code_patching", "status": "verified", "labels": [{"target": "patching", "lu": "patch.v"}, {"frame": "Code_patching", "fe": "Target_file", "span": "<*>"}]}
+
+```
+#### 实例层（instances/<source_info_id>.jsonl）字段工程作用说明
+```
+## 0. 文件级自标识与结构约束（File-Level Identity）
+* **文件名自标识（`<source_info_id>.jsonl`，如 `info_3709839d757f4966.jsonl`）**：**批次/语料源全局唯一自标识**。直接复用文件名称作为该批次清洗语料的唯一外键（不再在文件内每行重复冗余写入 `source_info_id` 字段），与场景层 `frames/<frame_name>.json` 的 `source_info_ids` 数组形成双向溯源闭环。
+* **文件物理形态（JSON Lines）**：单份 `.jsonl` 文件代表一个完整的清洗语料批次集合，内部包含多个独立的 `anno_id` 记录（每行一个合法的紧凑 JSON 对象），支持流式逐行读取（Zero-Memory-Overhead）与原子级状态回填。
+
+## 1. 核心标识与语料载体字段（单行记录内）
+* **`anno_id` (`"inst_0001"`)**：**实例层原子记录全局唯一主键**。在同一份 `<source_info_id>.jsonl` 内每行拥有独立的 `anno_id`，用于被链接层（`lex_units/<lu>.json`）中 `valences` 的 `anno_ids` 数组反向引用，建立“抽象正则特征”到“具体清洗语料”的双向指针。
+* **`text` (`"Downloading from <*> <URL>"`)**：**标准化清洗语料文本（对齐 FrameNet 原生 `<text>` 规范）**。存储经过降噪、变量泛化后的高纯度日志信息单元，作为链接层正则匹配、AI 自主语义建模及下游 RAG 检索的直接文本载体（也可按团队规范命名为 `information`）。
+* **`freq` (`220`)**：**批次内聚合出现频次**。记录该清洗模板在当前原始语料源中的累计出现次数，用于评估事件重要程度（区分高频主干流程与低频长尾异常），并作为自动化建模阶段的样本抽样权重。
+
+## 2. 跨层咬合外键字段
+* **`lu` (`"download.v"` / `null`)**：**链接层词元外键**。阶段一（`status: "draft"`）落盘时为 `null`；在阶段三回填匹配到触发词后填入标准词元主键，指向 `lex_units/<lu>.json`。
+* **`frame_name` (`"File_download"` / `null`)**：**场景层框架外键**。阶段一（`status: "draft"`）落盘时为 `null`；在阶段三回填完成场景路由后填入标准框架名，指向 `frames/<frame_name>.json`，支撑下游知识图谱构建与根因推理。
+
+## 3. 全自动状态机与结构化抽取结果字段
+* **`status` (`"draft"` / `"verified"`)**：**全自动流水线生命周期状态机**。
+  * **`"draft"`（阶段一初始落地态）**：表示刚完成模板清洗与聚类、尚未完成语义绑定的草稿状态，作为阶段二 AI 全自动语义建模的输入样本池与阶段三回填脚本的待处理队列标记。
+  * **`"verified"`（阶段三回填完全体）**：表示已完成场景路由、槽位抽取及 Schema 校验的正式归档状态，供下游 AI 诊断与推理引擎直接消费。
+* **`labels`**：**语义角色切分结果序列（与链接层 `annotations[].labels` 结构 100% 同构）**。阶段一为空数组 `[]`；阶段三回填后填入 `target`/`lu` 触发词锚点及带 `frame` 命名空间的 `fe`/`span` 槽位键值对，直接作为结构化故障诊断特征与模型微调（SFT）标签。
+
+```
+---
+
+### 四阶段演进流程
+```
+【阶段一：自底向上清洗（冷启动）】
+原始日志 ──(Drain聚类)──> 文件一 ──> 落地【实例层初始态 (status: "draft")】
+              │
+              └──(词元挖掘)──> 文件二（候选词元表）
+
+【阶段二：AI 语义建模】
+AI Agent 读取文件二 + draft 实例 ──> 自动生成【场景层 frames/*.json】与【链接层 lex_units/*.json】 ──> JSON Schema 自动校验门禁
+
+【阶段三：自动化语义回填（Backfill）】
+加载校验通过的 frames & lex_units ──> 匹配实例层 draft 记录 ──> 填充 lu / frame_name / labels ──> 翻转为【最终态 (status: "verified")】
+
+【阶段四：稳态增量运行】
+新清洗语料进入 ──> 命中规则直接输出 verified 实例；未命中的新 draft 实例累积到阈值后，自动触发阶段二重新建模
+
+```
+---
+
+### 异构原始数据源处理
+```
+【异构原始数据源】
+  ├── 1. 运行/构建日志 (.log, .out)
+  │     ├── Stage 1 (LogDistillHandler): Drain3 模板聚类 + 频次统计 ──▶ 泛化模板 (freq=220)
+  │     └── Stage 2 (LogLUMiner): 频次加权 + 依存句法提取 ──▶ candidate_lus
+  │
+  ├── 2. 技术文档 / SOP / Issue (.md, .rst, .txt)
+  │     ├── Stage 1 (DocSentenceDistiller): 剔除代码块/表格噪声 + 按标题/因果句切分为单句 + 位置赋权
+  │     └── Stage 2 (DocLUMiner): 标题动作词 + 条件/异常句谓词提取 ──▶ candidate_lus
+  │
+  ├── 3. 源代码与构建脚本 (.py, .sh, .go, .java)
+  │     ├── Stage 1 (CodeEventDistiller): AST/正则提取异常类、函数签名、logger/raise 字符串字面量
+  │     └── Stage 2 (CodeLUMiner): 异常名转事件名词 + 动词前缀/日志字面量句法分析 ──▶ candidate_lus
+  │
+  └── 4. 结构化配置与错误码表 (.json, .yaml, .csv)
+        ├── Stage 1 (ConfigEventDistiller): 扁平化提取 code / error / description 键值对
+        └── Stage 2 (ConfigLUMiner): 错误码直接映射为 Event_Noun + 描述句提取 ──▶ candidate_lus
+                                                                           │
+                                                                           ▼
+                                                        统一合并输出：candidate_lus.json
+
+```
+---
+
 ## 0. 认知备忘（Why）
 
 ### 0.1 为什么用框架语义学替代现有知识结构：五条理由逐条判定
