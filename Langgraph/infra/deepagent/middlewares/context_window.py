@@ -33,6 +33,10 @@ ROUND_BOX_VAR: contextvars.ContextVar[Optional[List[int]]] = contextvars.Context
 ROUND_BUDGET_VAR: contextvars.ContextVar[Optional[int]] = contextvars.ContextVar(
     "deepagent_round_budget", default=None
 )
+# D14 相位 2 动态上下文体积预算：由 DeepAgentWorkerRunner.apply_budget() 注入，优先于构造期静态档位
+CONTEXT_BYTES_BUDGET_VAR: contextvars.ContextVar[Optional[int]] = contextvars.ContextVar(
+    "deepagent_context_bytes_budget", default=None
+)
 # 控制论闭环事件在协程级流转：严禁把事件状态挂到 self 上（中间件实例会被多任务并发共享）
 LAST_EVENT_VAR: contextvars.ContextVar[Optional[ReducedEventSnapshot]] = contextvars.ContextVar(
     "deepagent_last_event", default=None
@@ -51,9 +55,10 @@ CONSOLIDATION_LIMIT_FACTOR = 0.75
 
 class DeepAgentContextWindowMiddleware(AgentMiddleware):
     """内层执行级上下文窗口与两段式轮次预算熔断中间件"""
-    def __init__(self, *, worker_name: str, keep_recent: int = 12, tool_msg_threshold: int = 500,
+
+    def __init__(self, *, worker_name: str, keep_recent: int = 12, tool_msg_threshold: int = 4096,
                  enable_nudge: bool = True, max_rounds: Optional[int] = None,
-                 disable_subagents: bool = False, max_context_bytes: int = 32768,
+                 disable_subagents: bool = False, max_context_bytes: int = 196608,
                  baseline_ttl_seconds: Optional[Dict[str, int]] = None) -> None:
         super().__init__()
         self._worker_name, self._keep_recent = worker_name, keep_recent
@@ -64,21 +69,29 @@ class DeepAgentContextWindowMiddleware(AgentMiddleware):
         self._governor = BaseGovernorActivity(
             motive=OperationalMotive.SUSTAIN_DYNAMIC_BALANCE, ttl_by_risk=baseline_ttl_seconds,
         )
+
+    def _effective_base_bytes(self) -> int:
+        dynamic_bytes = CONTEXT_BYTES_BUDGET_VAR.get()
+        return int(self._max_context_bytes if dynamic_bytes is None else dynamic_bytes)
+
     def _phase_limit_bytes(self, current_round: int, max_rounds: Optional[int]) -> int:
         """按轮次相位动态调整控熵字节阈值（探索期放宽、收口期收紧）"""
+        base_bytes = self._effective_base_bytes()
         if not max_rounds or max_rounds <= 0:
-            return int(self._max_context_bytes)
+            return base_bytes
         ratio = float(current_round) / float(max_rounds)
         if ratio < EXPLORATION_PHASE_RATIO:
-            return int(self._max_context_bytes * EXPLORATION_LIMIT_FACTOR)
+            return int(base_bytes * EXPLORATION_LIMIT_FACTOR)
         factor = 1.0 if ratio < CONSOLIDATION_PHASE_RATIO else CONSOLIDATION_LIMIT_FACTOR
-        return int(self._max_context_bytes * factor)
+        return int(base_bytes * factor)
+
     @staticmethod
     def _strip_stale_baselines(messages: Sequence[BaseMessage]) -> List[BaseMessage]:
         """清除历史轮次遗留的基线快照，防止每轮重复堆积"""
         return [msg for msg in messages
                 if not (isinstance(msg, HumanMessage) and str(getattr(msg, "content", "") or "")
                         .startswith(BASELINE_SNAPSHOT_PREFIX))]
+
     def _render_baseline_message(self, event: ReducedEventSnapshot, *, current_round: int,
                                  collapsed_count: int) -> HumanMessage:
         payload = {"round": current_round, "collapsed_messages": collapsed_count,
@@ -92,6 +105,7 @@ class DeepAgentContextWindowMiddleware(AgentMiddleware):
             f"以下为已核验的结构化印记（禁止重复读取已列明文件）："
             f"{json.dumps(payload, ensure_ascii=False)}"
         ))
+
     @staticmethod
     def _record_context_stats(total_bytes: int, folded: int) -> None:
         """累加控熵遥测：峰值取历史最大装配体积，折叠数按次累加（未注入时静默跳过）"""
@@ -100,6 +114,7 @@ class DeepAgentContextWindowMiddleware(AgentMiddleware):
             return
         stats[0] = max(stats[0], total_bytes)
         stats[1] += folded
+
     @dimension_stripping_phase(wrap_snapshot=False)
     def _culminate_context(self, process: CognitiveProcessSnapshot,
                            imprint: Dict[str, Any]) -> ReducedEventSnapshot:
@@ -107,6 +122,7 @@ class DeepAgentContextWindowMiddleware(AgentMiddleware):
         return self._governor.strip_dimension(process=process, trigger=CulminationTrigger.TARGET_ACHIEVED,
                                               resultant_state="compacted", imprint_override=dict(imprint),
                                               spatial_span=[self._worker_name])
+
     def _govern_context(self, messages: Sequence[BaseMessage], *, current_round: int,
                         max_rounds: Optional[int]) -> List[BaseMessage]:
         """Pre-call 控熵：基础折叠 -> 去重旧快照 -> 体积核算 -> 超阈值时剪切为事件快照"""
@@ -138,6 +154,7 @@ class DeepAgentContextWindowMiddleware(AgentMiddleware):
         self._record_context_stats(total_bytes, len(middle))
         return [*head, self._render_baseline_message(
             event, current_round=current_round, collapsed_count=len(middle)), *tail]
+
     @staticmethod
     def _extract_last_ai_message(response: ModelResponse) -> Optional[AIMessage]:
         for attr in ("messages", "result"):
@@ -145,6 +162,7 @@ class DeepAgentContextWindowMiddleware(AgentMiddleware):
             if isinstance(seq, Sequence) and seq and isinstance(seq[-1], AIMessage):
                 return seq[-1]
         return response if isinstance(response, AIMessage) else None
+
     async def awrap_model_call(self, request: ModelRequest,
                                handler: Callable[[ModelRequest], Awaitable[ModelResponse]]
                                ) -> ModelResponse:
