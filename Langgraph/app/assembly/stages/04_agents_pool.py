@@ -17,6 +17,7 @@ def assemble_agents_and_pool(ctx: AssemblyContext) -> None:
     sys_cfg = ctx.sys_cfg
     kn_cfg = sys_cfg.internal_knowledge
     adapters = ctx.services["adapters"]
+    worker_budget = sys_cfg.execution_budget.worker.spec_overrides()
 
     # 1. 初始化基础设施层通用子代理池（配置收口在 infra/deepagent/default_workers.json）
     deep_agent_pool = DeepAgentPool.from_config(
@@ -26,7 +27,7 @@ def assemble_agents_and_pool(ctx: AssemblyContext) -> None:
         exception_mapper=ctx.services.get("exception_mapper"),
         workspace_root=sys_cfg.agent_workspace.workspace_root,
         overrides=getattr(sys_cfg, "deep_workers_override", None),
-        base_overrides=sys_cfg.execution_budget.worker.spec_overrides(),
+        base_overrides=worker_budget,
         max_pool_concurrency=8,
     )
 
@@ -45,6 +46,8 @@ def assemble_agents_and_pool(ctx: AssemblyContext) -> None:
         "exception_mapper": ctx.services.get("exception_mapper"),
         "workspace_root": sys_cfg.agent_workspace.workspace_root,
         "deep_agent_pool": deep_agent_pool,
+        "worker_overrides": worker_budget,
+        "worker_budget_cfg": sys_cfg.execution_budget.worker,
     }
 
     for agent_id, spec in AgentPluginCatalog.all_specs().items():
