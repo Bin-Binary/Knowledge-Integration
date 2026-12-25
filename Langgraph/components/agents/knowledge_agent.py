@@ -101,7 +101,7 @@ _KNOWLEDGE_SYSTEM_PROMPT = """你是框架语义知识底座管理专家，遵�
     agent_id="knowledge_agent",
     description="知识底座全生命周期管理代理：支持框架语义知识库的种子初始化、激活、查询、建框、更新、删除与运维",
     plannable=True,
-    default_llm_role="executor",
+    default_llm_role="knowledge",  # 改用专用的 knowledge profile (max_tokens=8192)
 )
 class KnowledgeAgent:
     """知识底座 Agent：封装 DeepAgentWorkerRunner 并注入知识工具集。"""
@@ -110,16 +110,27 @@ class KnowledgeAgent:
         self,
         llm_client: Any,
         tool_registry: Optional[ToolRegistryProtocol] = None,
+        worker_overrides: Optional[dict[str, Any]] = None,  # 接收装配层透传的 worker 预算规格
     ) -> None:
+        spec_kwargs: dict[str, Any] = {
+            "worker_name": "knowledge_agent",
+            "system_prompt": _KNOWLEDGE_SYSTEM_PROMPT,
+            "backend_profile": "ephemeral",
+            "enable_shell": False,
+            "enable_telemetry": True,
+            "enable_in_task_compaction": True,
+            "max_rounds": 24,
+            "recursion_limit": 160,
+            "tool_msg_threshold": 4096,
+            "max_context_bytes": 196608,
+        }
+        if worker_overrides:
+            for k, v in worker_overrides.items():
+                if k in DeepWorkerSpec.model_fields and k != "worker_name":
+                    spec_kwargs[k] = v
+
         self._runner = DeepAgentWorkerRunner(
-            DeepWorkerSpec(
-                worker_name="knowledge_agent",
-                system_prompt=_KNOWLEDGE_SYSTEM_PROMPT,
-                backend_profile="ephemeral",
-                enable_shell=False,
-                enable_telemetry=True,
-                enable_in_task_compaction=True,
-            ),
+            DeepWorkerSpec(**spec_kwargs),
             llm_client=llm_client,
             tool_registry=tool_registry,
         )
@@ -128,8 +139,16 @@ class KnowledgeAgent:
     def agent_id(self) -> str:
         return "knowledge_agent"
 
-    def apply_budget(self, *, max_rounds: Optional[int] = None) -> None:
-        self._runner.apply_budget(max_rounds=max_rounds)
+    def apply_budget(
+        self,
+        *,
+        max_rounds: Optional[int] = None,
+        max_context_bytes: Optional[int] = None,
+    ) -> None:
+        self._runner.apply_budget(
+            max_rounds=max_rounds,
+            max_context_bytes=max_context_bytes,
+        )
 
     async def run(self, context: RouteContext, decision: RouteDecision) -> AgentResponse:
         return await self._runner.run(context)
