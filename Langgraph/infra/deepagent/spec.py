@@ -94,14 +94,14 @@ class DeepWorkerSpec(BaseModel):
     internal_subagents: Tuple[Dict[str, Any], ...] = ()
     local_interrupt_on: Dict[str, Any] = Field(default_factory=dict)
     enable_telemetry: bool = True
-    max_rounds: int = 10
-    recursion_limit: int = 120
+    max_rounds: int = 24                  # 原为 10，对齐主配置 worker.max_rounds
+    recursion_limit: int = 160            # 原为 120，对齐主配置 worker.recursion_limit
     recursion_per_round: int = 4
     enable_in_task_compaction: bool = True
     in_task_keep_recent: int = 12
-    tool_msg_threshold: int = 500
-    max_context_bytes: int = 32768
-    max_read_file_chars: int = 6000
+    tool_msg_threshold: int = 4096        # 原为 500（极易导致 inspect 结果被提前折叠），对齐主配置 4096
+    max_context_bytes: int = 196608       # 原为 32768，对齐主配置 196608
+    max_read_file_chars: int = 8000       # 原为 6000
     max_parallel_reads: int = 4
     enable_read_cache: bool = True
     baseline_ttl_seconds: Dict[str, int] = Field(
