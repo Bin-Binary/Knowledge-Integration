@@ -72,22 +72,31 @@
       "max_parallel_reads": 4
     },
     {
-      "task_type": "knowledge_ops",
+      "task_type": "knowledge_frame",
       "complexity": "low",
-      "max_worker_rounds": 20,
-      "max_step_relays": 3,
-      "max_replans": 2,
-      "max_concurrency": 4,
-      "max_context_bytes": 131072
-    },
-    {
-      "task_type": "knowledge_ops",
-      "complexity": "medium",
-      "max_worker_rounds": 24,
+      "max_worker_rounds": 28,
       "max_step_relays": 3,
       "max_replans": 2,
       "max_concurrency": 4,
       "max_context_bytes": 196608
+    },
+    {
+      "task_type": "knowledge_frame",
+      "complexity": "medium",
+      "max_worker_rounds": 32,
+      "max_step_relays": 3,
+      "max_replans": 3,
+      "max_concurrency": 4,
+      "max_context_bytes": 262144
+    },
+    {
+      "task_type": "knowledge_frame",
+      "complexity": "high",
+      "max_worker_rounds": 40,
+      "max_step_relays": 4,
+      "max_replans": 3,
+      "max_concurrency": 6,
+      "max_context_bytes": 262144
     }
   ]
 }
