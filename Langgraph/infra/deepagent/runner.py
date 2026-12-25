@@ -26,6 +26,7 @@ from infra.sanitization_pipeline import InputSanitizationPipeline
 from protocols.integration import SkillCatalogProtocol, ToolRegistryProtocol
 from schemas import AgentResponse, AgentStatus, AgentStep, RouteContext
 from infra.deepagent.middlewares.context_window import (
+    CONTEXT_BYTES_BUDGET_VAR,
     CONTEXT_STATS_VAR,
     LAST_EVENT_VAR,
     ROUND_BOX_VAR,
@@ -65,6 +66,7 @@ class DeepAgentWorkerRunner:
         self._extra_tools = tuple(extra_tools)
         self._compiled_graph: Optional[CompiledStateGraph[Any, Any, Any, Any]] = None
         self._budget_max_rounds: Optional[int] = None
+        self._budget_max_context_bytes: Optional[int] = None
         self._compile_lock = asyncio.Lock()
         # 与工具链同源的路径守卫：ephemeral 无宿主机路径语义，返回 None 表示跳过核验
         self._guard: Optional[WorkspacePathGuard] = BackendFactory.create_guard(
@@ -74,14 +76,20 @@ class DeepAgentWorkerRunner:
             extra_rules=spec.extra_path_rules,
         )
 
-    def apply_budget(self, *, max_rounds: Optional[int] = None) -> None:
-        """D14 相位 2 预算能力协议：按计划解析结果覆盖本次执行的轮次上限。
+    def apply_budget(
+        self,
+        *,
+        max_rounds: Optional[int] = None,
+        max_context_bytes: Optional[int] = None,
+    ) -> None:
+        """D14 相位 2 预算能力协议：按计划解析结果覆盖本次执行的轮次与上下文体积上限。
 
-        只覆盖运行期轮次熔断阈值，不改动 DeepWorkerSpec 静态档位；未传值时保持静态档位不变。
+        只覆盖运行期熔断阈值，不改动 DeepWorkerSpec 静态档位；未传值时保持静态档位不变。
         """
-        if max_rounds is None:
-            return
-        self._budget_max_rounds = max(1, int(max_rounds))
+        if max_rounds is not None:
+            self._budget_max_rounds = max(1, int(max_rounds))
+        if max_context_bytes is not None:
+            self._budget_max_context_bytes = max(4096, int(max_context_bytes))
 
     def _effective_recursion_limit(self) -> int:
         """把动态轮次预算折算为递归硬上限，保证软熔断（max_rounds）先于硬递归触发"""
@@ -222,15 +230,20 @@ class DeepAgentWorkerRunner:
         if thread_id:
             run_config["configurable"] = {"thread_id": thread_id}
 
+        round_token = ROUND_BOX_VAR.set([0])
+        context_token = CONTEXT_STATS_VAR.set([0, 0])
+        event_token = LAST_EVENT_VAR.set(None)
+        budget_token = (
+            ROUND_BUDGET_VAR.set(self._budget_max_rounds)
+            if self._budget_max_rounds is not None
+            else None
+        )
+        ctx_bytes_token = (
+            CONTEXT_BYTES_BUDGET_VAR.set(self._budget_max_context_bytes)
+            if self._budget_max_context_bytes is not None
+            else None
+        )
         try:
-            round_token = ROUND_BOX_VAR.set([0])
-            context_token = CONTEXT_STATS_VAR.set([0, 0])
-            event_token = LAST_EVENT_VAR.set(None)
-            budget_token = (
-                ROUND_BUDGET_VAR.set(self._budget_max_rounds)
-                if self._budget_max_rounds is not None
-                else None
-            )
             result_state = await graph.ainvoke(
                 {"messages": input_messages},
                 config=run_config,
@@ -281,8 +294,11 @@ class DeepAgentWorkerRunner:
                 error_message=str(exc),
             )
         finally:
+            if ctx_bytes_token is not None:
+                CONTEXT_BYTES_BUDGET_VAR.reset(ctx_bytes_token)
             if budget_token is not None:
                 ROUND_BUDGET_VAR.reset(budget_token)
             LAST_EVENT_VAR.reset(event_token)
             CONTEXT_STATS_VAR.reset(context_token)
             ROUND_BOX_VAR.reset(round_token)
+
