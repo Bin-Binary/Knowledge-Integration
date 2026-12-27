@@ -1,0 +1,71 @@
+{
+ "frame_name": "Transitive_action",
+ "definition": "This frame characterizes, at a very abstract level, an Agent or Cause affecting a Patient. This frame is inherited by many lower-level frames.",
+ "frame_elements": [
+  {
+   "name": "Agent",
+   "definition": "Agent is the entity that acts on another entity.",
+   "tier": "Core"
+  },
+  {
+   "name": "Patient",
+   "definition": "Patient is the entity that is being acted on and that may but need not undergo a change.",
+   "tier": "Core"
+  },
+  {
+   "name": "Event",
+   "definition": "An Event in which an Agent acts on an entity.",
+   "tier": "Core"
+  },
+  {
+   "name": "Depictive",
+   "definition": "Depictive phrase describing a participant in the event.",
+   "tier": "Extra-Thematic"
+  },
+  {
+   "name": "Result",
+   "definition": "The Result of a transitive action.",
+   "tier": "Extra-Thematic"
+  },
+  {
+   "name": "Means",
+   "definition": "An act performed by an Agent that enables them to act upon the Patient.",
+   "tier": "Peripheral"
+  },
+  {
+   "name": "Manner",
+   "definition": "Any description of the intentional act which is not covered by more specific FEs, including secondary effects (quietly, loudly), and general descriptions comparing events (the same way). In addition, it may indicate salient characteristics of an Agent that also affect the action (presumptuously, coldly, deliberately, eagerly, carefully).",
+   "tier": "Peripheral"
+  },
+  {
+   "name": "Time",
+   "definition": "The Time at which the event takes place.",
+   "tier": "Peripheral"
+  },
+  {
+   "name": "Place",
+   "definition": "The location at which the event takes place.",
+   "tier": "Peripheral"
+  },
+  {
+   "name": "Cause",
+   "definition": "An event which causes the Patient to be affected in some way.",
+   "tier": "Core"
+  }
+ ],
+ "lex_units": [],
+ "relations": [
+  {
+   "relation_type": "Uses",
+   "target_frame": "Objective_influence",
+   "note": null
+  }
+ ],
+ "core_sets": [],
+ "state": "ACTIVE",
+ "schema_version": 1,
+ "golden_anno_ids": [],
+ "source_info_ids": [],
+ "is_seed": true,
+ "updated_tx": 19
+}

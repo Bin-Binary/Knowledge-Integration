@@ -1,0 +1,40 @@
+{
+ "frame_name": "Dynamic_situation_scenario",
+ "definition": "This frame denotes simple Events in which an Entity is in a dynamic situation, usually punctually or continually changing to conform to the situation encoded in the Event_endstate. This frame also covers situations in which there is no significant difference between the pre- and post-states, but the dynamic situation that occurs between them is notably temporally bounded.",
+ "frame_elements": [
+  {
+   "name": "Time",
+   "definition": "When the event occurs.",
+   "tier": "Peripheral"
+  },
+  {
+   "name": "Entity",
+   "definition": "Concrete or abstract entity",
+   "tier": "Core"
+  },
+  {
+   "name": "Explanation",
+   "definition": "The Explanation denotes a proposition from which the main clause (headed by the target) logically follows. This often means that the Explanation causes the target's proposition, but not in all cases.",
+   "tier": "Extra-Thematic"
+  },
+  {
+   "name": "Event",
+   "definition": "Name of the event which occurs.",
+   "tier": "Core"
+  },
+  {
+   "name": "Place",
+   "definition": "Where the event takes place.",
+   "tier": "Peripheral"
+  }
+ ],
+ "lex_units": [],
+ "relations": [],
+ "core_sets": [],
+ "state": "ACTIVE",
+ "schema_version": 1,
+ "golden_anno_ids": [],
+ "source_info_ids": [],
+ "is_seed": true,
+ "updated_tx": 15
+}

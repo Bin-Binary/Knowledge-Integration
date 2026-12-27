@@ -1,0 +1,51 @@
+{
+ "frame_name": "Activity",
+ "definition": "This is an abstract frame for durative activities, in which the Agent enters an ongoing state of the Activity, remains in this state for some Duration of Time, and leaves this state either by finishing or by stopping. The Agent's Activity should be intentional. This frame is intended mostly for the inheritance of common FEs, and to provide the frame structure for the beginning, ongoing, finish, or stop stage of an Activity, each of which constitutes a subframe of this frame. This frame should be compared to the Process frame.",
+ "frame_elements": [
+  {
+   "name": "Activity",
+   "definition": "This FE identifies the Activity in which the Agent is engaged.",
+   "tier": "Core"
+  },
+  {
+   "name": "Duration",
+   "definition": "This FE identifies the amount of Time an Activity takes.",
+   "tier": "Peripheral"
+  },
+  {
+   "name": "Place",
+   "definition": "This FE identifies the Place where the Activity occurs.",
+   "tier": "Peripheral"
+  },
+  {
+   "name": "Time",
+   "definition": "This FE identifies the Time when the Activity occurs.",
+   "tier": "Peripheral"
+  },
+  {
+   "name": "Agent",
+   "definition": "The Agent is engaged in the Activity.",
+   "tier": "Core"
+  },
+  {
+   "name": "Manner",
+   "definition": "Any description of the activity which is not covered by more specific FEs, including secondary effects (quietly, loudly), and general descriptions comparing events (the same way). It may also indicate salient characteristics of an Agent that also affect the action (presumptuously, coldly, deliberately, eagerly, carefully).",
+   "tier": "Peripheral"
+  }
+ ],
+ "lex_units": [],
+ "relations": [
+  {
+   "relation_type": "Uses",
+   "target_frame": "Process",
+   "note": null
+  }
+ ],
+ "core_sets": [],
+ "state": "ACTIVE",
+ "schema_version": 1,
+ "golden_anno_ids": [],
+ "source_info_ids": [],
+ "is_seed": true,
+ "updated_tx": 25
+}

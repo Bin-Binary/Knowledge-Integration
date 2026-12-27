@@ -1,0 +1,71 @@
+{
+ "frame_name": "Event",
+ "definition": "An Event takes place at a Place and Time. 'Big earthquakes only happen along plate boundaries. INI ' 'The party will take place on Sunday in the all-you-can-eat buffet.'",
+ "frame_elements": [
+  {
+   "name": "Event",
+   "definition": "Name of the event which occurs.",
+   "tier": "Core"
+  },
+  {
+   "name": "Place",
+   "definition": "Where the event takes place.",
+   "tier": "Core"
+  },
+  {
+   "name": "Explanation",
+   "definition": "The Explanation for which an event occurs.",
+   "tier": "Extra-Thematic"
+  },
+  {
+   "name": "Time",
+   "definition": "When the event occurs.",
+   "tier": "Core"
+  },
+  {
+   "name": "Duration",
+   "definition": "How long the Event takes place.",
+   "tier": "Extra-Thematic"
+  },
+  {
+   "name": "Manner",
+   "definition": "Any description of the event which is not covered by more specific FEs, including epistemic modification (probably, presumably, mysteriously), force (hard, softly), secondary effects (quietly, loudly), and general descriptions comparing events (the same way).",
+   "tier": "Peripheral"
+  },
+  {
+   "name": "Frequency",
+   "definition": "How often the Event occurs. 'Stuff like this happens every day at 3:00pm.'",
+   "tier": "Extra-Thematic"
+  },
+  {
+   "name": "Timespan",
+   "definition": "The period within which an Event has occurred. 'It was the largest food fight to occur since the time Jimmy's mom packed him extra Sloppy Joes.' 'From 1992 to 2014, my amazing birthday celebration has happened 22 times.'",
+   "tier": "Extra-Thematic"
+  }
+ ],
+ "lex_units": [
+  "happen.v",
+  "occur.v",
+  "take place.v",
+  "transpire.v",
+  "development.n",
+  "event.n",
+  "episode.n",
+  "incident.n",
+  "go on.v"
+ ],
+ "relations": [
+  {
+   "relation_type": "Uses",
+   "target_frame": "Dynamic_situation_scenario",
+   "note": null
+  }
+ ],
+ "core_sets": [],
+ "state": "ACTIVE",
+ "schema_version": 1,
+ "golden_anno_ids": [],
+ "source_info_ids": [],
+ "is_seed": true,
+ "updated_tx": 16
+}

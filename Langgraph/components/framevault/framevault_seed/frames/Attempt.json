@@ -1,0 +1,120 @@
+{
+ "frame_name": "Attempt",
+ "definition": "An Agent attempts to achieve a Goal. The Outcome may also be mentioned explicitly. 'John attempted to climb Mt. Everest.' 'It was another failed attempt to climb Mt. Everest.'",
+ "frame_elements": [
+  {
+   "name": "Agent",
+   "definition": "The Agent makes an attempt to achieve a Goal. 'John attempted to climb Mt. Everest.'",
+   "tier": "Core"
+  },
+  {
+   "name": "Goal",
+   "definition": "The Goal is what the Agent attempts to achieve. 'John attempted to climb Mt. Everest.'",
+   "tier": "Core"
+  },
+  {
+   "name": "Outcome",
+   "definition": "The Outcome is the failure or success of an attempt to achieve a Goal. 'John's third failed attempt began propitiously.'",
+   "tier": "Extra-Thematic"
+  },
+  {
+   "name": "Means",
+   "definition": "This FE identifies the Means by which an attempt occurs.",
+   "tier": "Peripheral"
+  },
+  {
+   "name": "Effort",
+   "definition": "This FE identifies the effort expended in an attempt.",
+   "tier": "Peripheral"
+  },
+  {
+   "name": "Time",
+   "definition": "This FE identifies the Time when the attempt occurs.",
+   "tier": "Peripheral"
+  },
+  {
+   "name": "Depictive",
+   "definition": "The Depictive is a phrase which describes the Agent.",
+   "tier": "Extra-Thematic"
+  },
+  {
+   "name": "Place",
+   "definition": "The place where an attempt is made. 'On the bridge he attempted to put the wig on.'",
+   "tier": "Peripheral"
+  },
+  {
+   "name": "Manner",
+   "definition": "The Manner in which the Agent makes the attempt. 'He made his final attempt secretly.'",
+   "tier": "Peripheral"
+  },
+  {
+   "name": "Duration",
+   "definition": "The time peiod over which the attempts take place.",
+   "tier": "Extra-Thematic"
+  },
+  {
+   "name": "Purpose",
+   "definition": "The reason for which the Agent attempts the Goal.",
+   "tier": "Peripheral"
+  },
+  {
+   "name": "Particular_iteration",
+   "definition": "Expressions marked with this extra-thematic FE modify a non-iterative use of the target, and indicate that it is conceived as embedded within an iterated series of similar events or states. In addition, most expressions of Particular_iteration indicate which instance of the series is being referred to.",
+   "tier": "Extra-Thematic"
+  },
+  {
+   "name": "Circumstances",
+   "definition": "The state of the world (at a particular time and place) which is independent of the the attempt of the Agent to achieve the Goal.",
+   "tier": "Extra-Thematic"
+  },
+  {
+   "name": "Domain",
+   "definition": "The area of work to which the Attempt event belongs. 'This is a market society where paid work is generally valued more than any domestic endeavor.'",
+   "tier": "Extra-Thematic"
+  },
+  {
+   "name": "Condition",
+   "definition": "The conditions under which the the Agent attempts the Goal.",
+   "tier": "Extra-Thematic"
+  },
+  {
+   "name": "Frequency",
+   "definition": "This frame element is defined as the number of times the Attemping event occurs per some unit of time.",
+   "tier": "Extra-Thematic"
+  },
+  {
+   "name": "Explanation",
+   "definition": "The state of affairs that the Agent is responding to in desiring the Goal.",
+   "tier": "Extra-Thematic"
+  }
+ ],
+ "lex_units": [
+  "attempt.n",
+  "attempt.v",
+  "endeavor.v",
+  "endeavor.n",
+  "try.v",
+  "try.n",
+  "effort.n",
+  "go.n",
+  "undertake.v",
+  "stab.n",
+  "shot.n",
+  "quest.n",
+  "push.n"
+ ],
+ "relations": [
+  {
+   "relation_type": "Uses",
+   "target_frame": "Intentionally_act",
+   "note": null
+  }
+ ],
+ "core_sets": [],
+ "state": "ACTIVE",
+ "schema_version": 1,
+ "golden_anno_ids": [],
+ "source_info_ids": [],
+ "is_seed": true,
+ "updated_tx": 22
+}

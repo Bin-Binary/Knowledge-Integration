@@ -1,0 +1,88 @@
+{
+ "frame_name": "Intentionally_affect",
+ "definition": "An Agent causes a Patient to be affected, sometimes by a particular Means or by use of an Instrument. 'A professional dishwasher doesn't do dishes with a rag anymore!'",
+ "frame_elements": [
+  {
+   "name": "Means",
+   "definition": "An intentional action performed by the Agent that accomplishes the action indicated by the target.",
+   "tier": "Peripheral"
+  },
+  {
+   "name": "Event",
+   "definition": "This FE identifies the act that the Agent performs intentionally.",
+   "tier": "Core"
+  },
+  {
+   "name": "Agent",
+   "definition": "The conscious entity, generally a person, that performs the intentional act that affects the Patient.",
+   "tier": "Core"
+  },
+  {
+   "name": "Instrument",
+   "definition": "An entity directed by the Agent that interacts with an Patient to accomplish the action indicated by the target.",
+   "tier": "Extra-Thematic"
+  },
+  {
+   "name": "Place",
+   "definition": "This FE identifies the place where the Agent performs the intentional act.",
+   "tier": "Peripheral"
+  },
+  {
+   "name": "Purpose",
+   "definition": "This FE identifies the purpose for which an Agent intentionally affects a Patient.",
+   "tier": "Peripheral"
+  },
+  {
+   "name": "Time",
+   "definition": "This FE identifies the time when the Agent intentionally affects the Patient.",
+   "tier": "Peripheral"
+  },
+  {
+   "name": "Patient",
+   "definition": "Patient is the entity acted on and that may, but need not, undergo a change. 'A professional dishwasher does dishes one at a time.'",
+   "tier": "Core"
+  },
+  {
+   "name": "Manner",
+   "definition": "Any description of the event which is not covered by more specific FEs, including epistemic modification (probably, presumably, mysteriously), force (hard, softly), secondary effects (quietly, loudly), and general descriptions comparing events (the same way). It may also indicate salient characteristics of an Agent that also affect the action (presumptuously, coldly, deliberately, eagerly, carefully).",
+   "tier": "Peripheral"
+  },
+  {
+   "name": "Explanation",
+   "definition": "A state of affairs that the Agent is responding to in performing the action.",
+   "tier": "Extra-Thematic"
+  },
+  {
+   "name": "Degree",
+   "definition": "The extent to which the Patient is affected by the Event.",
+   "tier": "Extra-Thematic"
+  },
+  {
+   "name": "Event_description",
+   "definition": "This FE describes the event.",
+   "tier": "Extra-Thematic"
+  }
+ ],
+ "lex_units": [
+  "do.v"
+ ],
+ "relations": [
+  {
+   "relation_type": "Uses",
+   "target_frame": "Intentionally_act",
+   "note": null
+  },
+  {
+   "relation_type": "Uses",
+   "target_frame": "Transitive_action",
+   "note": null
+  }
+ ],
+ "core_sets": [],
+ "state": "ACTIVE",
+ "schema_version": 1,
+ "golden_anno_ids": [],
+ "source_info_ids": [],
+ "is_seed": true,
+ "updated_tx": 20
+}

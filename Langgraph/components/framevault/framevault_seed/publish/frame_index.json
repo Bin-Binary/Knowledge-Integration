@@ -1,0 +1,184 @@
+[
+ {
+  "frame_name": "Abandonment",
+  "definition": "An Agent leaves behind a Theme effectively rendering it no longer within their control or of the normal security as one's property. 'Carolyn abandoned her car and jumped on a red double decker bus.' 'Perhaps he left the key in the ignition' 'Abandonment of a child is considered to be a serious crime in many jurisdictions.' There are also metaphorically used examples: 'She left her old ways behind .'",
+  "is_lexical": true,
+  "state": "ACTIVE",
+  "schema_version": 1,
+  "lex_units": [
+   "abandon.v",
+   "leave.v",
+   "abandonment.n",
+   "abandoned.a",
+   "forget.v"
+  ]
+ },
+ {
+  "frame_name": "Activity",
+  "definition": "This is an abstract frame for durative activities, in which the Agent enters an ongoing state of the Activity, remains in this state for some Duration of Time, and leaves this state either by finishing or by stopping. The Agent's Activity should be intentional. This frame is intended mostly for the inheritance of common FEs, and to provide the frame structure for the beginning, ongoing, finish, or stop stage of an Activity, each of which constitutes a subframe of this frame. This frame should be compared to the Process frame.",
+  "is_lexical": false,
+  "state": "ACTIVE",
+  "schema_version": 1,
+  "lex_units": []
+ },
+ {
+  "frame_name": "Activity_start",
+  "definition": "An Agent initiates the beginning of an ongoing Activity in which he will be continuously involved. '' 'At the same time, city-states began to grow in influence on the southern Greek mainland.' 'Naturally, I started crying to get out of work.'",
+  "is_lexical": true,
+  "state": "ACTIVE",
+  "schema_version": 1,
+  "lex_units": [
+   "start.v",
+   "begin.v",
+   "take up.v",
+   "beginner.n",
+   "neophyte.n",
+   "enter.v",
+   "swing (into).v",
+   "initiate.v",
+   "commence.v",
+   "launch (into).v",
+   "strike up.v",
+   "open.v",
+   "set about.v",
+   "get started.v"
+  ]
+ },
+ {
+  "frame_name": "Attempt",
+  "definition": "An Agent attempts to achieve a Goal. The Outcome may also be mentioned explicitly. 'John attempted to climb Mt. Everest.' 'It was another failed attempt to climb Mt. Everest.'",
+  "is_lexical": true,
+  "state": "ACTIVE",
+  "schema_version": 1,
+  "lex_units": [
+   "attempt.n",
+   "attempt.v",
+   "endeavor.v",
+   "endeavor.n",
+   "try.v",
+   "try.n",
+   "effort.n",
+   "go.n",
+   "undertake.v",
+   "stab.n",
+   "shot.n",
+   "quest.n",
+   "push.n"
+  ]
+ },
+ {
+  "frame_name": "Dynamic_situation_scenario",
+  "definition": "This frame denotes simple Events in which an Entity is in a dynamic situation, usually punctually or continually changing to conform to the situation encoded in the Event_endstate. This frame also covers situations in which there is no significant difference between the pre- and post-states, but the dynamic situation that occurs between them is notably temporally bounded.",
+  "is_lexical": false,
+  "state": "ACTIVE",
+  "schema_version": 1,
+  "lex_units": []
+ },
+ {
+  "frame_name": "Event",
+  "definition": "An Event takes place at a Place and Time. 'Big earthquakes only happen along plate boundaries. INI ' 'The party will take place on Sunday in the all-you-can-eat buffet.'",
+  "is_lexical": true,
+  "state": "ACTIVE",
+  "schema_version": 1,
+  "lex_units": [
+   "happen.v",
+   "occur.v",
+   "take place.v",
+   "transpire.v",
+   "development.n",
+   "event.n",
+   "episode.n",
+   "incident.n",
+   "go on.v"
+  ]
+ },
+ {
+  "frame_name": "Intentionally_act",
+  "definition": "This is an abstract frame for acts performed by sentient beings. It exists mostly for FE inheritance. 'I carried out the deed easily .'",
+  "is_lexical": true,
+  "state": "ACTIVE",
+  "schema_version": 1,
+  "lex_units": [
+   "action.n",
+   "do.v",
+   "step.n",
+   "act.v",
+   "doing.n",
+   "activity.n",
+   "perform.v",
+   "carry out.v",
+   "conduct.v",
+   "execute.v",
+   "engage.v",
+   "measures.n",
+   "act.n",
+   "move.n",
+   "actor.n",
+   "agent.n",
+   "deed.n"
+  ]
+ },
+ {
+  "frame_name": "Intentionally_affect",
+  "definition": "An Agent causes a Patient to be affected, sometimes by a particular Means or by use of an Instrument. 'A professional dishwasher doesn't do dishes with a rag anymore!'",
+  "is_lexical": true,
+  "state": "ACTIVE",
+  "schema_version": 1,
+  "lex_units": [
+   "do.v"
+  ]
+ },
+ {
+  "frame_name": "Objective_influence",
+  "definition": "An Influencing_entity, an Influencing_situation, or an Influencing_variable has an influence on a Dependent_entity, Dependent_situation, or a Dependent_variable. '' Compare to Subjective_influence. Words in Objective_influence are used to make claims about correlations in the world, where words in Subjective_influence are used to explain emotional impacts made on cognizers. 'More and more doctors realise that diet can influence disease.' 'Our subject is the body clock; how it influences our physiology and behaviour and how it interacts with the rhythms in our environment.' 'But it is more likely that a physical restraint influenced the swirling liquids.' 'It claimed, perhaps hollowly, that NT had yet to impact its business.' 'This kind of elementary boo-boo would certainly impact video speed.'",
+  "is_lexical": true,
+  "state": "ACTIVE",
+  "schema_version": 1,
+  "lex_units": [
+   "influence.v",
+   "impact.v",
+   "effect.n",
+   "influence.n",
+   "affect.v",
+   "impact.n",
+   "power.n"
+  ]
+ },
+ {
+  "frame_name": "Process",
+  "definition": "This frame describes a complex event which lasts some amount of time, consisting of a beginning stage, a stage where the process is ongoing, and a finish or end. In some cases the process may pause, and then possibly resume. In this frame and its subframes, the distinguished argument is a Process, and there is no reference to an Entity which undergoes this Process or an Agent which initiates this Process. In formal terms, this frame refers to an overall controller x-schema (Narayanan 1997) with subframes corresponding to parts of the x-schema. 'I'm in the process of writing it down.'",
+  "is_lexical": true,
+  "state": "ACTIVE",
+  "schema_version": 1,
+  "lex_units": [
+   "process.n"
+  ]
+ },
+ {
+  "frame_name": "Process_start",
+  "definition": "An Event begins at a certain Time and Place. Reason may also be indicated. NB: Refer to Event frame. 'The project began.'",
+  "is_lexical": true,
+  "state": "ACTIVE",
+  "schema_version": 1,
+  "lex_units": [
+   "start.v",
+   "begin.v",
+   "commence.v",
+   "erupt.v",
+   "break out.v",
+   "commencement.n",
+   "incipient.a",
+   "onset.n",
+   "nascent.a",
+   "eruption.n"
+  ]
+ },
+ {
+  "frame_name": "Transitive_action",
+  "definition": "This frame characterizes, at a very abstract level, an Agent or Cause affecting a Patient. This frame is inherited by many lower-level frames.",
+  "is_lexical": false,
+  "state": "ACTIVE",
+  "schema_version": 1,
+  "lex_units": []
+ }
+]

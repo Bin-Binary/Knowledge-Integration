@@ -1,0 +1,9 @@
+Metadata-Version: 2.4
+Name: framevault
+Version: 0.1.0
+Summary: Frame-semantic knowledge base engine: offline writer, lock-free online reader.
+Requires-Python: >=3.10
+Provides-Extra: nltk
+Requires-Dist: nltk>=3.8; extra == "nltk"
+Provides-Extra: dev
+Requires-Dist: pytest>=8; extra == "dev"

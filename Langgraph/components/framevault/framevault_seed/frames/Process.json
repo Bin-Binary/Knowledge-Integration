@@ -1,0 +1,52 @@
+{
+ "frame_name": "Process",
+ "definition": "This frame describes a complex event which lasts some amount of time, consisting of a beginning stage, a stage where the process is ongoing, and a finish or end. In some cases the process may pause, and then possibly resume. In this frame and its subframes, the distinguished argument is a Process, and there is no reference to an Entity which undergoes this Process or an Agent which initiates this Process. In formal terms, this frame refers to an overall controller x-schema (Narayanan 1997) with subframes corresponding to parts of the x-schema. 'I'm in the process of writing it down.'",
+ "frame_elements": [
+  {
+   "name": "Explanation",
+   "definition": "The Reason for which an event occurs.",
+   "tier": "Extra-Thematic"
+  },
+  {
+   "name": "Process",
+   "definition": "Name of the Process which occurs.",
+   "tier": "Core"
+  },
+  {
+   "name": "Place",
+   "definition": "Where the event takes place.",
+   "tier": "Peripheral"
+  },
+  {
+   "name": "Time",
+   "definition": "When the event occurs.",
+   "tier": "Peripheral"
+  },
+  {
+   "name": "Manner",
+   "definition": "Manner of performing an action",
+   "tier": "Peripheral"
+  },
+  {
+   "name": "Result",
+   "definition": "Result of an event",
+   "tier": "Extra-Thematic"
+  },
+  {
+   "name": "Duration",
+   "definition": "The amount of time for which a state holds or a process is ongoing.",
+   "tier": "Peripheral"
+  }
+ ],
+ "lex_units": [
+  "process.n"
+ ],
+ "relations": [],
+ "core_sets": [],
+ "state": "ACTIVE",
+ "schema_version": 1,
+ "golden_anno_ids": [],
+ "source_info_ids": [],
+ "is_seed": true,
+ "updated_tx": 23
+}

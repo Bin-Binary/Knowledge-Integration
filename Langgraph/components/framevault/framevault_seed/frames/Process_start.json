@@ -1,0 +1,87 @@
+{
+ "frame_name": "Process_start",
+ "definition": "An Event begins at a certain Time and Place. Reason may also be indicated. NB: Refer to Event frame. 'The project began.'",
+ "frame_elements": [
+  {
+   "name": "Event",
+   "definition": "Name of the Event which occurs. ' The crying began after sunset.'",
+   "tier": "Core"
+  },
+  {
+   "name": "Place",
+   "definition": "Where the Event takes place.",
+   "tier": "Peripheral"
+  },
+  {
+   "name": "Explanation",
+   "definition": "The Explanation for which an Event occurs.",
+   "tier": "Extra-Thematic"
+  },
+  {
+   "name": "Time",
+   "definition": "When the Event occurs.",
+   "tier": "Peripheral"
+  },
+  {
+   "name": "Initial_subevent",
+   "definition": "The Initial_subevent of the Event.'The service began with a prayer.'",
+   "tier": "Extra-Thematic"
+  },
+  {
+   "name": "Depictive",
+   "definition": "Depictive phrase describing the actor of an action.",
+   "tier": "Extra-Thematic"
+  },
+  {
+   "name": "Manner",
+   "definition": "Manner in which an action is performed.",
+   "tier": "Peripheral"
+  },
+  {
+   "name": "Result",
+   "definition": "Result of the Event.",
+   "tier": "Extra-Thematic"
+  },
+  {
+   "name": "Duration",
+   "definition": "The period of time for which the Process is ongoing after it has started. 'In three instances, violence erupted for brief periods.'",
+   "tier": "Extra-Thematic"
+  },
+  {
+   "name": "Frequency",
+   "definition": "The number of times that the specified type of Event begins. 'Clashes broke out twice because Kenneth had been arrested.'",
+   "tier": "Extra-Thematic"
+  }
+ ],
+ "lex_units": [
+  "start.v",
+  "begin.v",
+  "commence.v",
+  "erupt.v",
+  "break out.v",
+  "commencement.n",
+  "incipient.a",
+  "onset.n",
+  "nascent.a",
+  "eruption.n"
+ ],
+ "relations": [
+  {
+   "relation_type": "Uses",
+   "target_frame": "Event",
+   "note": null
+  },
+  {
+   "relation_type": "Uses",
+   "target_frame": "Process",
+   "note": null
+  }
+ ],
+ "core_sets": [],
+ "state": "ACTIVE",
+ "schema_version": 1,
+ "golden_anno_ids": [],
+ "source_info_ids": [],
+ "is_seed": true,
+ "updated_tx": 24
+}

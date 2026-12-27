@@ -1,0 +1,89 @@
+{
+ "frame_name": "Objective_influence",
+ "definition": "An Influencing_entity, an Influencing_situation, or an Influencing_variable has an influence on a Dependent_entity, Dependent_situation, or a Dependent_variable. '' Compare to Subjective_influence. Words in Objective_influence are used to make claims about correlations in the world, where words in Subjective_influence are used to explain emotional impacts made on cognizers. 'More and more doctors realise that diet can influence disease.' 'Our subject is the body clock; how it influences our physiology and behaviour and how it interacts with the rhythms in our environment.' 'But it is more likely that a physical restraint influenced the swirling liquids.' 'It claimed, perhaps hollowly, that NT had yet to impact its business.' 'This kind of elementary boo-boo would certainly impact video speed.'",
+ "frame_elements": [
+  {
+   "name": "Influencing_entity",
+   "definition": "A thing or person whose behavior has an effect on an Dependent_entity, Dependent_situation, or Dependent_variable. ' Much of the acreage in this round is closer to the coastline, and as such has many implications in terms of how it could impact upon fish spawning, local bird life, and even the Ministry of Defence in some cases'",
+   "tier": "Core"
+  },
+  {
+   "name": "Dependent_entity",
+   "definition": "An entity, usually a thing, that is influenced in its behavior by an Influencing_entity or an Influencing_situation. 'The Committee is responsible for making recommendations to the Board regarding the group's activities as they impact on the environment.'",
+   "tier": "Core"
+  },
+  {
+   "name": "Influencing_variable",
+   "definition": "A scalar variable (with unspecified value) which has an effect on the Dependent_entity, Dependent_situation, or Dependent_variable. ' Factors which influence the stability of the combination include the softness of the car and the trailer's suspension, plus the balance of the trailer.'",
+   "tier": "Core"
+  },
+  {
+   "name": "Dependent_situation",
+   "definition": "A situation that whose temporal or other characteristics are influenced by an Influencing_entity, Influencing_situation, or Influencing_variable. 'The new network file system server line supports database or backup applications running alongside NFS input/output operations without one activity impacting another.'",
+   "tier": "Core"
+  },
+  {
+   "name": "Dependent_variable",
+   "definition": "A scalar variable, whose value depends on the behavior of an Influencing_entity, a Influencing_situation, or an Influencing_variable. 'This kind of elementary boo-boo would certainly impact video speed.'",
+   "tier": "Core"
+  },
+  {
+   "name": "Influencing_situation",
+   "definition": "A situation whose temporal or other characteristics have an effect on a Dependent_entity, Dependent_situation, or Dependent_variable.",
+   "tier": "Core"
+  },
+  {
+   "name": "Degree",
+   "definition": "The Degree to which the Influencing_entity effects the Dependent_entity.",
+   "tier": "Core"
+  },
+  {
+   "name": "Time",
+   "definition": "The Time at which the influence occurs.",
+   "tier": "Peripheral"
+  },
+  {
+   "name": "Place",
+   "definition": "The location at which the influencing occurs.",
+   "tier": "Peripheral"
+  },
+  {
+   "name": "Manner",
+   "definition": "Any description of the event which is not covered by more specific FEs, including force (hard, softly), secondary effects (quietly, loudly), and general descriptions comparing events (the same way). It may also indicate salient characteristics of an Influencing_entity that also affect the action (presumptuously, coldly, deliberately, eagerly, carefully).",
+   "tier": "Peripheral"
+  },
+  {
+   "name": "Circumstances",
+   "definition": "Circumstances describe the state of the world (at a particular time and place) which is specifically independent of the event itself and any of its participants.",
+   "tier": "Extra-Thematic"
+  },
+  {
+   "name": "Descriptor",
+   "definition": "A Descriptor gives additional information about the influence. It may be affecting, as with 'positive impact on GDP'; or not, as in 'potential (or possible) influence of SSRIs on metabolism'. Descriptors are typically adjective phrases. 'Many illicit substances can have a strong, negative impact on the body.'",
+   "tier": "Extra-Thematic"
+  }
+ ],
+ "lex_units": [
+  "influence.v",
+  "impact.v",
+  "effect.n",
+  "influence.n",
+  "affect.v",
+  "impact.n",
+  "power.n"
+ ],
+ "relations": [
+  {
+   "relation_type": "Uses",
+   "target_frame": "Event",
+   "note": null
+  }
+ ],
+ "core_sets": [],
+ "state": "ACTIVE",
+ "schema_version": 1,
+ "golden_anno_ids": [],
+ "source_info_ids": [],
+ "is_seed": true,
+ "updated_tx": 18
+}

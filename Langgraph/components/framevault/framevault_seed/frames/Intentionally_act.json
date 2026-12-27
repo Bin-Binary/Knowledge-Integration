@@ -1,0 +1,114 @@
+{
+ "frame_name": "Intentionally_act",
+ "definition": "This is an abstract frame for acts performed by sentient beings. It exists mostly for FE inheritance. 'I carried out the deed easily .'",
+ "frame_elements": [
+  {
+   "name": "Act",
+   "definition": "This FE identifies the Act that the Agent performs intentionally.",
+   "tier": "Core"
+  },
+  {
+   "name": "Agent",
+   "definition": "The Agent performs the intentional act. 'We have not yet acted .'",
+   "tier": "Core"
+  },
+  {
+   "name": "Place",
+   "definition": "This FE identifies the place where the intentional act occurs.",
+   "tier": "Peripheral"
+  },
+  {
+   "name": "Purpose",
+   "definition": "This FE identifies the purpose for which an Agent performs an intentional act. John flattered her to receive a raise.",
+   "tier": "Peripheral"
+  },
+  {
+   "name": "Time",
+   "definition": "This FE identifies the time when the Agent acts intentionally.",
+   "tier": "Peripheral"
+  },
+  {
+   "name": "Means",
+   "definition": "This FE identifies the Means by which an Agent acts intentionally.",
+   "tier": "Peripheral"
+  },
+  {
+   "name": "Manner",
+   "definition": "Any description of the intentional act which is not covered by more specific FEs, including secondary effects (quietly, loudly), and general descriptions comparing events (the same way). In addition, it may indicate salient characteristics of an Agent that also affect the action (presumptuously, coldly, deliberately, eagerly, carefully). ''Twould be best it were done quietly.'",
+   "tier": "Peripheral"
+  },
+  {
+   "name": "Domain",
+   "definition": "The Domain within which the Agent acts. 'No doubt he has begun to engage in political activity of late'",
+   "tier": "Extra-Thematic"
+  },
+  {
+   "name": "Frequency",
+   "definition": "The Frequency with which the Agent does the Act in a given period of time.",
+   "tier": "Extra-Thematic"
+  },
+  {
+   "name": "Period_of_iterations",
+   "definition": "The length of time from when the event denoted by the target began to be repeated to when it stopped.",
+   "tier": "Extra-Thematic"
+  },
+  {
+   "name": "Result",
+   "definition": "The Result of an act.",
+   "tier": "Extra-Thematic"
+  },
+  {
+   "name": "Particular_iteration",
+   "definition": "Expressions marked with this extra-thematic FE modify a non-iterative use of the target, and indicate that it is conceived as embedded within an iterated series of similar events or states.",
+   "tier": "Extra-Thematic"
+  },
+  {
+   "name": "Explanation",
+   "definition": "The Explanation denotes a proposition from which the main clause (headed by the target) logically follows. This often means that the Explanation causes the state of affairs expressed by the target, but not in all cases.",
+   "tier": "Extra-Thematic"
+  },
+  {
+   "name": "Event_description",
+   "definition": "This FE gives a description of the Intentionally_act event.",
+   "tier": "Extra-Thematic"
+  },
+  {
+   "name": "Apparent_conclusion",
+   "definition": "This FE describes an additional situation or modification that would seem to hold given the rest of the situation. In some cases, it marks a completely separate conclusion than one would draw from the manner of the event in the main clause. As far as we know, this idea is only explicitly marked in English with \"as if\". 'We have to do our duty as if it matters .' Usually, the Apparent_conclusion contains another FE, either peripheral or extra-thematic, which is non-factive (i.e., it may, but does not necessarily, hold). For these cases, we annotate the other frame-element on the second layer; thus the following should be annotated with Purpose on the second layer. 'As if to guarantee failure , they conducted the study without consulting experts .' 'As if to guarantee failure , they conducted the study without consulting experts .' We do not annotate this FE in cases where we merely infer that a part of the sentence is meant sarcastically, as in the following minimal modification of the above sentence: 'To guarantee failure , they conducted the study without consulting experts .' In this case, we simply annotate the Purpose FE.",
+   "tier": "Extra-Thematic"
+  }
+ ],
+ "lex_units": [
+  "action.n",
+  "do.v",
+  "step.n",
+  "act.v",
+  "doing.n",
+  "activity.n",
+  "perform.v",
+  "carry out.v",
+  "conduct.v",
+  "execute.v",
+  "engage.v",
+  "measures.n",
+  "act.n",
+  "move.n",
+  "actor.n",
+  "agent.n",
+  "deed.n"
+ ],
+ "relations": [
+  {
+   "relation_type": "Uses",
+   "target_frame": "Event",
+   "note": null
+  }
+ ],
+ "core_sets": [],
+ "state": "ACTIVE",
+ "schema_version": 1,
+ "golden_anno_ids": [],
+ "source_info_ids": [],
+ "is_seed": true,
+ "updated_tx": 17
+}

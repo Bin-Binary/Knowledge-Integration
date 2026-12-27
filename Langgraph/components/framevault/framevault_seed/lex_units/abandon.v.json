@@ -1,0 +1,45 @@
+{
+ "name": "abandon.v",
+ "bound_frames": [
+  {
+   "frame_name": "Abandonment",
+   "allowed_fes": [
+    "Agent",
+    "Theme",
+    "Place",
+    "Time",
+    "Manner",
+    "Duration",
+    "Explanation",
+    "Depictive",
+    "Degree",
+    "Means",
+    "Purpose",
+    "Event_description"
+   ],
+   "total_annotated": 1
+  }
+ ],
+ "annotations": [
+  {
+   "anno_id": "1cdcd6808dab120f",
+   "source_info_id": "3023620104bdcc25",
+   "line_no": 1,
+   "sent_idx": 0,
+   "frame_name": "Abandonment",
+   "text": "<*> abandons <*> and leaves",
+   "target": "abandons",
+   "labels": [
+    {
+     "fe": "Agent",
+     "value": "the agent"
+    },
+    {
+     "fe": "Theme",
+     "value": "the old plan"
+    }
+   ]
+  }
+ ],
+ "derived_from": "instances"
+}

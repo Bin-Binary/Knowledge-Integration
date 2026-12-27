@@ -1,0 +1,89 @@
+{
+ "frame_name": "Abandonment",
+ "definition": "An Agent leaves behind a Theme effectively rendering it no longer within their control or of the normal security as one's property. 'Carolyn abandoned her car and jumped on a red double decker bus.' 'Perhaps he left the key in the ignition' 'Abandonment of a child is considered to be a serious crime in many jurisdictions.' There are also metaphorically used examples: 'She left her old ways behind .'",
+ "frame_elements": [
+  {
+   "name": "Agent",
+   "definition": "The Agent is the person who acts to leave behind the Theme.",
+   "tier": "Core"
+  },
+  {
+   "name": "Theme",
+   "definition": "The Theme is the entity that is relinguished to no one from the Agent's possession.",
+   "tier": "Core"
+  },
+  {
+   "name": "Place",
+   "definition": "The location where the Agent gives up the Theme.",
+   "tier": "Peripheral"
+  },
+  {
+   "name": "Time",
+   "definition": "When the Agent gives up the Theme.",
+   "tier": "Peripheral"
+  },
+  {
+   "name": "Manner",
+   "definition": "The style in which the Agent gives up the Theme.",
+   "tier": "Peripheral"
+  },
+  {
+   "name": "Duration",
+   "definition": "For what expanse of time the Agent has given up the Theme.",
+   "tier": "Peripheral"
+  },
+  {
+   "name": "Explanation",
+   "definition": "Explanation denotes a proposition from which the act of abandonment logically follows.",
+   "tier": "Extra-Thematic"
+  },
+  {
+   "name": "Depictive",
+   "definition": "The FE Depictive describes the Agent during the abandoning event.",
+   "tier": "Extra-Thematic"
+  },
+  {
+   "name": "Degree",
+   "definition": "The extent to which the Agent leaves the Theme behind.",
+   "tier": "Peripheral"
+  },
+  {
+   "name": "Means",
+   "definition": "An action performed by the Agent that accomplishes the action indicated by the target.",
+   "tier": "Peripheral"
+  },
+  {
+   "name": "Purpose",
+   "definition": "The purpose for which the Agent abandons the Theme.",
+   "tier": "Peripheral"
+  },
+  {
+   "name": "Event_description",
+   "definition": "A description of the event as a whole.",
+   "tier": "Extra-Thematic"
+  }
+ ],
+ "lex_units": [
+  "abandon.v",
+  "leave.v",
+  "abandonment.n",
+  "abandoned.a",
+  "forget.v"
+ ],
+ "relations": [
+  {
+   "relation_type": "Uses",
+   "target_frame": "Intentionally_affect",
+   "note": null
+  }
+ ],
+ "core_sets": [],
+ "state": "ACTIVE",
+ "schema_version": 1,
+ "golden_anno_ids": [],
+ "source_info_ids": [
+  "3023620104bdcc25"
+ ],
+ "is_seed": true,
+ "updated_tx": 21
+}

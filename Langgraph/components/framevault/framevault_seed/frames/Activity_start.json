@@ -1,0 +1,126 @@
+{
+ "frame_name": "Activity_start",
+ "definition": "An Agent initiates the beginning of an ongoing Activity in which he will be continuously involved. '' 'At the same time, city-states began to grow in influence on the southern Greek mainland.' 'Naturally, I started crying to get out of work.'",
+ "frame_elements": [
+  {
+   "name": "Place",
+   "definition": "This FE identifies the Place where the Agent starts an Activity.",
+   "tier": "Peripheral"
+  },
+  {
+   "name": "Purpose",
+   "definition": "This FE identifies the Purpose for which an Agent engages in a starting Activity.",
+   "tier": "Peripheral"
+  },
+  {
+   "name": "Time",
+   "definition": "This FE identifies the Time when the Agent starts an Activity.",
+   "tier": "Peripheral"
+  },
+  {
+   "name": "Depictive",
+   "definition": "This FE identifies the Depictive phrase describing the actor or undergoer of an action.",
+   "tier": "Extra-Thematic"
+  },
+  {
+   "name": "Manner",
+   "definition": "This FE identifies the Manner in which an Agent starts an Activity.",
+   "tier": "Peripheral"
+  },
+  {
+   "name": "Means",
+   "definition": "This FE identifies the Means by which an Agent starts an Activity.",
+   "tier": "Peripheral"
+  },
+  {
+   "name": "Activity",
+   "definition": "This FE identifies the Activity that an Agent starts.",
+   "tier": "Core"
+  },
+  {
+   "name": "Agent",
+   "definition": "This FE identifies the being that starts the intentional Activity.",
+   "tier": "Core"
+  },
+  {
+   "name": "Co-timed_event",
+   "definition": "This FE identifies the first Co-timed_event of the started Activity.'The peace march started with a prayer.'",
+   "tier": "Extra-Thematic"
+  },
+  {
+   "name": "Circumstances",
+   "definition": "Circumstances describe the state of the world (at a particular time and place) which is specifically independent of the event itself and any of its participants.",
+   "tier": "Extra-Thematic"
+  },
+  {
+   "name": "Containing_event",
+   "definition": "This FE identifies an event during which the Agent starts the Activity.",
+   "tier": "Extra-Thematic"
+  },
+  {
+   "name": "Event_description",
+   "definition": "In general, this FE is used for phrases that describe the clause of the target as a whole. There are two somewhat distinct subgroups of sentence modifiers that cover this function.",
+   "tier": "Extra-Thematic"
+  },
+  {
+   "name": "Explanation",
+   "definition": "The Explanation denotes a proposition from which the main clause (headed by the target) logically follows. This often means that the Explanation causes the target's proposition, but not in all cases. I",
+   "tier": "Extra-Thematic"
+  },
+  {
+   "name": "Particular_iteration",
+   "definition": "Expressions marked with this extra-thematic FE modify a non-iterative use of the target, and indicate that it is conceived as embedded within an iterated series of similar events or states. In addition, most expressions of Particular_iteration indicate which instance of the series is being referred to.",
+   "tier": "Extra-Thematic"
+  },
+  {
+   "name": "New_situation",
+   "definition": "A consecutive event to the starting of the Activity of the Agent.",
+   "tier": "Extra-Thematic"
+  },
+  {
+   "name": "Communicative_force",
+   "definition": "This FE indicates the Communicative_force or authority with which the target operates (often denoted by words such as \"officially,\" \"formally,\" \"technically,\" etc.).",
+   "tier": "Extra-Thematic"
+  },
+  {
+   "name": "Concessive",
+   "definition": "This FE signifies that the state of affairs expressed by the main clause (containing the target) occurs or holds, and something other than that state of affairs would be expected given the state of affairs in the concessive clause.",
+   "tier": "Extra-Thematic"
+  }
+ ],
+ "lex_units": [
+  "start.v",
+  "begin.v",
+  "take up.v",
+  "beginner.n",
+  "neophyte.n",
+  "enter.v",
+  "swing (into).v",
+  "initiate.v",
+  "commence.v",
+  "launch (into).v",
+  "strike up.v",
+  "open.v",
+  "set about.v",
+  "get started.v"
+ ],
+ "relations": [
+  {
+   "relation_type": "Uses",
+   "target_frame": "Process_start",
+   "note": null
+  },
+  {
+   "relation_type": "Uses",
+   "target_frame": "Activity",
+   "note": null
+  }
+ ],
+ "core_sets": [],
+ "state": "ACTIVE",
+ "schema_version": 1,
+ "golden_anno_ids": [],
+ "source_info_ids": [],
+ "is_seed": true,
+ "updated_tx": 26
+}
