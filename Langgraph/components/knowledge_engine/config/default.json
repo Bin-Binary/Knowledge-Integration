@@ -1,0 +1,26 @@
+{
+  "storage": {
+    "workspace_dir": "D:\\code-repo\\Knowledge-Integration\\workspace\\llm_wiki\\test_domian",
+    "frames_subdir": "frames",
+    "instances_subdir": "instances",
+    "mwes_file": "lexicon/mwes.json",
+    "lus_file": "lexicon/lus.json"
+  },
+  "lifecycle": {
+    "promotion_threshold": 3,
+    "zombie_ttl_days": 30,
+    "context_window_size": 2
+  },
+  "nlp": {
+    "spacy_model": "zh_core_web_sm"
+  },
+  "llm": {
+    "provider": "openai_compatible",
+    "base_url": "https://openai.com",
+    "api_key_env": "OPENAI_API_KEY",
+    "fast_model": "gpt-4o-mini",
+    "reasoning_model": "gpt-4o",
+    "temperature": 0.1,
+    "enable_web_search": true
+  }
+}
