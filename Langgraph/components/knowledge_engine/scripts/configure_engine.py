@@ -29,22 +29,12 @@ def run_configure(args: argparse.Namespace) -> None:
 
     if args.spacy_model is not None:
         cfg.nlp.spacy_model = args.spacy_model
-    if args.base_url is not None:
-        cfg.llm.base_url = args.base_url
-    if args.api_key_env is not None:
-        cfg.llm.api_key_env = args.api_key_env
-    if args.fast_model is not None:
-        cfg.llm.fast_model = args.fast_model
-    if args.reasoning_model is not None:
-        cfg.llm.reasoning_model = args.reasoning_model
     if args.promotion_threshold is not None:
         cfg.lifecycle.promotion_threshold = args.promotion_threshold
     if args.zombie_ttl_days is not None:
         cfg.lifecycle.zombie_ttl_days = args.zombie_ttl_days
     if args.window_size is not None:
         cfg.lifecycle.context_window_size = args.window_size
-    if args.enable_web_search is not None:
-        cfg.llm.enable_web_search = args.enable_web_search
 
     cfg.save(config_path)
     print(f"[成功] 已一键写入配置至: {config_path}")
@@ -58,7 +48,6 @@ def main() -> None:
     parser.add_argument("--show", action="store_true", help="查看当前配置内容")
     parser.add_argument("-w", "--workspace", type=Path, default=None, help="绑定已初始化的工作空间路径")
     parser.add_argument("--spacy-model", type=str, default=None, help="设置 spaCy 模型名")
-    parser.add_argument("--base-url", type=str, default=None, help="设置 LLM 接口 Base URL")
     parser.add_argument("--api-key-env", type=str, default=None, help="设置 API Key 环境变量名")
     parser.add_argument("--fast-model", type=str, default=None, help="设置分支 A 消歧与抽取模型")
     parser.add_argument("--reasoning-model", type=str, default=None, help="设置分支 B/C 裂变建帧模型")
