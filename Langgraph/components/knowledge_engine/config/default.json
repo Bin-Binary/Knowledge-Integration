@@ -13,14 +13,5 @@
   },
   "nlp": {
     "spacy_model": "zh_core_web_sm"
-  },
-  "llm": {
-    "provider": "openai_compatible",
-    "base_url": "https://openai.com",
-    "api_key_env": "OPENAI_API_KEY",
-    "fast_model": "gpt-4o-mini",
-    "reasoning_model": "gpt-4o",
-    "temperature": 0.1,
-    "enable_web_search": true
   }
 }
