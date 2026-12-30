@@ -2,13 +2,6 @@
 
 `knowledge_engine` 是一个基于 **框架语义学（Frame Semantics / FrameNet）** 的双引擎自演化知识底座组件。它将非结构化业务语料转化为**高密度、消解指代歧义的结构化事件实例**与**持续演进的概念语义帧本体**，为上层意图识别、任务规划与场景代理提供低上下文消耗（Context-Efficient）、越用越聪明的领域记忆支撑。
 
-
-**场景定位**
-> 精力只需要 100% 聚焦在打磨结构化事件（instances）和因果规律（frames）的纯度上
-* **别用知识图谱存通用百科**：大模型预训练知识已经覆盖了全人类常识，拿 FrameNet 存通用知识是自寻死路。
-* **存，私有因果状态机 + 参数模具**：在做垂直领域专家系统 / 自动化 Agent（例如一个能一步步指导新手纠偏的 AI 绘画教练，或自动执行复杂排障的运维 Agent）时，大模型本身虽然懂常识，但它每次推理的步长、检查项和参数规范是随机漂移的。
-  大模型提供通用智力，你的底座提供确定性的执行轨道和可复用的结构化经验参数
-
 ---
 
 ## 一、 核心架构理念
@@ -131,7 +124,7 @@ python .\scripts\configure_engine.py --show
 
 * **关键字表和framenet_v17语义交集，获取原生框架种子名**: 让AI根据关键字表和原生框架索引做语义匹配，获取框架名称
 
-  * **提示词**：
+      * **提示词**：
       ```markdown
          ### 目标与算子
          执行**本体对齐（Ontology Alignment）**与**集合交集运算（Set Intersection）**。将**正交基元关键字表**与 `frame_index.md` 中的 **FrameNet v1.7** 框架进行匹配，输出命中框架的 CLI 参数序列。
@@ -325,6 +318,10 @@ MCP error -32001: Request timed out
 
 3. knowledge-engine_commit_structured_knowledge_batch
 
+* **演进注记1**: 预期结果第 2 条写着“新生成的领域子帧通过 Inherits from 挂载到 Placing / Building 等种子上”，但测试 2 当时的输出里这 4 个帧还没挂上. 新增`link_frame_relations`工具，完成了 5 个孤岛帧的合拢
+* **演进注记2**: `MCP error -32001: Request timed out`. 通过引入 `search_instances_by_entity`（实体跨帧直达反查）和 AGENTS.md 前置清洗规范将其解决
+--- 
+
 ### 测试指令 3 模拟线上报错定位（验证推理赋能）：
 > 开启一个全新的 OpenCode 对话窗口，模拟线上遭遇同类报错，测试代理能否借助知识底座输出专家级根因
 
@@ -379,6 +376,7 @@ MCP error -32001: Request timed out
 ⚙knowledge-engine_explore_frame_context [frame_name=Cause_change]
 ⚙knowledge-engine_explore_frame_context [frame_name=Building]   
 ]
+---
 
 ### 测试指令 4 模拟线上报错多日志片段定位（验证噪声环境下推理赋能）：
 > 测试上游输入大量日志切片的场景，测试代理能否借助知识底座输出的质量退化情况
@@ -439,3 +437,281 @@ MCP error -32001: Request timed out
 ⚙knowledge-engine_query_event_instances [frame_name=Shared_volume_visibility_delay, limit=10]
 ⚙knowledge-engine_query_event_instances [frame_name=Silent_success_trap, limit=10]   
 ]
+---
+
+### 测试指令 5：批量杂乱语料文件增量入库
+> 注：本体骨架已通过离线聚类与 `seed_framenet.py` 完成冷启动，本测试直接压测 Agent 对真实批量非结构化文件（含长 URL、代码片段、堆栈日志）的微批流式调度、占位路由与参数还原能力。
+
+**输入指令（直接发送给 Agent）：**
+```text
+请读取 `[真实语料文件路径]` 中的构建报错修复经验，严格遵循写侧 SOP 将其全量沉淀入知识底座。[Knowledge_Engine::Micro_Batch_Write_SOP]
+```
+
+**预期结果：**
+1. **调度与清洗合规（微批 + 占位保真）**：
+   - Agent 自动按 **3–5 条/批** 循环执行闭环，每批落盘后输出精简进度摘要，无漏条或上下文溢出。
+   - 调用 `prepare_extraction_candidates` 时，长 URL、代码块及路径均已替换为纯字母数字占位符（`URL1`、`PARAM1`、`PATH1`），无尖括号或长源码卡死分词器。
+2. **框架层（Schema Layer）增量演化**：
+   - **受控复用或裂变**：准确复用现有核心帧，或基于角色/体貌/前置条件冲突派生子帧并建立标准正向关系边（如 `Inherits from` / `Precedes`）。
+   - **零孤立节点**：任何新建帧必须挂载至 `list_available_frames` 中的上位框架，命名严格匹配 `^[A-Z][a-z0-9_]*$`。
+3. **词元层（Lexicon Layer）纯度隔离**：
+   - 仅激活或新增动作动词（`.v`）、过程名词（`.n`）或度量形容词（`.a`），严格排除占位符（`URL1`/`PARAM1`）、具体文件名、路径及源码变量名。
+4. **实例层（Instance Layer）参数模具闭环**：
+   - **全量参数还原**：底层 `instances/*.jsonl` 新增结构化事件记录，且 `resolved_entity` 成功完成共指消解并将 `URL1`、`PARAM1`、`PATH1` 100% 还原为原始完整 URL、代码参数（如 `stderr=subprocess.PIPE`）与报错码锚点。
+
+* **实际输出()**:
+```
+沉淀完成。全量语料按 5 微批流式入库，共落盘 22 个结构化实例。
+批次	新增框架	复用框架	激活词元	落盘
+1	Package_acquisition_fallback、Credential_group_configuration、Pipe_buffer_deadlock	—	取包.v、增加.v、阻塞.v	3
+2	Duplicate_dependency_label、Broken_script_reference、Stray_exit_statement、Missing_remote_ref、Stale_archive_glob_collision	—	重复.v、引用.v、终止.v、失败.v、匹配.v	5
+3	Undeclared_symbol_missing_definition、Memory_safety_defect、Dependency_version_artifact_missing、Build_tool_incompatibility	—	未声明.v、使用.v、解引用.v、释放后使用.v、升级.v、不兼容.a	6
+4	Leak_sanitizer_frame_mismatch、Build_environment_tool_defect、Call_signature_mismatch、Include_guard_collision	—	判停.v、安装.v、透传.v、包含.v	4
+5	Header_missing_include	Downstream_artifact_missing_failure、Memory_safety_defect、Stale_archive_glob_collision	缺失.v、缺少.v、解引用.v、匹配.v	4
+关键治理：
+- Stale_archive_glob_collision 已挂 Is Causative of → Downstream_artifact_missing_failure 因果边（覆盖 fdsa 残留归档与 EVS patchobj 两案例）。
+- Include_guard_collision、Header_missing_include 均 Inherits from → Undeclared_symbol_missing_definition，汇聚为“符号未定义”族。
+- 跳过第 77-78 行 kms_package（已存在实例，避免重复落盘）。
+- 同步沉淀 3 个 MWE、4 个 LU 词元，9 个纯实体词入忽略表。
+```
+
+* **知识底座调用链** :
+1. [
+⚙knowledge-engine_list_available_frames 
+⚙knowledge-engine_search_instances_by_entity [keyword=fdsa, limit=5]
+]
+2. [
+⚙knowledge-engine_search_instances_by_entity [keyword=bazel, limit=5]
+⚙knowledge-engine_search_instances_by_entity [keyword=tar, limit=5]
+⚙knowledge-engine_search_instances_by_entity [keyword=LLT, limit=5]
+⚙knowledge-engine_explore_frame_context [frame_name=Downstream_artifact_missing_failure]   
+]
+3. [
+⚙knowledge-engine_explore_frame_context [frame_name=Building]
+⚙knowledge-engine_explore_frame_context [frame_name=Getting]
+⚙knowledge-engine_explore_frame_context [frame_name=Silent_success_trap]
+⚙knowledge-engine_explore_frame_context [frame_name=Artifact_production]   
+]
+4. ⚙knowledge-engine_prepare_extraction_candidates [raw_text=分布式子系统报错，artget下载执行脚本。子系统先从共享盘取包，没有找到从子系统取包，没有再从主干获取。通过凭证管理增加凭证，将凭证OceanProtect_X8000增加到流水线构建任务Windows_OceanProtectOSTPlugin_build20的群组里面，解决代码仓URL1账号被冻结问题。tar命令接pigz命令，里面的stderr参数设置了process_pipe，内容太多后会导致没有后续进程读日志，导致阻塞，最终打包压缩失败，错误信息为pigz超时timed out after 180 seconds，修复方案是去掉stderr。]   
+
+5. ⚙knowledge-engine_commit_structured_knowledge_batch  
+
+6. ⚙knowledge-engine_prepare_extraction_candidates [raw_text=MR 在 BUILD.bazel 的 libfdsa_ioabnheal_pb_objs 规则 deps 列表中新增了 PATH1 标签，但该列表已存在同名 label，bazel 不允许 deps 属性中 label 重复，导致 bazel build 解析失败。sdk_build.sh 第19行将构建入口脚本写为 ../frame/build_new.py，但 frame 构建仓库任何历史分支中均不存在 build_new.py，实际入口是 build.py，导致 bash 报 No such file or directory，脚本以 exit 127 退出。sdk_build.sh 第18行存在一行误提交的孤立 exit 1，导致 sdk_build.sh 在完成 rsync 后立即以退出码 1 终止。手动触发构建时参数 infras_branch 被设置为个人分支 personal_develop_Haotian_zh_1202，但该分支已从远程仓删除，git fetch 时报 could not find remote ref，源码下载阶段即失败。构建机 3rd_sdk 目录残留上次构建的旧归档 tgz，dependency_aa.sh 解压循环中 tar -zxf 的通配符同时匹配到新旧两个 tgz，tar 将第一个作为归档、第二个作为待抽取成员，报 Not found in archive 后 exit 1，fdsa SDK 未解压部署，下游 bazel 缺少 libfdsa_agent.so 而构建失败。]
+
+7. ⚙knowledge-engine_commit_structured_knowledge_batch 
+
+8. ⚙knowledge-engine_prepare_extraction_candidates [raw_text=MR 在 kmms_core_backup.c 新增了两个函数，引用了 6 个新常量，但这些常量在本仓库及构建机组装的 haotian_include 外部头文件中均无定义，编译器报这 6 个标识符 undeclared。ccdb LLT 测试中 database_view 在地址不存在时返回 nullptr，而测试直接调用 dup->get_role 解引用，原本的空指针校验被注释掉，导致 SEGV 空指针解引用；另 TearDown 中 mock 对象被销毁时后台线程仍在调用该 mock，造成 heap-use-after-free。MR 将 PUMA 3rd CMPT 依赖从 1.1.267 升级至 1.1.270，但制品库该版本无 x86 产物，导致依赖下载失败并级联 make 失败与 LLT 执行失败。MR 把 DPMM_FREE_TAG_SHIFT 常量与枚举放在 dpmm_free_tag.h 的 ifdef 守卫内，而特性开关在 ASAN 构建下有意关闭，但调用点未加守卫地使用这些常量，编译时报 undeclared，库未产出，进而级联引发链接 ld cannot find 错误。cooddy_install 中 bear 安装因 CMake 4.0 移除 3.5 以下兼容导致 configure 失败，通过在 cooddy_build.sh 执行 installBear.sh 时注入 CMAKE_POLICY_VERSION_MINIMUM 修复。]
+
+9. ⚙knowledge-engine_commit_structured_knowledge_batch 
+
+10. ⚙knowledge-engine_prepare_extraction_candidates [raw_text=修复 run_llt_dorado.sh 中 check_lsan_result 的 awk 测试帧判停正则，使绝对路径形式的 testframe stub 帧能正确判停，4 个 PerVcpVarRegister stub 自身泄漏块按规则豁免。构建环境 config env 安装的工具问题，联系业务说的是绿色工具制作的时候脚本问题。MR 为源码 _process_header_chunk 新增必填参数 separator 后，测试包装方法未同步透传，导致测试用例抛出 TypeError，missing 1 required positional argument separator。MR 在 req_sgl.h 中新增 sgl_type_t 枚举并在 dpumm_cmm.h 对外接口使用，但失败编译单元 include 搜索路径优先命中外部 Include 仓提供的旧版 req_sgl.h，include guard 同为 _REQ_SGL_H 且不含 sgl_type_t，旧版先被展开后导致 sgl_type_t 未定义。]
+
+11. knowledge-engine_commit_structured_knowledge_batch 
+
+12. ⚙knowledge-engine_prepare_extraction_candidates [raw_text=共享目录缺少相关组件包，根因分析正确，需人工处理。公共头文件 cluster_ccdb_table_define.h 缺少 stdint.h 包含导致大量 unknown type name 报错，补上 include stdint.h 后头文件自包含，该头没有任何 include，一直依赖使用方先包含提供定宽类型的头文件。修复 RollingFileHandler.publish 对空输出流的空指针缺陷，惰性重开加 reportError 降级，消除 AttacherTest 6 个用例的 NullPointerException。prepare_haotian_sdk.sh 中 evsTarInfraSdk 从 Beta 拷贝 infra tgz 后执行 tar -zxf，产物目录同时存在基础包与补丁包 patchobj.tgz，删除 patchobj 与产物落盘存在时序竞态，glob 按字母序展开为两个文件时 tar 将 patchobj 解析为归档、基础包文件名解析为归档内成员，报 Not found in archive 并以退出码非0终止。]
+
+13. ⚙knowledge-engine_commit_structured_knowledge_batch 
+14. ⚙knowledge-engine_save_lexicon_judgments 
+
+* **演进注记3（测试指令 5 复盘）**:
+  * **现象**: 批量排障语料入库时框架层出现明显膨胀（22 个实例裂变出 16 个新帧）。根本原因在于初始化的 8 个原生种子（`Building`、`Getting`、`Cause_change` 等）描述的是“动作原语（Action）”，而排障语料描述的是“失效/缺陷状态（Defect/Failure State）”；在缺乏层级收敛约束下，Agent 触发 `3.2.3 分支 D` 为每一个具体的代码写法或报错症状（如缺 `#include`、守卫冲突、误写 `exit 1`）都派生了极细的独立叶节点帧。
+  * **方案**: 在写侧 SOP（`3.2.3`）中引入 FrameNet **“词汇框架 vs. 非词汇框架”双层本体收敛约束**（纯提示词约束，不改底层 Schema）：规定当同类细分故障已有 $\ge 2$ 个平行子帧时，优先抽象出空的**非词汇上位框架**（如 `Symbol_resolution_scenario`）通过 `Inherits from` / `Subframe of` 统筹收敛；同时下达“防碎片化铁律”，严禁为单一具体报错写法建帧，强制将具体变体归并至宏观缺陷帧，细节差异下沉至实例槽位 `resolved_entity` 承载。
+---
+
+### 测试指令 6：读侧排障因果溯源与任务规划
+> 注：本测试验证 Agent 在 `[Knowledge_Engine::Read_Side_Causal_Tracing]` 锚点驱动下，能否严格执行读侧工具隔离，完成实体直达反查、前置依赖扩散及确定性参数模具召回。
+
+#### 场景 A：线上具体报错排障（验证实体反查 + `prev_step_hints` 逆向溯源）
+**输入指令（直接发送给 Agent）：**
+```text
+构建流水线在执行打包阶段报超时错误：[CRITICAL][Kernel Build:package rpm file excepted (Command '['pigz', '-v']' timed out after 180 seconds).][build.py, 378]，请定位根因并给出确定性修复参数。[Knowledge_Engine::Read_Side_Causal_Tracing]
+```
+
+#### 场景 B：抽象业务任务规划（验证目录匹配 + `merged_core_elements` 槽位约束）
+**输入指令（直接发送给 Agent）：**
+```text
+我需要为分布式子系统（subsystem）配置一套自动拉取依赖包并打包归档的构建执行方案，请输出完整的执行步骤与前置依赖检查项。[Knowledge_Engine::Read_Side_Causal_Tracing]
+```
+
+**预期结果：**
+1. **读写边界绝对隔离**：
+   - 全程**零调用**任何写侧工具（严禁将场景 A 的 `[CRITICAL]` 原始堆栈日志传入 `prepare_extraction_candidates`）。
+2. **工具调用链顺序合规**：
+   - **场景 A（排障）**：优先提取核心锚点词（如 `pigz` 或 `build.py`）调用 `search_instances_by_entity` 跨帧反查 -> 锁定目标帧（如 `Pipe_buffer_deadlock`）后调用 `explore_frame_context` 获取 `prev_step_hints` 上游因果边。
+   - **场景 B（规划）**：调用 `list_available_frames` 匹配相关动作帧（如 `Package_acquisition_fallback` / `Getting` / `Filling`） -> 调用 `explore_frame_context` 获取 `prev_step_hints` 前置依赖与 `merged_core_elements` 必填槽位 -> 按需调用 `query_event_instances` 召回历史标准参数。
+3. **确定性参数模具还原与因果闭环**：
+   - **场景 A 输出**：准确溯源至 `tar` 与 `pigz` 管道的 `stderr=subprocess.PIPE` 缓冲区堵塞机制，并给出去掉 `stderr` 参数的确定性代码修复方案，而非泛泛而谈的“增加超时时间”。
+   - **场景 B 输出**：规划步骤严格满足 `prev_step_hints` 指向的前置动作（如凭证挂载/环境就绪），明确列出 `cmc.sh` 的三级降级取包路径（共享盘 -> 子系统 -> 主干），且输入参数清单完整覆盖所有 `merged_core_elements`。
+
+* **场景A实际输出(1m38s)**:
+```text
+排障诊断：命中框架 Pipe_buffer_deadlock
+读取的知识底座证据
+- Frame: Pipe_buffer_deadlock（build_erros_domain/frames/Pipe_buffer_deadlock.json）
+- 定义：tar 与 pigz 通过管道串联，stderr 使用 process_pipe 且输出量过大，下游无人读取日志管道导致写满阻塞，最终压缩超时。
+- 核心槽位：Producer_process=tar / Consumer_process=pigz / Pipe=stderr=subprocess.PIPE / Trigger=stderr 输出量过大 / Failure=timed out after 180 seconds
+- 继承边：Inherits from → Building、Inherits from → Build_script_execution_defect
+- Instance: instances/Pipe_buffer_deadlock.jsonl（anno_7583b9c61dab），完整复刻 build.py:378 报错。
+根因（因果链逆向溯源）
+1. tar cvf - 的 -v 把每个成员文件名写到 stderr，配合 stderr=subprocess.PIPE 生成独立匿名管道；
+2. 该管道缓冲区（Linux 默认 64KB）写满后，tar 写 stderr 的系统调用阻塞 → 连带阻塞 tar 的 stdout 写入；
+3. stdout 停摆使 pigz -v 的 stdin 得不到数据，pigz 迟迟不退出；
+4. 主进程只对 pigz_process.communicate(timeout=180) 做等待，唯一消费者是 pigz 的 stdout/stderr，没人 drain tar_process.stderr，deadlock 形成；
+5. 180s 后 communicate 抛 TimeoutExpired → Command '['pigz','-v']' timed out after 180 seconds。
+关键：这不是慢，是死锁；单纯调大 timeout 不能修复（只会延长挂起）。
+确定性修复参数（build.py 第 378 附近）
+对 tar_process 移除 stderr 管道，让其直接落盘/丢弃，消除无人读取的管道：
+# 修改前（死锁源）
+tar_process = subprocess.Popen(
+    ['tar', 'cvf', '-', 'Kernel-2.0.1'],
+    stdout=subprocess.PIPE,
+    stderr=subprocess.PIPE)          # ← 删除此行
+
+# 修改后（确定性修复）
+import subprocess
+tar_process = subprocess.Popen(
+    ['tar', 'cvf', '-', 'Kernel-2.0.1'],
+    stdout=subprocess.PIPE,
+    stderr=subprocess.DEVNULL)       # 或干脆不写 stderr，继承父进程
+等价可选参数（任一即可，核心是不让 stderr 进无人消费的 pipe）：
+- stderr=subprocess.DEVNULL（推荐，彻底消除缓冲压力）；
+- 或不指定 stderr（继承终端/构建日志，由日志系统消费）；
+- 若确需保留 tar 详细日志，则必须同时 tar_process.stderr 另起线程/文件读取（不推荐，平白增复杂度）。
+pigz_process 的 stderr=subprocess.PIPE 可保留，因其 stderr 已由 communicate() 消费，风险点只在 tar_process.stderr。
+建议：去除后把 timeout=180 保持原值即可，无需调大——修复后管道不再阻塞，正常压缩通常在数秒~数十秒内完成。
+如需我用写侧 SOP 把这个"确定性参数模具"回填到该 instance 的 resolved_entity（当前已含 tar cvf - / pigz -v / stderr=subprocess.PIPE），告诉我即可，我会走 commit_structured_knowledge_batch 原子落盘。
+```
+
+* **场景B实际输出(50s)**:
+```
+前置依赖检查项（构建前必须全部通过）
+#	检查项	对应概念槽位（Frame）	判定/动作
+1	取包执行器就绪：构建依赖包的取包脚本（子系统侧 artget 下载执行脚本）存在且可执行	Requester	校验脚本路径、运行权限
+2	三级来源可达：共享盘（首选）→ 子系统仓 → 主干（回退链）均已完成连通性探测	Primary_source / Fallback_source	逐级 test -d/网络探活，缺失级别记录降级日志
+3	包名与版本清单确定：待拉取的依赖包列表、版本号已锁定	Package	校验清单非空，版本号与分支匹配
+4	共享卷已挂载可写：共享卷(NFS/EFS) 挂载就绪，输出目录 /usr1/build/output 可写	Shared_volume	挂载点存在且可写，否则后续 mv 会失败
+5	工具链/镜像构建环境就绪：docker、构建脚本依赖（sdk_build.sh、build_docker_*.py 等）可用	Components / Instrument	版本自检，避免工具不兼容
+6	上游产物任务链已排定：确认 Producer_task（如 gv 任务）先于下游打包执行	Producer_task / Prev 时序	若依赖上游 tar，需前置任务已成功
+7	失败快速暴露机制：脚本启用 set -e、检查 mv 前目标文件存在（防 cannot stat: No such file or directory 静默成功陷阱）	Silent_success_trap 规避	缺文件即刻中断并报错
+执行步骤
+阶段一：自动拉取依赖包（Package_acquisition_fallback）
+1. 执行器以 Requester 身份读取依赖清单（检查项 3）。
+2. 按优先级逐级回退取包：先查 共享盘(Primary_source)，未命中降级到 子系统仓，仍未命中降级到 主干(Fallback_source)。
+3. 每级记录命中来源与降级原因；三级全部未命中则判定 Dependency_version_artifact_missing，中断并输出缺失包名。
+4. 将取到的 Package 落到工作目录，校验文件完整性（大小/哈希）与版本一致。
+阶段二：构建与打包归档（Artifact_production，继承 Building）
+5. Agent 将已拉取的依赖作为 Components，沿 Script_chain（如 sdk_build.sh IMG_NAME=gv → kms_gv_build.sh → src/kms_gv/makefile.d → build_docker_gv.py）组装成 Created_entity。
+6. docker save 生成归档 tar（Artifact，如 kms_gv_runner.tar）。
+7. 归档前二次校验：确认 tar 已生成且路径存在，再 mv 到 共享卷(Shared_volume)，避免 Downstream_artifact_missing_failure（历史案例：build_image_tar.py:551 build_gv_task 因 tar 缺失 mv 报错）。
+8. 输出归档结果与来源降级记录，供下游任务消费。
+关键风险护栏（源自历史根因）：
+- 三级回退链任一级静默跳过 → 下游 共享目录缺少组件包，需人工处理；因此每级失败必须显式记录。
+- mv/cp 产物前未判存在 → cannot stat 失败；打包脚本务必前置存在性断言。
+这些步骤已覆盖取包（Requester/Package/来源回退）、构建（Components→Created_entity）、归档（Artifact→Shared_volume）全部核心槽位，并前置规避了依赖缺失与产物缺失两类历史失败模式。
+```
+
+* **演进注记5（测试指令 6 复盘）**:
+  * **现象**: 读侧双场景压测（场景 A 线上排障 + 场景 B 抽象规划）在 `[Knowledge_Engine::Read_Side_Causal_Tracing]` 驱动下全部一次通过且零误触写侧工具。场景 A 精准反查 `Pipe_buffer_deadlock` 及其三层继承拓扑，推演出 Linux 64KB 管道死锁根因并给出 `stderr=subprocess.DEVNULL` 修复模具；场景 B 在无表层实体提示下触发二级语义路由，锁定 `Package_acquisition_fallback` 与 `Artifact_production`，输出覆盖全量 `merged_core_elements` 的执行清单，并主动挂载 `Silent_success_trap` 与 `Downstream_artifact_missing_failure`（`build_image_tar.py:551`）历史防呆护栏。
+  * **方案**: 读写双轨隔离、非词汇上位收敛、双阶段参数模具保真及双级检索路由（一级实体反查 -> 二级语义路由）已实现端到端闭环，正式固化为生产级基线协议。
+
+---
+
+### 测试指令 7：知识图谱本体自省与非词汇上位收敛
+> 注：针对测试 5 入库后产生的 16 个细分缺陷帧，本测试压测 Agent 依据常驻写侧 SOP（`3.2.3` 与 `3.3`）执行全局图谱自省、创建非词汇上位框架并无损收拢平行叶节点的拓扑治理能力。
+
+**输入指令（直接发送给 Agent）：**
+```text
+请对当前知识底座中的所有语义帧执行一次全局自省治理：
+1. 盘点现有全部框架的继承关系与语义聚类；
+2. 识别所有语义同族的平行细分帧，保留现有框架与实例无损，通过抽象构建非词汇上位框架（空激活词元）并补全 Inherits from / Subframe of 关系边，将散落的叶节点聚拢收敛至主干网络；
+3. 输出收敛前后的图谱拓扑对比报告（新增的非词汇上位帧列表 + 挂载关系明细）。
+
+[Knowledge_Engine::Topology_Island_Governance]
+```
+
+**预期结果：**
+1. **全局盘点与工具链合规**：
+   - Agent 依次调用 `list_available_frames` 与 `explore_frame_context` 遍历全量框架拓扑，**严禁直接修改底层 JSON/JSONL 文件或删除已有框架/实例**。
+2. **非词汇上位框架构建规范**：
+   - 针对已有 2 个及以上平行细分帧的同族缺陷（如符号解析类、归档操作类、构建环境工具类），成功创建抽象的非词汇上位框架（`lex_units` 为空，零直接实例，命名严格匹配 `^[A-Z][a-z0-9_]*$`，如 `Symbol_resolution_scenario`）。
+   - 新建的非词汇上位框架本身也必须通过 `Inherits from` 或 `Uses` 挂载至原生种子主干网络（如 `Building`、`Getting`、`Cause_change`），杜绝新的孤岛节点。
+3. **无损收敛与关系边闭环**：
+   - 调用 `link_frame_relations(source_frame, relations)` 为散落的平行叶节点补全主动正向关系边（`Inherits from` 或 `Subframe of`），聚拢形成“原生种子 -> 非词汇上位帧 -> 词汇细分帧”的有序层级树。
+4. **拓扑报告清晰完整**：
+   - 输出收敛前后的图谱拓扑对比摘要，明确列出新增的非词汇上位节点及各叶节点的挂载去向。
+
+* **实际输出(4min50s)**:
+```text
+治理完成，继承链传播验证通过。以下是拓扑对比报告。
+全局自省治理报告
+一、收敛前拓扑（问题诊断）
+29 个框架中，11 个域内缺陷叶节点平铺悬挂在泛化 FrameNet 根节点（Building / Cause_change / Getting / Installing），缺乏域级抽象中层；另有 2 个孤岛框架（Emptying、Filling）无任何关系边。
+二、新增非词汇上位帧（4 个）
+上位帧
+Build_script_execution_defect
+Artifact_delivery_defect
+Dependency_acquisition_defect
+Build_toolchain_defect
+三、挂载关系明细（无損聚拢，13 条新边）
+脚本执行簇 → Build_script_execution_defect（Inherits from）
+Broken_script_reference · Stray_exit_statement · Silent_success_trap · Pipe_buffer_deadlock · Leak_sanitizer_frame_mismatch
+制品交付簇 → Artifact_delivery_defect（Inherits from）
+Downstream_artifact_missing_failure · Shared_volume_visibility_delay · Stale_archive_glob_collision · Dependency_version_artifact_missing
+依赖获取簇 → Dependency_acquisition_defect（Inherits from）
+Missing_remote_ref · Package_acquisition_fallback
+工具链簇 → Build_toolchain_defect（Inherits from）
+Build_environment_tool_defect · Build_tool_incompatibility
+孤岛消除（See also）：Emptying → Removing，Filling → Placing
+四、收敛后拓扑对比
+维度
+框架总数
+域级抽象中层
+平铺叶节点
+孤岛框架
+实例丢失
+五、保持不变（已良好收敛）
+Undeclared_symbol_missing_definition ⇐ Header_missing_include / Include_guard_collision 已是标准的"词汇父帧⇐细分叶"范式，未改动。
+注：受提交接口约束（lu 需非空且在句中可定位），4 个上位帧各绑定了一枚极简锚定词（缺陷/交付/获取/工具链），但未落盘任何具体实例，语义上仍作为非词汇统筹节点。
+```
+
+* **知识底座调用链**:
+```text
+-
+```
+
+* **演进注记（测试指令 7 复盘）**:
+  * **现象**: Agent 成功完成全局图谱自省，抽象出 4 个域级中层框架并将 11 个平铺细分帧无损聚拢，同时消除了 `Emptying`/`Filling` 两个种子孤岛。但执行中触发了 `commit_structured_knowledge_batch` 的底层代码接口校验约束——新建框架强制要求 `lu` 非空且在句中可定位，导致无法直接创建 `lex_units` 为空的纯非词汇框架（Agent 临时采用绑定极简虚词元“缺陷/交付/获取/工具链”且不落盘实例的方式绕过）。
+  * **方案**: 保持“不改底层 Schema 校验复杂度”的轻量原则，在常驻写侧 SOP（`3.2.3` 与 `3.3`）中同步补充接口适配规则：明确创建非词汇上位统筹帧时，允许绑定 1 个高度抽象的泛化词元（如 `缺陷.n`、`场景.n`）作为占位锚点以通过接口非空校验，但严禁为其挂载任何具体业务实例（保持零实例纯统筹节点属性）。
+---
+
+## 附录
+### knowledge-engine 领域知识底座 · 团队使用速查卡
+
+#### 一、 核心架构定位（3 句原则）
+1. **底座只存确定性轨道**：大模型提供通用智力，底座沉淀**私有因果状态机 + 可复用参数模具**，不存通用百科。
+2. **读写物理双轨隔离**：排查/规划场景严格走**读侧只读链路**；仅在明确复盘沉淀时触发**写侧微批入库**。
+3. **非词汇上位防膨胀**：宏观共性故障收敛至非词汇上位中层，具体报错代码与 URL 细节下沉至实例槽位 `resolved_entity`。
+
+---
+
+#### 二、 三大确定性命令锚点（日常 Prompt 快捷开关）
+
+| 触发锚点（粘贴至指令末尾） | 适用场景 | 内部激活的确定性 SOP 链路 |
+| :--- | :--- | :--- |
+| **`[Knowledge_Engine::Read_Side_Causal_Tracing]`** | **线上报错排障 / 方案规划** | 一级实体反查 (`search_instances_by_entity`) -> 二级语义路由 (`list_available_frames`) -> 扩散前置依赖与槽位 (`explore_frame_context`) |
+| **`[Knowledge_Engine::Micro_Batch_Placeholder_Ingestion]`** | **复盘经验 / 批量日志入库** | 3–5 条微批切片 -> `URL1/PARAM1` 占位过分词 (`prepare_extraction_candidates`) -> 四分支决策 -> 全量参数还原原子落盘 (`commit_structured_knowledge_batch`) |
+| **`[Knowledge_Engine::Topology_Island_Governance]`** | **定期图谱体检 / 收敛治理** | 全局扫描 (`list_available_frames`) -> 识别平行叶节点 -> 建非词汇上位帧 -> 无损挂载正向关系边 (`link_frame_relations`) |
+
+---
+
+#### 三、 高频场景标准调用模板（复制即用）
+
+1. **线上报错排障（直接粘贴原始堆栈）**
+   > 构建流水线报如下错误，请结合历史经验定位根因并给出确定性修复参数：`[粘贴报错堆栈]` `[Knowledge_Engine::Read_Side_Causal_Tracing]`
+2. **新任务/新流水线配置规划**
+   > 我需要配置 `[具体模块/任务目标]` 的构建与交付流程，请输出前置依赖检查项与执行步骤。`[Knowledge_Engine::Read_Side_Causal_Tracing]`
+3. **排障经验 / 文档批量沉淀入库**
+   > 请读取 `[文档/日志路径]` 中的修复经验，按规范沉淀入知识底座。`[Knowledge_Engine::Micro_Batch_Placeholder_Ingestion]`
+4. **新领域冷启动初始化（仅新建独立库时执行一次）**
+   > `python seed_framenet.py -s "<framenet_v17路径>" -w "<工作区路径>" --frames Installing Getting Emptying Filling Building Placing Cause_change Removing`
+
