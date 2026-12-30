@@ -137,9 +137,10 @@ python .\scripts\configure_engine.py --show
          执行**本体对齐（Ontology Alignment）**与**集合交集运算（Set Intersection）**。将**正交基元关键字表**与 `frame_index.md` 中的 **FrameNet v1.7** 框架进行匹配，输出命中框架的 CLI 参数序列。
 
          ### 执行约束
-         1. **外存分段检索（Out-of-Core Grep Retrieval）**：禁止全量读取 `frame_index.md`。必须使用 `grep` / `Select-String` 匹配行首正则（`^\|(CandidateA|CandidateB)\|`）或核心词元，仅提取候选子集进行比对。
-         2. **词法上位扩展（Hypernym & Formal Bridging）**：检索前将工程动词扩展为英语抽象上位词（例：`解压` $\rightarrow$ `Emptying|Removing`；`修改` $\rightarrow$ `Cause_change|Altering`；`配置` $\rightarrow$ `Adjusting`；`测试` $\rightarrow$ `Inspecting|Assessing`）。
-         3. **交集与边界隔离（Strict Intersection & OOV Drop）**：仅保留 `frame_index.md` 中确切存在的原生框架名（如 `Getting`, `Building`）；零交集基元直接丢弃（Drop OOV），禁止强制映射。
+         1. **外存分段检索（Out-of-Core Grep Retrieval）**：禁止全量读取 `frame_index.md`。使用 `grep` / `Select-String` 按行首正则（`^\|(CandidateA|CandidateB)\|`）检索候选子集。
+         2. **词法上位扩展（Hypernym Bridging）**：将工程动词扩展为英语抽象上位词进行检索（例：`解压` $\rightarrow$ `Emptying`；`修改` $\rightarrow$ `Cause_change`；`配置` $\rightarrow$ `Adjusting`；`校验` $\rightarrow$ `Operational_testing`）。
+         3. **一对一排他消歧（1:1 Winner-Take-All Disambiguation）**：**每个本地基元最多输出 1 个最精确的原生框架**。严禁同时召回具有父子继承关系的框架（如保留 `Building` 则必须剔除 `Creating`）或近义重叠框架（如 `Getting` 与 `Importing`/`Transfer` 互斥）。
+         4. **动作语义边界与 OOV 丢弃（Action Boundary & Drop OOV）**：仅保留实际改变系统/文件/代码状态的工程执行框架；纯人工管理或流程分诊基元（如转派、豁免）一律判定为 OOV 直接丢弃。
 
          ### Few-Shot 范式
          - **输入基元**：`Build_Compile` (`{构建.v, 编译.v, 打包.v}`) $\rightarrow$ **命中锚点**：`Building`
