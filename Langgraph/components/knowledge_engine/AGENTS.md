@@ -10,6 +10,7 @@
   - `prepare_extraction_candidates(raw_text)`：本地分词、词表路由及滑窗上下文提取（0 Token）。
   - `save_lexicon_judgments(...)`：（可选）持久化新判定 MWE/LU 词元。
   - `commit_structured_knowledge_batch(items=[...])`：单次批量原子落盘与索引热更新。
+  - `link_frame_relations(source_frame, relations)`：**图谱治理工具**，为已存在的框架补挂单向主动正向关系边（消除孤岛框架）。  
 - **安全硬约束**：禁止直接 I/O 修改底层 JSON/JSONL；纯排查/问答场景严禁调用任何写侧工具。
 
 ## 2. 读侧 SOP（规划与排障流水线）
@@ -32,6 +33,8 @@
    - **关系边枚举**：仅限 `Inherits from | Uses | Subframe of | Precedes | Perspective on | Is Causative of | Is Inchoative of | See also`。
    - **槽位与共指消解（Role & Coreference）**：`text` 填当前句显性片段（省略填 `null`）；`resolved_entity` 结合 `prev_sentences` 还原代词/省略主宾语为完整标准实体名（保留路径/报错码/文件名）。
 3. **原子提交**：打包全量事件调用 `commit_structured_knowledge_batch(items=[...])`（连续 MWE 设 `is_mwe=true` 无 `+` 号；非连续轻动词额外传 `mwe_pattern_key`），落盘后仅汇报命中/新增的 `frame_name`、激活词元及核心槽位实体。
+4. **图谱治理（补全孤岛关系）**：若收到拓扑检查或关系补全指令，先通过 `list_available_frames` 与 `explore_frame_context` 识别未挂载上位种子的孤岛帧，再调用 `link_frame_relations(source_frame, relations)` 补全主动正向关系边（严禁传反向标签）。
+
 
 [Knowledge_Engine::Read_Write_SOP]
 [FrameNet::Semantic_Fission_And_Grounding]
