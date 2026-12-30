@@ -201,38 +201,20 @@ python .\scripts\seed_framenet.py -w "D:\(\path\to\your_workspace\)" -s "D:\data
 
 ---
 
-## 五、 宿主系统集成规范
+## 五、 宿主系统集成规范（双模式接入）
 
-1. **LLM 依赖注入**：宿主侧通过构造函数属性注入实现了 `StructuredLLMProtocol`（内部封装 `ResilientChatModel`）的适配器，使知识底座自动享受输入控制字符清洗、结构化 JSON 自愈、备用模型容灾与 Token 成本追踪。
-2. **禁止直接操作数据目录**：上层业务 Agent 读写知识库必须通过仓储适配器或查询组件接口，严禁绕过接口直接修改 `frames/*.json` 或 `instances/*.jsonl`。
-3. **封装为mcp**：opencode配置实例：
-   ```json
-   {
-  "$schema": "https://opencode.ai/config.json",
-  "model": "litellm/***",
-  "provider": {
-    "litellm": {
-      "npm": "@ai-sdk/openai-compatible",
-      "name": "litellm",
-      "models": {
-      },
-      "options": {
-        "baseURL": "***",
-        "apiKey": "***",
-        "headers": {
-          "x-reasoning-format": "reasoning"
-        }
-      }
-    }
-  },
-  "permission": {
-    "skill": {
-      "*": "ask",
-      "skill-creator": "allow"
-    },
-    "knowledge-engine_*": "deny"
-  },
-  "plugin": ["@wecode/skill-opencode-plugin"],
+本引擎支持以下两种零侵入集成模式，满足从“个人/团队 Agent 外挂外脑”到“后台高并发批处理流水线”的全场景需求：
+
+### 模式 A：MCP Server 挂载主流 Agent（零额外 API 成本，推荐）
+
+通过 `mcp_server.py` 将知识底座封装为标准 **Model Context Protocol (MCP)** 服务，直接挂载至 **OpenCode、Claude Code、Codex** 等具备强推理能力的宿主 Agent：
+
+* **本地零 Token 预处理**：`prepare_extraction_candidates` 仅在本地执行分词与词表路由（`ai_judge=None`），将消歧、裂变与槽位共指还原直接交由宿主 Agent 在单次思考中完成，再通过 `commit_structured_knowledge_batch` 原子落盘。
+* **读写严格隔离**：读侧提供 `search_instances_by_entity`（排障反查入口）、`list_available_frames`、`explore_frame_context` 与 `query_event_instances`；写侧配套 `link_frame_relations` 图谱治理工具消除孤岛。
+
+**MCP 挂载配置示例（OpenCode / Claude Desktop）**：
+
+```json
   "mcp": {
     "servers": {
       "knowledge-engine": {
@@ -246,29 +228,28 @@ python .\scripts\seed_framenet.py -w "D:\(\path\to\your_workspace\)" -s "D:\data
         "timeout": 30000
       }
     }
-  },
-  "agent": {
-    "plan": {
-      "permission": {
-        "knowledge-engine_list_available_frames": "allow",
-        "knowledge-engine_explore_frame_context": "allow",
-        "knowledge-engine_query_event_instances": "allow"
-      }
-    },
-    "build": {
-      "permission": {
-        "knowledge-engine_*": "allow"
-      }
-    }
   }
-}
-   ```
+```
+
+*(注：建议同步将配套的 `AGENTS.md` 操作协议放入工作空间根目录，以约束宿主 Agent 严格遵守读写分离与正则命名铁律。)*
+
+### 模式 B：Python SDK 独立工作流编排（依赖倒置注入）
+
+若需在后台异步批处理或自定义 LangGraph 状态机中独立运行：
+
+1. **LLM 依赖注入**：宿主侧通过构造函数属性注入实现了 `MWEJudge`、`LUJudge`、`FrameMatchJudge`、`FrameCreator` 与 `RoleExtractor` 协议的适配器，使知识底座自动享受结构化 JSON 自愈、模型降级容灾与 Token 成本追踪。
+2. **禁止直接操作数据目录**：上层业务 Agent 读写知识库必须通过 `FrameRepositoryAdapter` / `InstanceRepositoryAdapter` 或 MCP 工具接口，严禁绕过接口直接修改 `frames/*.json` 或 `instances/*.jsonl`。
+
 ---
 
 ## 六、 运行端到端验证示例
 
 ```powershell
+# 1. 运行 SDK 独立流水线异步验证示例
 python .\examples\run_frame_resolver_demo.py
+
+# 2. 启动 MCP 服务端（供宿主 Agent 通过 stdio 连接）
+python .\mcp_server.py
 ```
 
 ## 七、 实战测试
