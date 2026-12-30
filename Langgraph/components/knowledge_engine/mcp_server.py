@@ -342,5 +342,62 @@ async def commit_structured_knowledge_batch(
         indent=2,
     )
 
+@mcp.tool()
+def link_frame_relations(
+    source_frame: str,
+    relations: List[Dict[str, str]],
+) -> str:
+    """
+    【写侧图谱治理】为已存在的 source_frame 补充单向主动正向关系边（自动去重、校验目标帧存在性并热更新内存反向索引）。
+    - source_frame: 起点框架名称（如 "Artifact_production"）
+    - relations: [{"relation_type": "Inherits from|Uses|Subframe of|Precedes|Perspective on|Is Causative of|Is Inchoative of|See also", "target_frame": "目标帧名称"}]
+    """
+    existing = frame_adapter.get_frame(source_frame)
+    if existing is None:
+        return json.dumps({"error": f"起点框架 '{source_frame}' 不存在"}, ensure_ascii=False)
+
+    all_names = set(frame_adapter.list_all_frame_names())
+    current_pairs = {(r.relation_type, r.target_frame) for r in existing.relations}
+    added: List[Dict[str, str]] = []
+    skipped: List[str] = []
+
+    updated_relations = list(existing.relations)
+    for r in relations:
+        rel_type_str = r.get("relation_type", "")
+        target = r.get("target_frame", "")
+        if target not in all_names:
+            skipped.append(f"目标框架不存在: {target}")
+            continue
+        if target == source_frame:
+            skipped.append(f"禁止自环: {target}")
+            continue
+        try:
+            rel_enum = FrameRelationType(rel_type_str)
+        except ValueError:
+            skipped.append(f"非法关系类型(严禁传反向标签): {rel_type_str}")
+            continue
+
+        if (rel_enum, target) not in current_pairs:
+            updated_relations.append(FrameRelation(relation_type=rel_enum, target_frame=target))
+            current_pairs.add((rel_enum, target))
+            added.append({"relation_type": rel_enum.value, "target_frame": target})
+
+    if added:
+        # 构造更新后的 FrameObj 并复用 save_new_frame 原子覆写磁盘 + 刷新内存双索引
+        updated_frame = existing.model_copy(update={"relations": updated_relations})
+        frame_adapter.save_new_frame(updated_frame)
+        raw_frame_repo.flush()
+
+    return json.dumps(
+        {
+            "status": "linked" if added else "no_changes",
+            "source_frame": source_frame,
+            "added_relations": added,
+            "skipped_reasons": skipped,
+        },
+        ensure_ascii=False,
+        indent=2,
+    )
+
 if __name__ == "__main__":
     mcp.run(transport="stdio")
