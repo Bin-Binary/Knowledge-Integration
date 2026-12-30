@@ -205,7 +205,64 @@ python .\scripts\seed_framenet.py -w "D:\(\path\to\your_workspace\)" -s "D:\data
 
 1. **LLM 依赖注入**：宿主侧通过构造函数属性注入实现了 `StructuredLLMProtocol`（内部封装 `ResilientChatModel`）的适配器，使知识底座自动享受输入控制字符清洗、结构化 JSON 自愈、备用模型容灾与 Token 成本追踪。
 2. **禁止直接操作数据目录**：上层业务 Agent 读写知识库必须通过仓储适配器或查询组件接口，严禁绕过接口直接修改 `frames/*.json` 或 `instances/*.jsonl`。
-
+3. **封装为mcp**：opencode配置实例：
+   ```json
+   {
+  "$schema": "https://opencode.ai/config.json",
+  "model": "litellm/***",
+  "provider": {
+    "litellm": {
+      "npm": "@ai-sdk/openai-compatible",
+      "name": "litellm",
+      "models": {
+      },
+      "options": {
+        "baseURL": "***",
+        "apiKey": "***",
+        "headers": {
+          "x-reasoning-format": "reasoning"
+        }
+      }
+    }
+  },
+  "permission": {
+    "skill": {
+      "*": "ask",
+      "skill-creator": "allow"
+    },
+    "knowledge-engine_*": "deny"
+  },
+  "plugin": ["@wecode/skill-opencode-plugin"],
+  "mcp": {
+    "servers": {
+      "knowledge-engine": {
+        "type": "local",
+        "command": [
+          "D:\\code-repo\\Knowledge-Integration\\langgraph\\.venv\\Scripts\\python.exe",
+          "D:\\code-repo\\Knowledge-Integration\\langgraph\\components\\knowledge_engine\\mcp_server.py"
+        ],
+        "cwd": "D:\\code-repo\\Knowledge-Integration\\langgraph\\components\\knowledge_engine",
+        "enabled": true,
+        "timeout": 30000
+      }
+    }
+  },
+  "agent": {
+    "plan": {
+      "permission": {
+        "knowledge-engine_list_available_frames": "allow",
+        "knowledge-engine_explore_frame_context": "allow",
+        "knowledge-engine_query_event_instances": "allow"
+      }
+    },
+    "build": {
+      "permission": {
+        "knowledge-engine_*": "allow"
+      }
+    }
+  }
+}
+   ```
 ---
 
 ## 六、 运行端到端验证示例
