@@ -131,7 +131,7 @@ python .\scripts\configure_engine.py --show
 
 * **关键字表和framenet_v17语义交集，获取原生框架种子名**: 让AI根据关键字表和原生框架索引做语义匹配，获取框架名称
 
-      * **提示词**：
+  * **提示词**：
       ```markdown
          ### 目标与算子
          执行**本体对齐（Ontology Alignment）**与**集合交集运算（Set Intersection）**。将**正交基元关键字表**与 `frame_index.md` 中的 **FrameNet v1.7** 框架进行匹配，输出命中框架的 CLI 参数序列。
@@ -157,7 +157,7 @@ python .\scripts\configure_engine.py --show
 
 * **使用脚本生成种子**: 从本地已下载的 `framenet_v17` 物理目录解析导入通用英文/跨语言核心种子框架（`status="verified"`）：
 ```powershell
-python .\scripts\seed_framenet.py -w "D:\(\path\to\your_workspace\)" -f "D:\datasets\framenet_v17" --frames Creating Causation Deciding Finding_out
+python .\scripts\seed_framenet.py -w "D:\(\path\to\your_workspace\)" -s "D:\datasets\framenet_v17" --frames Creating Causation Deciding Finding_out
 ```      
 ---
 
