@@ -3,7 +3,6 @@ from .config import (
     DEFAULT_CONFIG_PATH,
     EngineConfig,
     LifecycleConfig,
-    LLMConfig,
     NLPConfig,
     StorageConfig,
 )
@@ -78,7 +77,6 @@ __all__ = [
     "StorageConfig",
     "LifecycleConfig",
     "NLPConfig",
-    "LLMConfig",
     # 仓储
     "JsonLexiconRepository",
     "JsonFrameRepository",
