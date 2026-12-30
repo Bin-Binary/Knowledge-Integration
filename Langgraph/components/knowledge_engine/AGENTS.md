@@ -41,7 +41,13 @@
    - **句法结构与搭配消歧**：结合完整句法依存结构与上下文语境排除同形多义词干扰。
    - **论元本体类型与 FE 匹配**：校验施事者与受事在上下文中的本体类别，验证句子核心成分能否严丝合缝填入候选帧 `Core FEs` 且不违背语义约束。
 
-3. **四分支框架决策（Frame Decision & Fission Rules）**：
+3. **四分支与双层本体决策（Lexical vs. Non-Lexical Frame Governance）**：
+   - **本体分层铁律（Anti-Fragmentation Lock）**：
+     - **非词汇框架（Non-Lexical Frames）**：`lex_units` 为空，零直接实例，专职统筹语义拓扑结构。
+       - *Few-Shot 范式*：上位抽象节点（如 `Artifact_lifecycle_defect` 统筹各类制品异常）、中间过渡节点（如 `Dependency_resolution_state` 衔接配置与构建）、宏观事件统筹场景（如 `Build_failure_scenario` 统筹排查与修复双视角）。
+     - **词汇框架（Lexical Frames）**：必须包含激活词元（`LUs`）并挂载具体实例。**严禁为同质化词项变体或孤立表层症状单独派生叶节点**，必须收敛至同一宏观词汇帧，细节差异下沉至实例槽位 `resolved_entity`。
+       - *Few-Shot 范式*：`{缺头文件包含, 头文件守卫冲突, 宏开关关闭}` -> 统一收敛至 `Undeclared_symbol_failure`（具体头文件名与宏名写入 `resolved_entity`）；`{空指针解引用, 释放后使用}` -> 统一收敛至 `Memory_safety_defect`。
+
    - **分支 A（Matched 复用）**：候选帧 `definition` 与 `Core FEs` 完全覆盖当前语义，直接复用。
    - **分支 B（Fission 裂变——满足以下任一核心冲突即派生子帧）**：
      1. *核心槽位冲突*：必要参与者（Core FE）的数量或类型不同。
@@ -60,5 +66,9 @@
 ### 3.3 逐批原子提交与图谱治理
 - **原子提交**：每批推理完成即刻调用 `commit_structured_knowledge_batch(items=[...])` 落盘并刷新索引（连续 MWE 设 `is_mwe=true` 无 `+` 号；非连续轻动词额外传 `mwe_pattern_key`），输出精简批次摘要（`批次号 | 命中/新增框架 | 激活词元 | 落盘实例数`）。
 *anchor* [Knowledge_Engine::Micro_Batch_Placeholder_Ingestion]
-- **图谱治理**：收到拓扑检查或关系补全指令时，先调用 `list_available_frames` 与 `explore_frame_context` 定位未挂载上位种子的孤岛帧，再调用 `link_frame_relations(source_frame, relations)` 补全主动正向关系边。
-*anchor* [Knowledge_Engine::Topology_Island_Governance]
+- **图谱治理与自省收敛（Topology Governance & Self-Reflection）**：收到拓扑检查或本体收敛指令时：
+  1. 调用 `list_available_frames` 与 `explore_frame_context` 遍历全量框架的 `definition`、`lex_units` 与现有关系边；
+  2. **孤岛挂载**：识别未挂载上位种子的孤岛帧，补全主动正向关系边；
+  3. **同族上位收敛（无损聚拢）**：识别语义同族的 2 个及以上平行细分帧（如各类头文件/符号未定义子帧），**严禁删除已有框架或修改底层文件**，而是通过创建空的**非词汇上位框架**（空 `lex_units`）或选定最泛化上位节点，调用 `link_frame_relations(source_frame, relations)` 建立 `Inherits from` / `Subframe of` 边将平行叶节点向上聚拢，形成“非词汇上位帧 -> 词汇细分帧”的收敛拓扑。
+  *anchor* [Knowledge_Engine::Topology_Island_Governance]
+
