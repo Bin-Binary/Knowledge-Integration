@@ -20,22 +20,45 @@
    - **规划模式**：前置满足 `prev_step_hints` 依赖动作，输入参数覆盖全部 `merged_core_elements`。
 3. **同帧案例补充**：仅当步骤 1 返回案例不足时，再按需补充调用 `query_event_instances` 获取该框架下的其他历史参数与实体状态锚点。
 
-## 3. 写侧 SOP（预处理 → 推理判别 → 原子落盘）
-1. **前置清洗与路由**：将长难句拆分为短陈述句，剔除堆栈时间戳与深层括号（长路径暂用代称，落盘前还原），调用 `prepare_extraction_candidates(raw_text)`。
-2. **四维语义判别（单次推理完成）**：
-   - **词元筛选（MWE/LU）**：合并轻动词结构（`进行+旋转`）与动补搭配（`勾勒出`），剔除“动词+物理宾语”；仅保留动作动词（`.v`）、过程名词（`.n`）、度量形容词（`.a`），严禁收入纯物理实体名词或虚词。
-   - **四分支框架决策**：
-     1. *Matched（复用）*：`definition` 与 `Core FEs` 完全覆盖则直接复用。
-     2. *Fission（裂变）*：仅当角色类型/数量、体貌阶段结果（建 `Precedes` 边）或视角/前置条件（建 `Perspective on`/`Inherits from` 边）存在实质冲突时派生子帧。
-     3. *Merge（禁裂变）*：词性/语态变化、标量两极、同义缩写强制合并至现有帧。
-     4. *Cold Start（冷启动）*：无候选帧时新建，**必须**挂载至至少 1 个 `existing_frame_names` 上位框架（`Inherits from`/`Uses`），严禁生成孤立子图。
-   - **命名正则**：新建 `frame_name` 严格匹配 `^[A-Z][a-z0-9_]*$`。
-   - **关系边枚举**：仅限 `Inherits from | Uses | Subframe of | Precedes | Perspective on | Is Causative of | Is Inchoative of | See also`。
-   - **槽位与共指消解（Role & Coreference）**：`text` 填当前句显性片段（省略填 `null`）；`resolved_entity` 结合 `prev_sentences` 还原代词/省略主宾语为完整标准实体名（保留路径/报错码/文件名）。
-3. **原子提交**：打包全量事件调用 `commit_structured_knowledge_batch(items=[...])`（连续 MWE 设 `is_mwe=true` 无 `+` 号；非连续轻动词额外传 `mwe_pattern_key`），落盘后仅汇报命中/新增的 `frame_name`、激活词元及核心槽位实体。
-4. **图谱治理（补全孤岛关系）**：若收到拓扑检查或关系补全指令，先通过 `list_available_frames` 与 `explore_frame_context` 识别未挂载上位种子的孤岛帧，再调用 `link_frame_relations(source_frame, relations)` 补全主动正向关系边（严禁传反向标签）。
+## 3. 写侧 SOP（微批占位清洗 -> 四维语义判别 -> 还原落盘与治理）
 
+### 3.1 微批切片与占位保真清洗（Agent 侧前置适配，调用 `prepare_extraction_candidates` 前执行）
+- **微批流式调度**：多条经验或长文档强制按 **3–5 条独立事件/批** 切片执行完整闭环，严禁全量攒批。
+- **句法保真与占位路由**：为保障底层 `SyntacticParser` 正常解析完整句法依存上下文（严禁截断为孤立短语碎片），拆分长难句时遇长 URL、多行源码/参数或堆栈路径，必须由 Agent 先用纯字母数字组合占位符如（`URL1`、`PARAM1`、`PATH1`）暂代，再传入 `prepare_extraction_candidates(raw_text)`，全量保留参数模具供 3.3 步还原。
 
-[Knowledge_Engine::Read_Write_SOP]
-[FrameNet::Semantic_Fission_And_Grounding]
-[NLP::Coreference_And_Slot_Extraction]
+### 3.2 四维语义判别（基于预处理 TaskSkeleton 单次推理完成）
+结合 `verified_triggers`、`raw_content_words`、`prev_sentences` 与 `existing_frame_names`，按目标词跨度（Span）隔离执行以下判别：
+
+1. **词元与 MWE 筛选（Lexicon & MWE Filtering）**：
+   - **MWE 捆绑**：合并具有单一完整事件语义的连续搭配（动补结构如 `勾勒出`）与非连续搭配（轻动词结构如 `进行+旋转`）；剔除普通“动词+物理宾语”。
+   - **语法白名单与实体过滤**：仅准入动作/状态动词（`.v`）、事件/过程名词（`.n`）及已建帧的度量形容词/副词（`.a`/`.adv`）；**严格剔除**功能虚词、纯物理实体名词（仅充当角色 FE，不激发帧）以及 `URL1`/`PARAM1` 等占位符与源码符号。
+   - **词表增量沉淀**：新判定的有效 MWE 或事件词元，按需调用 `save_lexicon_judgments` 持久化。
+
+2. **多维语义消歧（Semantic Disambiguation）**：
+   - **句法结构与搭配消歧**：结合完整句法依存结构与上下文语境排除同形多义词干扰。
+   - **论元本体类型与 FE 匹配**：校验施事者与受事在上下文中的本体类别，验证句子核心成分能否严丝合缝填入候选帧 `Core FEs` 且不违背语义约束。
+
+3. **四分支框架决策（Frame Decision & Fission Rules）**：
+   - **分支 A（Matched 复用）**：候选帧 `definition` 与 `Core FEs` 完全覆盖当前语义，直接复用。
+   - **分支 B（Fission 裂变——满足以下任一核心冲突即派生子帧）**：
+     1. *核心槽位冲突*：必要参与者（Core FE）的数量或类型不同。
+     2. *体貌与结果蕴含不同（Aspect & Entailment）*：未完成体（过程，如“寻找”）与完成体（结果，如“找到”）状态蕴含不同，裂变并建立 `Precedes` 时序边。
+     3. *参与者视角冲突（Perspective）*：同一帧内两核心槽位在单句中互斥，裂变并建立 `Perspective on` 边。
+     4. *背景预设冲突（Presupposition）*：动作发生前的世界状态前提相反（如 `Creating` 预设不存在 vs `Repairing` 预设存在但损坏），裂变并建立 `Inherits from` 边。
+     5. *核心语义焦点偏移*：核心受事角色发生系统性错位（如“涂抹[载体表面]” vs “绘制[生成成品]”）。
+   - **分支 C（Merge 禁裂变）**：纯词性/语态变化（`.v`/`.n`/被动）、标量正反两极（高/低延迟、命中/未命中）、方言/同义缩写（`k8s`/`kubernetes`）**严禁裂变**，强制合并至现有帧。
+   - **分支 D（Cold Start 冷启动新建）**：无候选帧覆盖时归纳概念场景，按“缺少则事件不成立”原则划分 `Core` 与 `Peripheral` FEs，校验全量 `lex_units` 角色一致性，并**强制挂载**至至少 1 个 `existing_frame_names` 上位框架（`Inherits from`/`Uses`），严禁生成孤立子图。
+   - **命名与关系铁律**：新建 `frame_name` 严格匹配 `^[A-Z][a-z0-9_]*$`；关系边仅限主动正向枚举：`Inherits from | Uses | Subframe of | Precedes | Perspective on | Is Causative of | Is Inchoative of | See also`。
+
+4. **槽位填充与全量参数还原（Slot Filling & Parameter Grounding）**：
+   - **`text`**：严格抽取当前单句显性出现的精确文本片段（表层省略填 `null`，**彻底抛弃 CNI/DNI/INI 学术标签**）。
+   - **`resolved_entity`**：结合 `prev_sentences` 前文滑窗完成代词与省略论元的共指消解，同时**强制将 3.1 步的纯字母数字占位符（`URL1`、`PARAM1`、`PATH1` 等）还原为原始完整 URL、代码参数、脚本路径与报错码**，沉淀为确定性参数模具。
+
+### 3.3 逐批原子提交与图谱治理
+- **原子提交**：每批推理完成即刻调用 `commit_structured_knowledge_batch(items=[...])` 落盘并刷新索引（连续 MWE 设 `is_mwe=true` 无 `+` 号；非连续轻动词额外传 `mwe_pattern_key`），输出精简批次摘要（`批次号 | 命中/新增框架 | 激活词元 | 落盘实例数`）。
+- **图谱治理**：收到拓扑检查或关系补全指令时，先调用 `list_available_frames` 与 `explore_frame_context` 定位未挂载上位种子的孤岛帧，再调用 `link_frame_relations(source_frame, relations)` 补全主动正向关系边。
+
+[Computational_Linguistics::Valence_And_Presupposition_Fission]
+[Knowledge_Engine::Two_Stage_Placeholder_Grounding]
+[FrameNet::Deterministic_SOP_Execution]
+
