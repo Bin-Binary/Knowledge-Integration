@@ -99,11 +99,65 @@ python .\scripts\configure_engine.py --show
 ```
 
 ### 3. 导入 FrameNet v17 种子框架（可选）
-从本地已下载的 `framenet_v17` 物理目录解析导入通用英文/跨语言核心种子框架（`status="verified"`）：
+
+* **关键字表聚类去重，防骨架过细**: 先让AI根据历史语料按照*语义等价类*,归并成N个核心基元关键字，同时保留同义词，比如:
+   * **产物获取类**: （下载.v、拉取.v、取包.v、artget.v）
+   * **构建编译类**: （构建.v、编译.v、打包.v）
+   * **文件操作类**: （复制.v、cp.v、移动.v、mv.v）
+
+   * **提示词**：
+   ```markdown
+      ### 目标与算子
+      执行**词法归一化（Lexical Normalization）**与**宏原语等价类划分（Macro-Primitive Equivalence Partitioning）**。读取 `tmp_corpora.txt`，输出高内聚、低碎片化的**正交基元关键字表**至 `./orthogonal_primitive_keyword_table.md`。
+
+      ### 核心约束
+      1. **宏原语粒度锁定（Macro-Granularity Lock）**：严格控制在 **8–10 个**领域宏动作原语内。禁止按微观增删改（CRUD）拆分同类操作（例如：代码的新增、修改、删除必须统一归并至 `Code_Patch`）。
+      2. **状态转移语义定义（State-Transition Semantics）**：每条 `Operational_Semantics` 必须显式包含 `状态转移（Pre-State → Post-State）` 与 `副作用（Side-Effect）`，作为基元间正交互斥（Mutually Exclusive）的判定依据。
+      3. **字节级无损映射（Byte-Exact Lossless Aliasing）**：全量遍历 `tmp_corpora.txt`，将 100% 原始词项原封不动（严禁增删空格或下划线）归入对应 `Alias_Set`。
+
+      ### Few-Shot 映射范式
+      - `Artifact_Fetch` | 从远端读取字节流落盘（状态转移：远端只读 → 本地存在；副作用：磁盘写入） | `{下载.v, 拉取.v, 取包.v, artget.v}`
+      - `Code_Patch` | 修改源码/脚本文本以修复缺陷（状态转移：缺陷代码 → 修复代码；副作用：改变源码语义） | `{修复.v, 修改.v, 新增.v, 删除误加.v}`
+
+      ### 输出与落盘规范
+      - **目标文件**：`./orthogonal_primitive_keyword_table.md`（仅写入纯 Markdown 表格，零开场白、零附加校验表与解释段落）。
+      - **表头 Schema**：`| Primitive_ID | Operational_Semantics | Alias_Set |`
+      - **终端回显**：落盘完成后，仅输出基元总数、覆盖词项总数及命令锚点。
+
+      ### 输入源
+      - 文件路径：`tmp_corpora.txt`
+
+   ```
+
+* **关键字表和framenet_v17语义交集，获取原生框架种子名**: 让AI根据关键字表和原生框架索引做语义匹配，获取框架名称
+
+      * **提示词**：
+      ```markdown
+         ### 目标与算子
+         执行**本体对齐（Ontology Alignment）**与**集合交集运算（Set Intersection）**。将**正交基元关键字表**与 `frame_index.md` 中的 **FrameNet v1.7** 框架进行匹配，输出命中框架的 CLI 参数序列。
+
+         ### 执行约束
+         1. **外存分段检索（Out-of-Core Grep Retrieval）**：禁止全量读取 `frame_index.md`。必须使用 `grep` / `Select-String` 匹配行首正则（`^\|(CandidateA|CandidateB)\|`）或核心词元，仅提取候选子集进行比对。
+         2. **词法上位扩展（Hypernym & Formal Bridging）**：检索前将工程动词扩展为英语抽象上位词（例：`解压` $\rightarrow$ `Emptying|Removing`；`修改` $\rightarrow$ `Cause_change|Altering`；`配置` $\rightarrow$ `Adjusting`；`测试` $\rightarrow$ `Inspecting|Assessing`）。
+         3. **交集与边界隔离（Strict Intersection & OOV Drop）**：仅保留 `frame_index.md` 中确切存在的原生框架名（如 `Getting`, `Building`）；零交集基元直接丢弃（Drop OOV），禁止强制映射。
+
+         ### Few-Shot 范式
+         - **输入基元**：`Build_Compile` (`{构建.v, 编译.v, 打包.v}`) $\rightarrow$ **命中锚点**：`Building`
+
+         ### 输出规范
+         - **标准输出（STDOUT）**：仅输出空格分隔的原生框架名字符串（例：`Getting Building Placing`），零解释文本，直接适配 `seed_framenet.py --frames`。
+         - **末尾锚点**：换行输出本次沉淀的命令锚点。
+
+         ### 输入数据
+         1. 正交基元关键字表：`[粘贴数据]`
+         2. 索引文件路径：`[实际路径]`
+
+      ```
+
+* **使用脚本生成种子**: 从本地已下载的 `framenet_v17` 物理目录解析导入通用英文/跨语言核心种子框架（`status="verified"`）：
 ```powershell
 python .\scripts\seed_framenet.py -w "D:\(\path\to\your_workspace\)" -f "D:\datasets\framenet_v17" --frames Creating Causation Deciding Finding_out
-```
-
+```      
 ---
 
 ## 四、 核心工作流与原子能力说明
