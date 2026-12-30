@@ -6,6 +6,7 @@ import logging
 import os
 import re
 import sys
+import threading
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
@@ -63,13 +64,20 @@ instance_adapter = InstanceRepositoryAdapter(raw_instance_repo)
 
 # 懒加载本地 NLP 解析器（防启动握手超时）
 _parser_instance: Any = None
+_parser_lock = threading.Lock()
+
 def _get_parser() -> Any:
     global _parser_instance
     if _parser_instance is None:
-        import spacy
-        from knowledge_engine.trigger_extractor.steps import SpacySyntacticParser
-        _parser_instance = SpacySyntacticParser(spacy.load(cfg.nlp.spacy_model))
+        with _parser_lock:
+            if _parser_instance is None:
+                import spacy
+                from knowledge_engine.trigger_extractor.steps import SpacySyntacticParser
+                _parser_instance = SpacySyntacticParser(spacy.load(cfg.nlp.spacy_model))
     return _parser_instance
+
+# 增加后台预热线程（不阻塞 MCP 启动握手，2秒后静默就绪）
+threading.Thread(target=_get_parser, name="SpacyWarmup", daemon=True).start()
 
 # 纯本地规则模式（ai_judge=None，零外部 API 依赖）
 mwe_merger = HybridMWEMerger(lexicon_provider=lexicon_repo, ai_judge=None)
@@ -87,10 +95,10 @@ def save_lexicon_judgments(
     ignored_words: List[str],
 ) -> str:
     """
-    接收 agnet 对模糊搭配(MWE)和未知词(LU)的判别结果，直接沉淀到本地词表（下次查询 0 Token 直推）：
-    - verified_mwes: [{"pattern_key": "勾勒+出", "pos": "VERB", "is_contiguous": true, "sentence": "..."}]
-    - verified_lus:  [{"canonical_lu": "倾斜.n", "surface_form": "倾斜", "pos": "NOUN", "sentence": "..."}]
-    - ignored_words: ["画师", "炭笔"] (确认为纯物理实体或噪音，记录避免反复询问)
+    接收 Agent 对模糊搭配(MWE)和未知词(LU)的判别结果，直接沉淀到本地词表（下次查询 0 Token 直推）：
+    - verified_mwes: 连续词不带加号如 [{"pattern_key": "勾勒出", "pos": "VERB", "is_contiguous": true, "sentence": "..."}]；非连续词带加号如 {"pattern_key": "进行+旋转", "is_contiguous": false}
+    - verified_lus: [{"canonical_lu": "倾斜.n", "surface_form": "倾斜", "pos": "NOUN", "sentence": "..."}]
+    - ignored_words: ["画师", "炭笔"] (纯物理实体或噪音，忽略不入库)
     """
     for m in verified_mwes:
         lexicon_repo.enqueue_update(
@@ -106,6 +114,23 @@ def save_lexicon_judgments(
         )
     lexicon_repo.flush()
     return json.dumps({"status": "lexicon_updated", "mwe_count": len(verified_mwes), "lu_count": len(verified_lus)}, ensure_ascii=False)
+
+# 新增读侧跨帧实体/关键词反查工具（让线上排障一步直达相关帧，绝不误调写侧工具）
+@mcp.tool()
+def search_instances_by_entity(keyword: str, limit: int = 5) -> str:
+    """
+    【读侧快捷反查】直接按文件名、脚本名、报错关键字或标准实体名跨所有语义帧检索历史案例（无需预先知道 frame_name）。
+    线上报错排查时优先调用此工具，可瞬间定位命中的 frame_name 与历史根因实体。
+    """
+    matched_records: List[dict] = []
+    for fname in frame_adapter.list_all_frame_names():
+        records = retriever.retrieve_by_frame(frame_name=fname, limit=20)
+        for r in records:
+            if keyword in r.text_raw or any(keyword in rv.resolved_entity for rv in r.roles.values()):
+                matched_records.append(r.model_dump(mode="json"))
+                if len(matched_records) >= limit:
+                    return json.dumps(matched_records, ensure_ascii=False, indent=2)
+    return json.dumps(matched_records, ensure_ascii=False, indent=2)
 
 @mcp.tool()
 def list_available_frames() -> str:
