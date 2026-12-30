@@ -12,6 +12,7 @@
   - `commit_structured_knowledge_batch(items=[...])`：单次批量原子落盘与索引热更新。
   - `link_frame_relations(source_frame, relations)`：**图谱治理工具**，为已存在的框架补挂单向主动正向关系边（消除孤岛框架）。  
 - **安全硬约束**：禁止直接 I/O 修改底层 JSON/JSONL；纯排查/问答场景严禁调用任何写侧工具。
+---
 
 ## 2. 读侧 SOP（规划与排障流水线）
 1. **快捷实体反查（排障优先）**：若输入包含具体文件名、脚本路径或报错关键词，提取 1~2 个核心锚点词（如脚本名、产物名、报错码）调用 `search_instances_by_entity(keyword)`跨帧反查，直接定位命中的 `frame_name` 与历史根因实体；若为抽象任务规划，调用 `list_available_frames()` 匹配目标帧（禁止将原始日志传入写侧工具）。
@@ -19,6 +20,8 @@
    - **排障模式**：沿 `prev_step_hints` 逆向溯源上游根因及缺陷机制。
    - **规划模式**：前置满足 `prev_step_hints` 依赖动作，输入参数覆盖全部 `merged_core_elements`。
 3. **同帧案例补充**：仅当步骤 1 返回案例不足时，再按需补充调用 `query_event_instances` 获取该框架下的其他历史参数与实体状态锚点。
+*anchor* [Knowledge_Engine::Read_Side_Causal_Tracing]
+---
 
 ## 3. 写侧 SOP（微批占位清洗 -> 四维语义判别 -> 还原落盘与治理）
 
@@ -56,9 +59,6 @@
 
 ### 3.3 逐批原子提交与图谱治理
 - **原子提交**：每批推理完成即刻调用 `commit_structured_knowledge_batch(items=[...])` 落盘并刷新索引（连续 MWE 设 `is_mwe=true` 无 `+` 号；非连续轻动词额外传 `mwe_pattern_key`），输出精简批次摘要（`批次号 | 命中/新增框架 | 激活词元 | 落盘实例数`）。
+*anchor* [Knowledge_Engine::Micro_Batch_Placeholder_Ingestion]
 - **图谱治理**：收到拓扑检查或关系补全指令时，先调用 `list_available_frames` 与 `explore_frame_context` 定位未挂载上位种子的孤岛帧，再调用 `link_frame_relations(source_frame, relations)` 补全主动正向关系边。
-
-[Computational_Linguistics::Valence_And_Presupposition_Fission]
-[Knowledge_Engine::Two_Stage_Placeholder_Grounding]
-[FrameNet::Deterministic_SOP_Execution]
-
+*anchor* [Knowledge_Engine::Topology_Island_Governance]
