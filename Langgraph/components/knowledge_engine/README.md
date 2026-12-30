@@ -4,7 +4,7 @@
 
 
 **场景定位**
-
+> 精力只需要 100% 聚焦在打磨结构化事件（instances）和因果规律（frames）的纯度上
 * **别用知识图谱存通用百科**：大模型预训练知识已经覆盖了全人类常识，拿 FrameNet 存通用知识是自寻死路。
 * **存，私有因果状态机 + 参数模具**：在做垂直领域专家系统 / 自动化 Agent（例如一个能一步步指导新手纠偏的 AI 绘画教练，或自动执行复杂排障的运维 Agent）时，大模型本身虽然懂常识，但它每次推理的步长、检查项和参数规范是随机漂移的。
   大模型提供通用智力，你的底座提供确定性的执行轨道和可复用的结构化经验参数
@@ -213,3 +213,191 @@ python .\scripts\seed_framenet.py -w "D:\(\path\to\your_workspace\)" -s "D:\data
 ```powershell
 python .\examples\run_frame_resolver_demo.py
 ```
+
+## 七、 实战测试
+> 以按“初始化对齐 -> 写侧知识沉淀 -> 读侧因果推理”的闭环顺序进行端到端测试，验证底座的演进与推理能力
+
+### 测试指令 1 种子检索（验证读侧连通性）：
+> 重启后，在 OpenCode 中发送以下测试指令，验证内存三索引是否生效
+
+“查看当前知识库中已有哪些可用框架，并展开 Building 和 Placing 的前缀约束与核心槽位定义。”
+* **预期结果**：OpenCode 调用 list_available_frames 返回你刚导入的 8 个框架，并调用 explore_frame_context 输出清晰的核心槽位（Core FEs）与继承关系
+* **实际输出(耗时18.1s)**：
+```
+当前知识库共 8 个框架：Building、Cause_change、Emptying、Filling、Getting、Installing、Placing、Removing。
+Building（建造/组装）
+- 定义：Agent 把 Components 拼装/构建成 Created_entity。
+- 核心槽位：Agent、Components、Created_entity
+- 外围槽位：Instrument、Place、Purpose、Time、Means、Manner
+- 前后置约束：无
+Placing（放置）
+- 定义：Agent 将 Theme 放到目标位置 Goal（强调 Theme 而非 Goal 效果，区别于 Filling/Removing）。
+- 核心槽位：Agent、Theme、Goal、Cause
+- 外围槽位：Source、Path、Manner、Means、Place、Time、Area、Distance、Speed
+- 前后置约束：前置依赖步骤 → Removing（放置前需先移除/腾出）
+```
+
+* **知识底座调用链** : 
+1. knowledge-engine_list_available_frames  
+2. knowledge-engine_explore_frame_context [frame_name=Building] knowledge-engine_explore_frame_context [frame_name=Placing]
+---
+
+### 测试指令 2 写入私有因果链（验证冲突裂变与状态机挂载）：
+> 真实复杂排障案例进行灌入测试，验证底座能否将长篇人工经验拆解为条件触发 + 多阶段因果状态机并挂载到现有种子上
+
+“请将以下真实 CI/CD 排障复盘按因果状态机沉淀到知识库（保留脚本锚点与具体文件名作为标准实体参数）：
+kms_package 打包任务执行 build_image_tar.py 的 build_gv_task（第551行报 mv /usr1/build/output/kms_gv_runner.tar 失败，cannot stat: No such file or directory），该 tar 由上游 gv 任务产出（sdk_build.sh IMG_NAME=gv -> kms_gv_build.sh -> src/kms_gv/makefile.d -> build_docker_gv.py docker save 并 mv 到共享卷）。根因是产物链路存在两类缺陷：一是静默成功陷阱——build_docker_gv.py 参数不足时 return 0、kms_gv_build.sh 不校验产物，使上游任务可能成功退出但未产出 tar；二是下游 build_gv_task 对共享卷（NFS/EFS 属性缓存）的秒级可见性延迟零容忍，依赖任务刚结束即 mv 会因产物暂不可见而报错”
+* **预期结果**：
+	1. OpenCode 走 prepare → commit_structured_knowledge_batch 两步闭环；
+	2. 新生成的领域子帧通过 Inherits from 挂载到 Placing / Building 等种子上，并通过 Precedes / Is Causative of 建立上游生产与下游移动失败的因果边；
+	3. 检查 build_erros_domain\instances\ 下是否生成了对应的 .jsonl 文件，且槽位中准确填入了 kms_gv_runner.tar、build_image_tar.py:551 等实体。
+
+* **实际输出(2m 16s)**:
+```
+已沉淀 4 个新语义帧，构建出如下因果状态机：
+Artifact_production ──Precedes──▶ Downstream_artifact_missing_failure ◀──Is Causative of── Silent_success_trap
+                                                                       ◀──Is Causative of── Shared_volume_visibility_delay
+帧名	激活词元	核心槽位（标准实体锚点）
+Artifact_production	产出.v	Producer=gv任务(sdk_build.sh IMG_NAME=gv) · Script_chain=sdk_build.sh→kms_gv_build.sh→src/kms_gv/makefile.d→build_docker_gv.py · Artifact=kms_gv_runner.tar · Shared_volume=共享卷
+Downstream_artifact_missing_failure	失败.v	Task=build_image_tar.py:551 build_gv_task · Artifact=/usr1/build/output/kms_gv_runner.tar · Error=cannot stat: No such file or directory · Producing=上游gv任务
+Silent_success_trap	静默成功.n	Tool=build_docker_gv.py(return 0) · Calling_script=kms_gv_build.sh(不校验产物) · Missing_output=kms_gv_runner.tar · Exit_status=return 0
+Shared_volume_visibility_delay	可见性延迟.n	Producer=上游gv任务 · Consumer=build_gv_task · Artifact=kms_gv_runner.tar · Shared_volume=NFS/EFS · Delay=秒级属性缓存延迟
+两条根因分支（静默成功 / 共享卷可见性延迟）均以 Is Causative of 汇入下游 mv 失败，上游产物链以 Precedes 指向该失败节点——完整复现了“产物产出→依赖消费”的失效时序。
+```
+* **框架关系抽样**：
+   * **Artifact_production**:   "relations": [{"relation_type": "Precedes","target_frame": "Downstream_artifact_missing_failure"}]
+   * **Downstream_artifact_missing_failure**: "relations": []
+   * **Shared_volume_visibility_delay**:   "relations": [{"relation_type": "Is Causative of","target_frame": "Downstream_artifact_missing_failure"}]
+   * **Silent_success_trap**:   "relations": [{"relation_type": "Is Causative of","target_frame": "Downstream_artifact_missing_failure"}]
+
+* **实例层抽样**：
+   * **Artifact_production**:   {"anno_id": "anno_2245bfc3e0bd", "frame_name": "Artifact_production", "lu": "产出.v", "text_raw": "该 tar 由上游 gv 任务产出（sdk_build.sh IMG_NAME=gv -> kms_gv_build.sh -> src/kms_gv/makefile.d -> build_docker_gv.py docker save 并 mv 到共享卷）", "target_spans": [{"span_text": "产出", "start": 15, "end": 17}], "roles": {"Producer_task": {"text": "上游 gv 任务", "resolved_entity": "gv 任务 (sdk_build.sh IMG_NAME=gv)"}, "Script_chain": {"text": "sdk_build.sh IMG_NAME=gv -> kms_gv_build.sh -> src/kms_gv/makefile.d -> build_docker_gv.py docker save 并 mv 到共享卷", "resolved_entity": "sdk_build.sh(IMG_NAME=gv)→kms_gv_build.sh→src/kms_gv/makefile.d→build_docker_gv.py"}, "Artifact": {"text": "该 tar", "resolved_entity": "kms_gv_runner.tar"}, "Shared_volume": {"text": "共享卷", "resolved_entity": "共享卷(NFS/EFS)"}}, "created_at": 1798619661.7267563}
+
+   * **Downstream_artifact_missing_failure**: {"anno_id": "anno_1202eb41ed08", "frame_name": "Downstream_artifact_missing_failure", "lu": "失败.v", "text_raw": "kms_package 打包任务执行 build_image_tar.py 的 build_gv_task（第551行报 mv /usr1/build/output/kms_gv_runner.tar 失败，cannot stat: No such file or directory）", "target_spans": [{"span_text": "失败", "start": 101, "end": 103}], "roles": {"Task": {"text": "build_image_tar.py 的 build_gv_task", "resolved_entity": "build_image_tar.py:551 build_gv_task"}, "Artifact": {"text": "/usr1/build/output/kms_gv_runner.tar", "resolved_entity": "kms_gv_runner.tar"}, "Error": {"text": "cannot stat: No such file or directory", "resolved_entity": "mv 报错 cannot stat: No such file or directory"}, "Producing_task": {"text": null, "resolved_entity": "上游 gv 任务"}}, "created_at": 1798619661.7302814}
+
+   * **Shared_volume_visibility_delay**:   {"anno_id": "anno_45c531ed33e2", "frame_name": "Shared_volume_visibility_delay", "lu": "可见性延迟.n", "text_raw": "二是下游 build_gv_task 对共享卷（NFS/EFS 属性缓存）的秒级可见性延迟零容忍，依赖任务刚结束即 mv 会因产物暂不可见而报错", "target_spans": [{"span_text": "可见性延迟", "start": 40, "end": 45}], "roles": {"Producer_task": {"text": "依赖任务", "resolved_entity": "上游 gv 任务"}, "Consumer_task": {"text": "build_gv_task", "resolved_entity": "build_image_tar.py build_gv_task"}, "Artifact": {"text": "产物", "resolved_entity": "kms_gv_runner.tar"}, "Shared_volume": {"text": "共享卷（NFS/EFS 属性缓存）", "resolved_entity": "NFS/EFS 共享卷"}, "Delay": {"text": "秒级可见性延迟零容忍", "resolved_entity": "属性缓存导致的秒级可见性延迟"}}, "created_at": 1798619661.7853963}
+
+   * **Silent_success_trap**:   {"anno_id": "anno_1ec35fd48bad", "frame_name": "Silent_success_trap", "lu": "静默成功.n", "text_raw": "根因是产物链路存在两类缺陷：一是静默成功陷阱——build_docker_gv.py 参数不足时 return 0、kms_gv_build.sh 不校验产物，使上游任务可能成功退出但未产出 tar", "target_spans": [{"span_text": "静默成功", "start": 16, "end": 20}], "roles": {"Tool": {"text": "build_docker_gv.py", "resolved_entity": "build_docker_gv.py"}, "Calling_script": {"text": "kms_gv_build.sh", "resolved_entity": "kms_gv_build.sh"}, "Missing_output": {"text": "未产出 tar", "resolved_entity": "kms_gv_runner.tar"}, "Exit_status": {"text": "参数不足时 return 0", "resolved_entity": "return 0 (成功退出)"}}, "created_at": 1798619661.7767684}
+
+* **知识底座调用链** : 
+1. knowledge-engine_prepare_extraction_candidates [raw_text=kms_package 打包任务执行 build_image_tar.py 的 build_gv_task（第551行报 mv /usr1/build/output/kms_gv_runner.tar 失败，cannot stat: No such file or directory），该 tar 由上游 gv 任务产出（sdk_build.sh IMG_NAME=gv -> kms_gv_build.sh -> src/kms_gv/makefile.d -> build_docker_gv.py docker save 并 mv 到共享卷）。根因是产物链路存在两类缺陷：一是静默成功陷阱——build_docker_gv.py 参数不足时 return 0、kms_gv_build.sh 不校验产物，使上游任务可能成功退出但未产出 tar；二是下游 build_gv_task 对共享卷（NFS/EFS 属性缓存）的秒级可见性延迟零容忍，依赖任务刚结束即 mv 会因产物暂不可见而报错。]
+MCP error -32001: Request timed out 
+
+2. knowledge-engine_prepare_extraction_candidates [raw_text=kms_package 打包任务执行 build_image_tar.py 的 build_gv_task 报 mv kms_gv_runner.tar 失败 cannot stat No such file or directory。该 tar 由上游 gv 任务产出。根因一是静默成功陷阱，build_docker_gv.py 参数不足时 return 0，kms_gv_build.sh 不校验产物。根因二是下游 build_gv_task 对共享卷 NFS/EFS 属性缓存秒级可见性延迟零容忍。]
+
+3. knowledge-engine_commit_structured_knowledge_batch
+
+### 测试指令 3 模拟线上报错定位（验证推理赋能）：
+> 开启一个全新的 OpenCode 对话窗口，模拟线上遭遇同类报错，测试代理能否借助知识底座输出专家级根因
+
+“线上构建流水线报错：mv: cannot stat '/output/kms_gv_runner.tar': No such file or directory，请先检索知识底座中的相关排障规则与历史案例，再给出根因排查方案。”
+
+* **预期结果**：
+   代理不再停留在“检查文件路径是否存在”的通用废话，而是顺着知识底座的 Is Preceded by 与因果边，直接定位出上游 sdk_build.sh 链路，并精准指出需排查脚本静默 return 0 陷阱与 NFS 共享卷秒级可见性延迟
+
+* **实际输出(2m 16s)**:
+   ```
+   知识底座中已命中完整的因果链，与本次报错高度吻合（同一产物 kms_gv_runner.tar，仅路径前缀不同）。
+   知识底座召回结论
+   故障语义帧：Downstream_artifact_missing_failure（下游任务消费共享卷产物时产物缺失，cannot stat 失败的因果汇聚点）
+   三个根因帧（均指向上述故障）：
+   根因帧	机制	关系
+   Silent_success_trap	build_docker_gv.py 参数不足时 return 0，kms_gv_build.sh 不校验产物 → 上游"成功"退出但没产出 tar	Is Causative of
+   Shared_volume_visibility_delay	下游 build_gv_task 对 NFS/EFS 属性缓存秒级延迟零容忍，依赖任务刚结束即 mv 会暂不可见	Is Causative of
+   Artifact_production	上游 gv 任务脚本链：sdk_build.sh(IMG_NAME=gv)→kms_gv_build.sh→src/kms_gv/makefile.d→build_docker_gv.py docker save 并 mv	Precedes
+   根因排查方案（按因果链顺序）
+   第 1 步 · 确认上游是否真产出（排除静默成功陷阱）
+   - 查上游 gv 任务的日志：build_docker_gv.py 是否报参数不足却 return 0。
+   - 检查 kms_gv_build.sh 是否有"产物存在性校验"（test -f .../kms_gv_runner.tar || exit 1）；若无即是静默成功，需补校验。
+   第 2 步 · 确认产物落盘位置与可见性
+   - 在上游任务结束后，直接 ls -l /output/kms_gv_runner.tar（及历史路径 /usr1/build/output/）确认文件是否存在。
+   - 若文件存在但下游 mv 瞬间报缺失 → 判定为 Shared_volume_visibility_delay：属 NFS/EFS 属性缓存延迟。
+   第 3 步 · 分流修复
+   - 若为静默成功：build_docker_gv.py 参数/命令错误时返回非 0，调用脚本加产物校验断言。
+   - 若为可见性延迟：下游 mv 前加 sync / 重试等待（until [ -f ... ]; do sleep 1; done），或下游改为校验后重试而非立即 mv。
+   第 4 步 · 验证闭环
+   - 修正后重跑，日志中应确认脚本链全绿且 kms_gv_runner.tar 稳定可被下游 stat 到。
+   建议：优先核对 build_image_tar.py 的 build_gv_task 是否在依赖任务结束后立即 mv（无等待），这是本类报错最常见的触发形态。
+   ```
+
+* **知识底座调用链** :
+1. knowledge-engine_list_available_frames
+
+2. [
+⚙knowledge-engine_explore_frame_context [frame_name=Downstream_artifact_missing_failure]
+⚙knowledge-engine_explore_frame_context [frame_name=Artifact_production]
+⚙knowledge-engine_explore_frame_context [frame_name=Shared_volume_visibility_delay]
+⚙knowledge-engine_explore_frame_context [frame_name=Silent_success_trap]
+]
+
+3. [
+⚙knowledge-engine_query_event_instances [frame_name=Downstream_artifact_missing_failure, limit=10]
+⚙knowledge-engine_query_event_instances [frame_name=Artifact_production, limit=10]
+⚙knowledge-engine_query_event_instances [frame_name=Shared_volume_visibility_delay, limit=10]
+⚙knowledge-engine_query_event_instances [frame_name=Silent_success_trap, limit=10]   
+]
+
+4. [
+⚙knowledge-engine_explore_frame_context [frame_name=Cause_change]
+⚙knowledge-engine_explore_frame_context [frame_name=Building]   
+]
+
+### 测试指令 4 模拟线上报错多日志片段定位（验证噪声环境下推理赋能）：
+> 测试上游输入大量日志切片的场景，测试代理能否借助知识底座输出的质量退化情况
+
+"“【关键报错片段】：[2026/12/23 10:52:51.266 GMT+08:00] [INFO] [BUILD:build_execute] : launched task
+[2026/12/23 10:52:51.274 GMT+08:00] [INFO] [BUILD:build_execute] : start to get result.
+[2026/12/23 10:52:51.816 GMT+08:00] + /bin/bash Kms/CI/build/script/tar_build.sh
+[2026/12/23 10:52:51.816 GMT+08:00]
+[2026/12/23 10:52:51.816 GMT+08:00] [2026-12-23 10:52:51][INFO][gzip cli for tar package(pigz)][build_image_tar.py, 88]
+[2026/12/23 10:52:51.816 GMT+08:00] mv: cannot stat '/output/kms_gv_runner.tar': No such file or directory
+[2026/12/23 10:52:51.816 GMT+08:00] [2026-12-23 10:52:51][ERROR][fail to build docker, cmd(mv /output/kms_gv_runner.tar /gv_image/)][build_image_tar.py, 551]
+[2026/12/23 10:52:51.951 GMT+08:00] [ERROR] [BUILD:build_execute] : script returned exit code 255, exitMessage: command run failed
+[2026/12/23 10:52:52.627 GMT+08:00] [ERROR] [BUILD:build_execute] : Error message is empty
+[2026/12/23 10:52:52.628 GMT+08:00] [ERROR] [BUILD:build_execute] : Failed to complete this step
+[2026/12/23 10:52:52.630 GMT+08:00] [ERROR]  : Failed to complete this step. Error message: null，请先检索知识底座中的相关排障规则与历史案例，再给出根因排查方案。”"
+
+* **预期结果**：该切片集合包含`kms_gv_runner.tar`, 如果分词阶段正确，理论上可以找到根因
+
+* **实际输出(54.6)**:
+```
+知识底座命中完整因果链（Artifact_production → Downstream_artifact_missing_failure ← 由 Silent_success_trap / Shared_volume_visibility_delay 引发），且有同一 kms_gv_runner.tar 报错的完整历史案例。据此给出根因排查方案。
+报错定位
+build_image_tar.py:551 的 build_gv_task 执行 mv /output/kms_gv_runner.tar → cannot stat: No such file or directory。属下游产物缺失失败（Downstream_artifact_missing_failure），本质是上游 gv 任务未在共享卷上产出该 tar，或产出了但下游看不到。
+根因候选（按因果链，必须先查上游产物 = prev_step: Artifact_production）
+① 静默成功陷阱（Silent_success_trap）— 概率最高
+- 上游链路：sdk_build.sh(IMG_NAME=gv) → kms_gv_build.sh → src/kms_gv/makefile.d → build_docker_gv.py（docker save + mv 到共享卷）
+- 缺陷：build_docker_gv.py 参数不足时 return 0，而 kms_gv_build.sh 不校验产物是否生成，导致上游任务“成功退出”但 tar 根本没产出。
+② 共享卷可见性延迟（Shared_volume_visibility_delay）
+- 下游依赖任务结束即 mv，对 NFS/EFS 属性缓存导致的秒级可见性延迟零容忍，产物“合法存在”但瞬时不可见 → 误报 not found。
+排查步骤
+1. 先定位上游 gv 任务日志：确认其是否真正 docker save 出 kms_gv_runner.tar 并 mv 成功——这是判断 ①/② 的分水岭。
+2. 查路径一致性：本次报错路径是 /output/kms_gv_runner.tar，历史案例为 /usr1/build/output/...，确认本次 IMG_NAME/输出目录参数是否正确传入（参数缺失正会触发 ①的 return 0）。
+3. 验证产物实存：在共享卷上 ls -l /output/kms_gv_runner.tar，若等待数秒后出现 → 命中 ②；始终不存在 → 命中 ①。
+修复建议
+- 治本①：在 build_docker_gv.py 关键分支（参数校验失败处）改为非 0 退出；kms_gv_build.sh 增加 test -f 产物存在性校验，缺失即 fail-fast。
+- 治本②：下游 mv 前增加重试/轮询（或 sync + 短延后），消除对共享卷即时可见性的零容忍假设。
+- 临时规避：确认无并发抢占同名 tar 后，重跑上游 gv 任务再重试打包任务。
+需要我进一步拉取上游 gv 任务日志或核对本次 tar_build.sh 的参数传递吗？
+```
+
+* **知识底座调用链** :
+1. [
+⚙knowledge-engine_list_available_frames 
+⚙knowledge-engine_prepare_extraction_candidates [raw_text=[INFO] [BUILD:build_execute] : launched task. start to get result. + /bin/bash Kms/CI/build/script/tar_build.sh. [INFO][gzip cli for tar package(pigz)][build_image_tar.py, 88]. mv: cannot stat '/output/kms_gv_runner.tar': No such file or directory. [ERROR][fail to build docker, cmd(mv /output/kms_gv_runner.tar /gv_image/)][build_image_tar.py, 551]. script returned exit code 255, exitMessage: command run failed.]
+MCP error -32001: Request timed out
+]
+
+2. [
+⚙knowledge-engine_explore_frame_context [frame_name=Downstream_artifact_missing_failure]
+⚙knowledge-engine_explore_frame_context [frame_name=Artifact_production]
+⚙knowledge-engine_explore_frame_context [frame_name=Shared_volume_visibility_delay]
+⚙knowledge-engine_explore_frame_context [frame_name=Silent_success_trap]   
+]
+
+3. [
+⚙knowledge-engine_query_event_instances [frame_name=Downstream_artifact_missing_failure, limit=10]
+⚙knowledge-engine_query_event_instances [frame_name=Artifact_production, limit=10]
+⚙knowledge-engine_query_event_instances [frame_name=Shared_volume_visibility_delay, limit=10]
+⚙knowledge-engine_query_event_instances [frame_name=Silent_success_trap, limit=10]   
+]
