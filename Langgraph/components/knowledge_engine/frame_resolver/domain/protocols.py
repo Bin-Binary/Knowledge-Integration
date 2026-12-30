@@ -12,7 +12,7 @@ from .models import (
     IncomingFrameRelation
 )
 
-# ==================== 1. 仓储读写分离 SPI ====================
+# 仓储读写分离 SPI 
 
 @runtime_checkable
 class FrameProvider(Protocol):
@@ -85,19 +85,8 @@ class InstanceReader(Protocol):
         """
         ...
 
-# ==================== 2. Pre-Build 阶段细分能力 SPI ====================
 
-@runtime_checkable
-class SkeletonNoiseGate(Protocol):
-    """
-    前置噪音门禁协议（供 Pre-Build 阶段可选挂载）：
-    在进入大模型推理前过滤无意义的残句碎片或高频垃圾词，节约 Token 并防止本体污染
-    """
-    def allow_skeleton(self, text_raw: str, candidate_lu: str, candidate_frames: List[str]) -> bool:
-        """返回 True 表示放行入队；False 表示作为噪音拦截"""
-        ...
-
-# ==================== 3. Build 阶段（四分支决策）细分能力 SPI ====================
+# 四分支决策 细分能力 SPI
 
 class MatchDecisionType(str, Enum):
     MATCHED = "matched"          # 严丝合缝匹配某现有候选帧
@@ -149,7 +138,7 @@ class FrameCreator(Protocol):
         """分支 C：无候选帧覆盖时（可内部挂载检索器）归纳背景场景、Core/Peripheral FE 与继承关系"""
         ...
 
-# ==================== 4. Post-Build 阶段（二阶段加载）细分能力 SPI ====================
+#二阶段提交 细分能力 SPI
 
 @runtime_checkable
 class RoleExtractor(Protocol):
