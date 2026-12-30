@@ -15,7 +15,9 @@
 ---
 
 ## 2. 读侧 SOP（规划与排障流水线）
-1. **快捷实体反查（排障优先）**：若输入包含具体文件名、脚本路径或报错关键词，提取 1~2 个核心锚点词（如脚本名、产物名、报错码）调用 `search_instances_by_entity(keyword)`跨帧反查，直接定位命中的 `frame_name` 与历史根因实体；若为抽象任务规划，调用 `list_available_frames()` 匹配目标帧（禁止将原始日志传入写侧工具）。
+1. **双级检索路由（Two-Tier Retrieval Routing）**：
+   - **一级实体反查**：若输入含表层实体锚点，提取核心关键词调用 `search_instances_by_entity(keyword)` 跨帧直达匹配。
+   - **二级语义路由**：若一级反查为空或输入无显性实体锚点，**必须调用 `list_available_frames()`**，将输入抽象为领域事件/状态语义后匹配最邻近目标帧（严禁跳过知识底座直接生成回答，禁止将原始文本传入写侧工具）。
 2. **依赖与槽位扩散**：锁定框架后调用 `explore_frame_context(frame_name)`：
    - **排障模式**：沿 `prev_step_hints` 逆向溯源上游根因及缺陷机制。
    - **规划模式**：前置满足 `prev_step_hints` 依赖动作，输入参数覆盖全部 `merged_core_elements`。
