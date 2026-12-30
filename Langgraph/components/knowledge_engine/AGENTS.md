@@ -69,6 +69,6 @@
 - **图谱治理与自省收敛（Topology Governance & Self-Reflection）**：收到拓扑检查或本体收敛指令时：
   1. 调用 `list_available_frames` 与 `explore_frame_context` 遍历全量框架的 `definition`、`lex_units` 与现有关系边；
   2. **孤岛挂载**：识别未挂载上位种子的孤岛帧，补全主动正向关系边；
-  3. **同族上位收敛（无损聚拢）**：识别语义同族的 2 个及以上平行细分帧（如各类头文件/符号未定义子帧），**严禁删除已有框架或修改底层文件**，而是通过创建空的**非词汇上位框架**（空 `lex_units`）或选定最泛化上位节点，调用 `link_frame_relations(source_frame, relations)` 建立 `Inherits from` / `Subframe of` 边将平行叶节点向上聚拢，形成“非词汇上位帧 -> 词汇细分帧”的收敛拓扑。
+  3. **同族上位收敛（无损聚拢）**：识别语义同族的 2 个及以上平行细分帧（如各类头文件/符号未定义子帧），**严禁删除已有框架或修改底层文件**，而是通过创建**非词汇上位框架**（若提交接口校验 `lu` 非空，可绑定 1 个极简泛化词元如 `缺陷.n` 作为占位锚点，但严禁挂载具体实例）或选定最泛化上位节点，调用 `link_frame_relations(source_frame, relations)` 建立 `Inherits from` / `Subframe of` 边将平行叶节点向上聚拢，形成“非词汇上位帧 -> 词汇细分帧”的收敛拓扑。
   *anchor* [Knowledge_Engine::Topology_Island_Governance]
 
