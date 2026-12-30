@@ -2,6 +2,7 @@
 
 ## 1. 读写工具隔离边界（Strict Read/Write Isolation）
 - **只读工具（规划/排障/执行前必调）**：
+  - `search_instances_by_entity(keyword, limit=5)`：**线上排障首选入口**，直接按文件名、脚本名、报错关键字或标准实体名跨所有帧反查历史案例（无需预先知道 `frame_name`）。
   - `list_available_frames()`：检索全量语义帧目录。
   - `explore_frame_context(frame_name)`：获取继承后的 `merged_core_elements`（核心槽位）及 `prev_step_hints`/`next_step_hints`（严格隔离 `See also`）。
   - `query_event_instances(frame_name, entity_filter)`：检索共指消解后的历史结构化实体实例。
@@ -12,11 +13,11 @@
 - **安全硬约束**：禁止直接 I/O 修改底层 JSON/JSONL；纯排查/问答场景严禁调用任何写侧工具。
 
 ## 2. 读侧 SOP（规划与排障流水线）
-1. **目录检索**：调用 `list_available_frames` 匹配目标帧（遇到原始堆栈日志，仅人工抽象核心现象后检索，禁止将原始日志传入写侧工具）。
-2. **依赖与槽位扩散**：命中后调用 `explore_frame_context(frame_name)`：
-   - **排障模式**：沿 `prev_step_hints` 逆向溯源上游根因。
+1. **快捷实体反查（排障优先）**：若输入包含具体文件名、脚本路径或报错关键词，提取 1~2 个核心锚点词（如脚本名、产物名、报错码）调用 `search_instances_by_entity(keyword)`跨帧反查，直接定位命中的 `frame_name` 与历史根因实体；若为抽象任务规划，调用 `list_available_frames()` 匹配目标帧（禁止将原始日志传入写侧工具）。
+2. **依赖与槽位扩散**：锁定框架后调用 `explore_frame_context(frame_name)`：
+   - **排障模式**：沿 `prev_step_hints` 逆向溯源上游根因及缺陷机制。
    - **规划模式**：前置满足 `prev_step_hints` 依赖动作，输入参数覆盖全部 `merged_core_elements`。
-3. **实例召回**：按需调用 `query_event_instances` 获取历史参数与实体状态锚点。
+3. **同帧案例补充**：仅当步骤 1 返回案例不足时，再按需补充调用 `query_event_instances` 获取该框架下的其他历史参数与实体状态锚点。
 
 ## 3. 写侧 SOP（预处理 → 推理判别 → 原子落盘）
 1. **前置清洗与路由**：将长难句拆分为短陈述句，剔除堆栈时间戳与深层括号（长路径暂用代称，落盘前还原），调用 `prepare_extraction_candidates(raw_text)`。
