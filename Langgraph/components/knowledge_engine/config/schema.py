@@ -43,21 +43,11 @@ class LifecycleConfig(BaseModel):
 class NLPConfig(BaseModel):
     spacy_model: str = "zh_core_web_sm"
 
-class LLMConfig(BaseModel):
-    provider: str = "openai_compatible"
-    base_url: str = "https://openai.com"
-    api_key_env: str = "OPENAI_API_KEY"
-    fast_model: str = "gpt-4o-mini"
-    reasoning_model: str = "gpt-4o"
-    temperature: float = Field(default=0.1, ge=0.0, le=2.0)
-    enable_web_search: bool = True
-
 class EngineConfig(BaseModel):
     """总配置根对象：解析 default.json 并按子包拆分为独立配置块供引擎注入"""
     storage: StorageConfig = Field(default_factory=StorageConfig)
     lifecycle: LifecycleConfig = Field(default_factory=LifecycleConfig)
     nlp: NLPConfig = Field(default_factory=NLPConfig)
-    llm: LLMConfig = Field(default_factory=LLMConfig)
 
     @classmethod
     def load(cls, config_path: str | Path = DEFAULT_CONFIG_PATH) -> "EngineConfig":
