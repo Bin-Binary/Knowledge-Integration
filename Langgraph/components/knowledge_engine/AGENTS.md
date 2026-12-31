@@ -6,6 +6,7 @@
   - `list_available_frames()`：检索全量语义帧目录。
   - `explore_frame_context(frame_name)`：获取继承后的 `merged_core_elements`（核心槽位）及 `prev_step_hints`/`next_step_hints`（严格隔离 `See also`）。
   - `query_event_instances(frame_name, entity_filter)`：检索共指消解后的历史结构化实体实例。
+  - `update_frame_definition(frame_name, new_definition)`：**图谱治理工具**，覆写已存在框架的 `definition`（用于消除过拟合描述，提纯客观根因定义）。
 - **写入工具（仅限明确要求经验沉淀/复盘入库时调用）**：
   - `prepare_extraction_candidates(raw_text)`：本地分词、词表路由及滑窗上下文提取（0 Token）。
   - `save_lexicon_judgments(...)`：（可选）持久化新判定 MWE/LU 词元。
@@ -69,8 +70,12 @@
 - **原子提交**：每批推理完成即刻调用 `commit_structured_knowledge_batch(items=[...])` 落盘并刷新索引（连续 MWE 设 `is_mwe=true` 无 `+` 号；非连续轻动词额外传 `mwe_pattern_key`），输出精简批次摘要（`批次号 | 命中/新增框架 | 激活词元 | 落盘实例数`）。
 *anchor* [Knowledge_Engine::Micro_Batch_Placeholder_Ingestion]
 - **图谱治理与自省收敛（Topology Governance & Self-Reflection）**：收到拓扑检查或本体收敛指令时：
-  1. 调用 `list_available_frames` 与 `explore_frame_context` 遍历全量框架的 `definition`、`lex_units` 与现有关系边；
-  2. **孤岛挂载**：识别未挂载上位种子的孤岛帧，补全主动正向关系边；
-  3. **同族上位收敛（无损聚拢）**：识别语义同族的 2 个及以上平行细分帧（如各类头文件/符号未定义子帧），**严禁删除已有框架或修改底层文件**，而是通过创建**非词汇上位框架**（若提交接口校验 `lu` 非空，可绑定 1 个极简泛化词元如 `缺陷.n` 作为占位锚点，但严禁挂载具体实例）或选定最泛化上位节点，调用 `link_frame_relations(source_frame, relations)` 建立 `Inherits from` / `Subframe of` 边将平行叶节点向上聚拢，形成“非词汇上位帧 -> 词汇细分帧”的收敛拓扑。
+  1. **全局遍历**：调用 `list_available_frames` 与 `explore_frame_context` 遍历全量框架的 `definition`、`lex_units` 与现有关系边；
+  2. **定义过拟合描述审计（Definition De-Overfitting）**：审查所有框架的 `definition`，剔除绑定单次案例表层触发动作的过度拟合词（如“MR 新增”、“某次提交”），提纯为客观的技术状态异常或契约冲突定义，调用 `update_frame_definition(frame_name, new_definition)` 完成覆写；
+  3. **孤岛挂载与跨域因果补全（Causal & Structural Completeness）**：
+     - 识别未挂载上位种子的孤岛帧，补全主动正向关系边；
+     - 审查跨领域阶段的前后置依赖（如“上游依赖/环境异常 -> 下游构建/符号契约失效”），必须通过 `link_frame_relations(source_frame, relations)` 检查并补全跨域的**因果边（`Is Causative of`）**与**时序边（`Precedes`）**等(如需)；
+  4. **同族上位收敛（无损聚拢）**：识别语义同族的 2 个及以上平行细分帧，**严禁删除已有框架或修改底层文件**，而是通过创建**非词汇上位框架**（若提交接口校验 `lu` 非空，可绑定 1 个极简泛化词元如 `缺陷.n` 作为占位锚点，但严禁挂载具体实例）或选定最泛化上位节点，建立 `Inherits from` / `Subframe of` 边将平行叶节点向上聚拢。
   *anchor* [Knowledge_Engine::Topology_Island_Governance]
+
 
