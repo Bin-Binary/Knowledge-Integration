@@ -398,6 +398,25 @@ def link_frame_relations(
         ensure_ascii=False,
         indent=2,
     )
+    
+@mcp.tool()
+def update_frame_definition(
+    frame_name: str,
+    new_definition: str,
+) -> str:
+    """
+    【写侧图谱治理】覆写已存在框架的 definition 描述（用于消除单次表层动作过拟合，提纯为客观契约/状态定义）。
+    """
+    existing = frame_adapter.get_frame(frame_name)
+    if existing is None:
+        return json.dumps({"error": f"语义帧 '{frame_name}' 不存在"}, ensure_ascii=False)
+    if not new_definition.strip():
+        return json.dumps({"error": "new_definition 不能为空"}, ensure_ascii=False)
 
+    updated_frame = existing.model_copy(update={"definition": new_definition.strip()})
+    frame_adapter.save_new_frame(updated_frame)
+    raw_frame_repo.flush()
+    return json.dumps({"status": "definition_updated", "frame_name": frame_name, "definition": updated_frame.definition}, ensure_ascii=False)
+    
 if __name__ == "__main__":
     mcp.run(transport="stdio")
